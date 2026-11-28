@@ -46,7 +46,7 @@ export const FILES = [
   {
     file: 'settings',
     title: 'Agents, settings and pools',
-    sections: ['ACP agents', 'Settings and models', 'Standing instructions', 'Shared memory', 'Explain', 'Hibernate in words', 'Usage history', 'Pools'],
+    sections: ['ACP agents', 'Settings and models', 'Standing instructions', 'Shared memory', 'Explain', 'Hibernate in words', 'Pools'],
   },
   {
     file: 'threads',
@@ -72,7 +72,7 @@ export const FILES = [
   },
   { file: 'patches', title: 'Patches', sections: ['Patches', 'The Convex panel'] },
   { file: 'trust', title: "Trusting a folder's patches and hooks", sections: ["Trusting a folder's patches", "Trusting a folder's Claude Code hooks"] },
-  { file: 'panels', title: 'Highlights, panels and connectors', sections: ['Highlights', 'Worktrees', 'Showing panels', 'The Browser panel', 'Pull requests', 'Connectors'] },
+  { file: 'panels', title: 'Highlights, panels and connectors', sections: ['Highlights', 'Worktrees', 'Showing panels', 'The Browser panel', 'Pull requests', 'Connectors', 'Usage history'] },
   { file: 'projects', title: 'Projects and schedules', sections: ['Projects', 'Project tasks', 'Schedules', 'Recipes'] },
   { file: 'runners', title: "Other runners' threads and sharing", sections: ["Other runners' threads", "Other runners' threads through the backend", 'Asking another runner', 'Sharing'] },
   { file: 'moves', title: 'Moving threads, sync and devices', sections: ['Moving a thread to another runner', 'Sync', 'Devices'] },
