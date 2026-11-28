@@ -735,9 +735,10 @@ export class AcpSession implements AgentSession {
   }
 
   private effectiveMode(): PermissionMode {
-    // Cursor's agent mode runs edits without asking, so a Cursor coordinator
-    // stays in ask (read-only) mode even when the thread is in Full access.
-    if (this.opts.coordinator?.role === 'coordinator' && this.deps.agent.provider === 'cursor') return 'ask';
+    // Cursor's agent mode and Devin's bypass mode run edits without asking,
+    // so their coordinators stay in ask (read-only) mode even when the thread
+    // is in Full access.
+    if (this.opts.coordinator?.role === 'coordinator' && (this.deps.agent.provider === 'cursor' || this.deps.agent.provider === 'devin')) return 'ask';
     return this.mode;
   }
 

@@ -92,6 +92,20 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     smallJobs: false,
     usageReadings: false,
   },
+  // Devin's CLI (`devin acp`), whose models (SWE-2.1 among them) come from
+  // the Devin plan it's logged in to. Its effort levels are part of each
+  // model's id, not a separate option.
+  devin: {
+    id: 'devin',
+    name: 'Devin',
+    cliName: 'Devin CLI',
+    loginCommand: 'devin auth login',
+    effort: 'none',
+    autoMode: 'asks',
+    rewind: false,
+    smallJobs: false,
+    usageReadings: false,
+  },
 };
 
 // One this build has no row for (a record or another runner's hello from a
