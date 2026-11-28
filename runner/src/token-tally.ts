@@ -1,5 +1,5 @@
 // How many tokens each login has spent, by the hour, for the Usage panel's
-// charts (docs/protocol/settings.md, "Usage history"). Read from the CLIs' own
+// charts (docs/protocol/panels.md, "Usage history"). Read from the CLIs' own
 // transcripts, so turns run outside Threadbear count too: Claude's
 // <configDir>/projects/**/*.jsonl, Codex's <configDir>/sessions and
 // archived_sessions, and OpenCode's $XDG_DATA_HOME/opencode/opencode.db
