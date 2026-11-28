@@ -1020,6 +1020,13 @@ output cannot renew image work. Rejected oversized output imports no images.
   (never opened). Grok itself reads `~/.grok`, and as it does anywhere your
   `~/.claude` settings, hooks, skills and `CLAUDE.md`; its threads run your
   own Grok and Claude hooks.
+- Whether `~/.local/bin/devin`, `/opt/homebrew/bin/devin`, `/usr/local/bin/devin`
+  or a `devin` on your PATH exists (Homebrew's `devin-cli` cask puts one there),
+  and whether `~/.local/share/devin/credentials.toml` exists (never opened).
+  For a thread on Devin it starts `devin acp`, which reads and writes its own
+  folders (`~/.local/share/devin`, `~/.config/devin`, including your MCP
+  servers there, which it starts with the session) as it does anywhere you run
+  it. Threadbear never downloads it; Update runs `devin update`.
 - Whether `$GEMINI_HOME/antigravity-acp/acp_token.json` (`~/.gemini` by
   default) exists (never opened). Antigravity itself reads and writes its
   own folder there (its sign-in, conversations and settings).
@@ -1088,6 +1095,7 @@ output cannot renew image work. Rejected oversized output imports no images.
 | Cursor (api2.cursor.sh) | theirs | Only with a thread on Cursor: the same, on your own login |
 | xAI (cli-chat-proxy.grok.com and Grok's other services) | theirs | Only with a thread on Grok: the same, on your own login, and small jobs' text when a pool with Grok logins is picked for them in Settings (according to your provider order, or when earlier providers in the pool are out of room). After a Grok turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cli-chat-proxy.grok.com as it does for the others |
 | Google (cloudcode-pa.googleapis.com and Antigravity's other services) | theirs | With a thread on Gemini: the same, on your own Google login. When Gemini is set up, also its every-10-minute `/usage` read, which asks Google for your plan's quota. After a Gemini turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cloudcode-pa.googleapis.com as it does for the others |
+| Cognition (server.codeium.com and Devin's other services) | theirs | Only with a thread on Devin: the same, on your own Devin login (its models, SWE-2.1 among them, are the ones your Devin plan offers). After a Devin turn fails because the API couldn't be reached, the runner opens (and closes) a connection to server.codeium.com as it does for the other agents |
 | Fly.io (api.machines.dev) | yours, if you set it up | Never from the Mac: only from your Convex deployment, and only once you've made a virtual runner there (`boxes:setRunnerService`, docs/virtual-runners.md) and set `FLY_API_TOKEN` and `FLY_APP` on the deployment. It makes, pauses, resumes, lists and deletes a Fly Machine for each thread on a virtual runner (`convex/boxService.ts`, `convex/boxProviders/fly.ts`), and every 10 minutes lists them to delete any nobody wants. A machine's environment holds only your deployment's address and a single-use boot token that lapses in 10 minutes, and its tags name the box's rows. |
 | Mike's push relay | Mike's | Only when a paired iPhone or Android phone gets a notification (an Android phone's goes on to Google's Firebase Cloud Messaging, from the relay). It's sent from your Convex deployment, not the Mac. The text is encrypted for the phone; the relay sees the device token and thread id (`convex/push.ts`, `docs/push-relay.md`). The first time, your deployment registers with it, giving its own address; the relay keeps that address and checks it by posting a one-time code back to your deployment's `/relay/verify` (`convex/http.ts`). |
 | A UnifiedPush server (ntfy.sh or whichever distributor the phone uses) | the distributor's | Only with the Android app's F-Droid build paired: each notification is posted from your Convex deployment, not the Mac, to the https address the phone's distributor gave it, encrypted so the server sees neither the text nor the thread (`convex/push.ts` `sendWebPush`, `docs/push-relay.md`, "UnifiedPush"). Private and local addresses are refused. |

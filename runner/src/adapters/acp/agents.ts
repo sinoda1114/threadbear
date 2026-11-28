@@ -14,7 +14,7 @@ import { GROK_BILLING_METHOD, grokLimits } from './grok-billing.ts';
 import { agyLimits } from './agy-usage.ts';
 import type { AdapterOutput } from '../types.ts';
 
-export type AcpProvider = Extract<Provider, 'cursor' | 'opencode' | 'grok' | 'antigravity'>;
+export type AcpProvider = Extract<Provider, 'cursor' | 'opencode' | 'grok' | 'antigravity' | 'devin'>;
 type AcpLimits = Extract<AdapterOutput, { kind: 'limits' }>;
 
 // What a process is started for: the runner's data dir (where Grok's hook
@@ -565,6 +565,30 @@ export const ACP_AGENTS: Record<AcpProvider, AcpAgent> = {
     },
   },
   antigravity: ANTIGRAVITY,
+  devin: {
+    provider: 'devin',
+    accountId: 'devin-main',
+    title: 'Devin',
+    // Where `devin auth login` keeps its credentials.
+    configDir: (home) => path.join(home, '.local', 'share', 'devin'),
+    // Its login is a file; only whether it exists is read, never what it holds.
+    loggedIn: (home) => fs.existsSync(path.join(home, '.local', 'share', 'devin', 'credentials.toml')),
+    findBinary({ explicit, home, pathEnv }) {
+      if (explicit) return path.isAbsolute(explicit) && isExecutableFile(explicit) ? explicit : undefined;
+      // Homebrew's cask links /opt/homebrew/bin/devin (or /usr/local/bin);
+      // `devin` is a generic name, so initialize checks the rest (identifies).
+      const candidates = [path.join(home, '.local', 'bin', 'devin'), '/opt/homebrew/bin/devin', '/usr/local/bin/devin', onPath('devin', pathEnv)];
+      return candidates.find((f): f is string => Boolean(f) && isExecutableFile(f!));
+    },
+    args: () => ['acp'],
+    updateArgs: ['update'],
+    env: () => ({}),
+    identifies: (init) => Boolean(init.authMethods?.some((m) => m.id === 'devin-browser')) || /devin|affogato/i.test(init.agentInfo?.name ?? ''),
+    // Devin's Code mode writes files without asking, and its own allow rules
+    // can approve more, so, as with Cursor, a thread that has to ask runs in
+    // Ask or Plan (both read-only) and only Full access gets Bypass.
+    modeFor: (mode) => (mode === 'full' ? 'bypass' : mode === 'plan' ? 'plan' : 'ask'),
+  },
 };
 
 export const ACP_PROVIDERS = Object.keys(ACP_AGENTS) as AcpProvider[];

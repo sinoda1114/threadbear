@@ -235,7 +235,7 @@ export type NextLogin = { accountId: string; provider: Provider } | { waitUntil:
 // pool order. Within a provider the existing weekly-reset rule still picks
 // the login. When none can run, wait until the first login is back.
 function backupByDefault(provider: Provider): boolean {
-  return provider === 'grok' || provider === 'opencode';
+  return provider === 'grok' || provider === 'opencode' || provider === 'devin';
 }
 
 export function isBackup(pool: Pool, account: Account): boolean {
