@@ -32,8 +32,9 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   Ask, which is read-only, Plan in Plan, and only Full access gets Bypass. A
   Devin coordinator stays in Ask even then. Each model's effort is part of its
   id (`swe-2-1-low` to `swe-2-1-max`), not a separate option, so Devin lists
-  none. It isn't given the runner's MCP servers yet, so its threads have no
-  Threadbear tools.
+  none. Threadbear's own tools reach it over HTTP MCP as for every ACP agent
+  (tried: `end_turn` works); the extra stdio servers (Agent Archive) aren't
+  given to it yet, as that isn't tried on Devin.
 - **Asking.** Every tool comes to the runner first. OpenCode gets `*: ask` as
   inline config, with `OPENCODE_DISABLE_PROJECT_CONFIG=1` (and 2's
   `OPENCODE_CONFIG_PROJECT_DISABLE=1`), `OPENCODE_CONFIG` blanked, a config
