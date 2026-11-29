@@ -50,7 +50,13 @@ export const newThreadsPart = {
     // before its first turn, so that turn already has the project's brief.
     projectIds?: string[];
     // Box mode's one thread, made under the id the backend gave it (boxThread).
+    // A split names its new thread too, so the thread it came from can journal it.
     id?: string;
+    // A split's first message is written to the queue without starting it,
+    // until the thread it came from has let it go (Runner.splitQueued).
+    queueOnly?: boolean;
+    // The first message's id (a split keeps the queued message's).
+    messageId?: string;
     // Starts starred, in the Starred section (a schedule's starThreads).
     starred?: boolean;
     // The CLI the app had started ahead of it (threads.warm,
@@ -71,7 +77,7 @@ export const newThreadsPart = {
     if (params.starred) st.rec.starredAt = this.isoNow();
     if (spare) this.cli(st, { kind: 'claim', spare });
     if (projectIds.length) this.projects!.changeMembership(st.rec.id, { add: projectIds, by: 'mike' });
-    const turnId = this.sendTo(st, params.text ?? '', params.images ?? [], { origin: params.origin, wakeReason: params.wakeReason, scheduleId: params.scheduleId });
+    const turnId = this.sendTo(st, params.text ?? '', params.images ?? [], { origin: params.origin, wakeReason: params.wakeReason, scheduleId: params.scheduleId, queueOnly: params.queueOnly, messageId: params.messageId });
     // Under the first turn, so they read as part of starting it.
     for (const text of notes) this.emit(st, { type: 'system.note', text }, st.rt.turn?.turnId ?? turnId);
     // Kept on show by its shape, as moveLogin's is (is_login_note).
@@ -249,7 +255,9 @@ export const newThreadsPart = {
     // (create_thread from a box files a request, as from any runner key).
     if (this.boxThread !== undefined) {
       if (params.id !== this.boxThread || this.threads.has(this.boxThread)) throw new RpcError(ErrorCode.badParams, "This runner is a box for one thread, so it can't start another here.");
-    } else if (params.id !== undefined) throw new RpcError(ErrorCode.badParams, 'Only a box names the id of a new thread.');
+    } else if (params.id !== undefined && (this.threads.has(params.id) || this.store.load(params.id))) {
+      throw new RpcError(ErrorCode.badParams, `Thread already exists: ${params.id}`);
+    }
     // New threads belong on the new release.
     if (this.draining) throw new RpcError(ErrorCode.busy, 'This runner is handing over to a new one; start the thread there.');
     // A blank folder means the default, not the runner's own folder.

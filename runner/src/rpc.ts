@@ -100,6 +100,7 @@ export const THREAD_METHODS = new Set([
   'buttons.list',
   'buttons.press',
   'threads.send',
+  'threads.splitQueued',
   'threads.edit',
   'threads.interrupt',
   'threads.update',
@@ -135,7 +136,7 @@ export const THREAD_METHODS = new Set([
 // Requests that carry Mike's words or pictures to a thread: with a
 // `runnerId`, refused unless they reach the runner the app shows the thread
 // on (docs/protocol.md, threads.send).
-const SHOWN_ON_METHODS = new Set(['threads.send', 'threads.edit']);
+const SHOWN_ON_METHODS = new Set(['threads.send', 'threads.edit', 'threads.splitQueued']);
 
 // Draining runners' threads, as the primary's server sees them (handover.ts
 // Peers).
@@ -933,6 +934,8 @@ export class RpcServer {
       case 'threads.send':
         // `ceiling`: set by the RPC gate for a thread's own key (runner/ceiling.ts).
         return r.send(reqString(p, 'threadId'), optString(p, 'text') ?? '', optImages(p) ?? [], { ...optAnswers(p), ...optSendOrigin(p), ...(isPermissionMode(p.ceiling) ? { ceiling: p.ceiling } : {}) });
+      case 'threads.splitQueued':
+        return r.splitQueued(reqString(p, 'threadId'), reqString(p, 'turnId'));
       case 'threads.edit':
         return r.editMessage(reqString(p, 'threadId'), reqNumber(p, 'seq'), optString(p, 'text') ?? '', optImages(p) ?? [], { stopBackground: p.stopBackground === true });
       case 'threads.interrupt':

@@ -33,6 +33,11 @@ When('I send {string}', async function (this: ThreadbearWorld, text: string) {
   await this.app.do({ cmd: 'send', text });
 });
 
+When('I choose {string} from the menu of the last transcript row', async function (this: ThreadbearWorld, title: string) {
+  const row = await this.until('the last transcript row', (d) => d.transcript.rows.at(-1));
+  await this.app.do({ cmd: 'menu', row: row.id, click: title });
+});
+
 // `menu-key` is the Mac app's Stop item and the GPUI app's Stop binding.
 When('I stop the turn', async function (this: ThreadbearWorld) {
   await this.until('the thread running', (d) => d.selection?.status === 'running');

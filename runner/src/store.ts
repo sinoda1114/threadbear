@@ -63,7 +63,7 @@ export function cleanPresses(raw: unknown): PressNote[] | undefined {
 const OBJECT_LISTS = ['heldReports', 'heldMail', 'waitingOn', 'reviews', 'buttons', 'subagents', 'projects', 'rewinds', 'queue', 'messageRecoveries'];
 const STRING_LISTS = ['reviewDeliveries', 'allowRules', 'pendingApprovals', 'projectsLeft', 'projectsTold'];
 const NUMBER_LISTS = ['interruptedMessages', 'withheldSeqs'];
-const OBJECTS = ['wakeCeiling', 'needs', 'looseEnds', 'stoppedWork', 'stoppedMidTurn', 'highlights', 'worktree', 'handoff', 'moved', 'startedBy', 'labReview', 'labReviewOwed', 'reviewVerdict', 'finished', 'lateChecks', 'wakeNews'];
+const OBJECTS = ['wakeCeiling', 'needs', 'looseEnds', 'stoppedWork', 'stoppedMidTurn', 'highlights', 'worktree', 'handoff', 'moved', 'startedBy', 'labReview', 'labReviewOwed', 'reviewVerdict', 'finished', 'lateChecks', 'wakeNews', 'splitPending', 'splitFrom'];
 const NESTED: [string, string, 'object' | 'string' | 'number'][] = [
   ['needs', 'asks', 'object'],
   ['needs', 'ticked', 'number'],
@@ -375,6 +375,12 @@ export type ThreadRecord = {
   sample?: true; // one of the tour's sample threads (Runner.samples): made up, never sent to
   allowRules?: string[]; // "Always allow" rules, in the CLI's syntax
   queue: QueuedSend[];
+  // A queued message being split into another thread (Runner.splitQueued),
+  // written before either side changes so a restart can finish or undo it.
+  splitPending?: { turnId: string; threadId: string; at: string };
+  // On the thread a queued message was split into: the message and the
+  // thread it came from. Its first queued message survives a restart.
+  splitFrom?: { threadId: string; turnId: string; at: string };
   // User message seqs in the event log, saved by an early Stop for the next send.
   interruptedMessages?: number[];
   // Which ordinary message carried saved rows, so an edit can undo delivery.

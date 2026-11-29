@@ -22,6 +22,9 @@ pub struct PendingMessage {
     pub queued: bool,
     /// Held in the app until a restarting runner is back.
     pub waiting_for_runner: bool,
+    /// The id `threads.send` returned for it, once the runner has answered.
+    /// A queued row's menu uses it to name exactly that queue entry.
+    pub queued_turn_id: Option<String>,
 }
 
 impl PendingMessage {

@@ -222,7 +222,7 @@ fn read_outbox<R>(cx: &App, f: impl FnOnce(&Outbox<crate::composer::RestoreDraft
 
 /// The only way the outbox moves: the event, then its clock set for its
 /// next deadline.
-fn move_outbox(
+pub(crate) fn move_outbox(
     event: OutboxEvent<crate::composer::RestoreDraft>,
     app: Option<&WeakEntity<crate::app::Threadbear>>,
     cx: &mut App,
@@ -1392,7 +1392,7 @@ impl ThreadPane {
 
     /// The outbox's messages for this thread on show again, after a send's
     /// task changed them.
-    fn show_outbox(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_outbox(&mut self, cx: &mut Context<Self>) {
         if self.subagent_id.is_some() {
             return;
         }
@@ -1574,6 +1574,18 @@ impl ThreadPane {
                 }
                 Err(_) => Answer::Refused,
             };
+            if let Some(turn_id) = res
+                .as_ref()
+                .ok()
+                .and_then(|v| v.as_ref())
+                .and_then(|v| v["turnId"].as_str())
+            {
+                let event = OutboxEvent::RunnerTurn {
+                    id: pending_id.clone(),
+                    turn_id: turn_id.to_owned(),
+                };
+                cx.update(|cx| move_outbox(event, None, cx));
+            }
             let event = OutboxEvent::Answered {
                 id: pending_id,
                 answer,

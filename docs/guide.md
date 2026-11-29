@@ -795,10 +795,14 @@ them. Windows and Linux have no spell checker here.
 A message shows in the thread as soon as you send it, faded, with a
 spinner beside it until the runner has it (a busy Mac can hold the runner
 up for a few seconds). A clock instead means it's waiting for the turn
-that's running to finish, and it starts its own turn then. If it can't be
-sent, it goes and its text is back in the composer. Starting a new thread
-keeps your message in the composer, greyed, with a spinner in place of
-Send, until the thread exists.
+that's running to finish, and it starts its own turn then. On a thread
+running on this Mac, while it waits, its right-click menu has **Split into a
+new thread**: the message leaves the queue and starts a thread of its own in
+the same folder, with the same login and access, so the two pieces of work run
+side by side. Both threads say where it went. If it can't be sent, it goes
+and its text is back in the composer. Starting a new thread keeps your
+message in the composer, greyed, with a spinner in place of Send, until the
+thread exists.
 
 ### Going back to an earlier message
 

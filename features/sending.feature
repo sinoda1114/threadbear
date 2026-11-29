@@ -231,3 +231,16 @@ Feature: Sending a message
     And I send "Check the logs too"
     Then the transcript's last row reads "(queued) Check the logs too"
     And the reply streams in and the thread goes back to idle
+
+  # The Swift app is frozen before queued-message actions.
+  @transcript.pending @swift-pending
+  Scenario: A queued message can be split into a thread of its own
+    Given the runner holds each message 4 seconds before its turn starts
+    When I open the thread "Morning brief"
+    And I send "Check the logs too"
+    Then the transcript's last row reads "(queued) Check the logs too"
+    When I choose "Split into a new thread" from the menu of the last transcript row
+    Then the open thread is "Check the logs too"
+    And the transcript shows my message "Check the logs too"
+    When I open the thread "Morning brief"
+    Then the transcript doesn't show my message "Check the logs too"

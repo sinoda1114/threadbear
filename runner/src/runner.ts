@@ -1111,8 +1111,9 @@ export class Runner {
     for (const st of this.threads.values()) if (!st.rec.coordinatorHelperFor) this.catchUpInboxGuess(st, GUESS_CATCH_UP_MS);
     for (const st of this.threads.values()) {
       try {
-        // Coordinators start their queues when the runner is listening.
-        if (!this.coordinators?.forThread(st.rec.id) && st.rec.queue.some(q => q.reviewId) && this.bucket(st.rec) === 'inbox') this.kickQueue(st);
+        // Coordinators and split-off threads start their durable queues when
+        // the runner is listening.
+        if (!this.coordinators?.forThread(st.rec.id) && st.rec.queue.some(q => q.reviewId || q.turnId === st.rec.splitFrom?.turnId) && this.bucket(st.rec) === 'inbox') this.kickQueue(st);
       } catch (e) {
         this.recoveryFailed(st, e);
       }
@@ -1499,6 +1500,30 @@ export class Runner {
     return rec;
   }
 
+  // Finishes or undoes a split a crash caught halfway. The copy in the new
+  // thread counts only when its record is durable there; without it the
+  // source queue is the only copy and stays as it was.
+  reconcileSplitPending(st: ThreadState): void {
+    const { rec } = st;
+    const pending = rec.splitPending;
+    if (!pending) return;
+    const target = this.threads.get(pending.threadId)?.rec ?? this.store.load(pending.threadId);
+    const copied = target?.splitFrom?.threadId === rec.id
+      && target.splitFrom.turnId === pending.turnId
+      && target.queue.some((q) => q.turnId === pending.turnId);
+    if (copied) rec.queue = rec.queue.filter((q) => q.turnId !== pending.turnId);
+    delete rec.splitPending;
+    this.markDirty(st);
+  }
+
+  // The split-off message's first turn.started, if it reached the log. A
+  // stale record can still hold it in the queue after that; it mustn't run
+  // twice, and the written turn is recovered as any other interrupted one.
+  splitTurnStart(rec: ThreadRecord, turnId: string): PersistedEvent | undefined {
+    const log = this.store.log(rec.id);
+    return log.read(1, Math.min(log.lastSeq, 500)).find((e) => e.type === 'turn.started' && e.turnId === turnId);
+  }
+
   // Returns true if the thread was mid-turn.
   recover(st: ThreadState): boolean {
     const { rec } = st;
@@ -1529,6 +1554,15 @@ export class Runner {
       delete rec.stoppedWork;
       this.markDirty(st);
       return false;
+    }
+    this.reconcileSplitPending(st);
+    const splitStart = rec.splitFrom ? this.splitTurnStart(rec, rec.splitFrom.turnId) : undefined;
+    // A crash can catch the split-off thread after turn.started is written
+    // but before its running record is flushed. Recover that written turn;
+    // dropping its stale queue copy would lose the request instead.
+    if (!rec.turnId && splitStart?.turnId && rec.status !== 'starting' && rec.status !== 'running' && rec.status !== 'waiting') {
+      rec.turnId = splitStart.turnId;
+      rec.status = 'starting';
     }
     // Waiting with no turn is only a subagent's card, and that subagent is
     // gone: there's no turn to pick up again.
@@ -1591,10 +1625,11 @@ export class Runner {
     }
     const coordinator = this.coordinators?.forThread(rec.id);
     const coordinatorInput = (q: QueuedSend) => Boolean(coordinator && (q.origin === 'runner' || fromMike(q.text, q)));
-    const keptQueue = rec.queue.filter(q => q.reviewId || (coordinatorInput(q) && !this.scheduledDelivery(st, q.turnId, 0, q.origin ?? null)?.started));
+    const splitInput = (q: QueuedSend) => !splitStart && rec.splitFrom?.turnId === q.turnId;
+    const keptQueue = rec.queue.filter(q => splitInput(q) || q.reviewId || (coordinatorInput(q) && !this.scheduledDelivery(st, q.turnId, 0, q.origin ?? null)?.started));
     // A stale thread.json may still hold an input whose receipt is already
     // in the log. It was delivered; neither replay it nor call it unsent.
-    rec.queue = rec.queue.filter(q => !q.reviewId && !coordinatorInput(q));
+    rec.queue = rec.queue.filter(q => !splitInput(q) && !q.reviewId && !coordinatorInput(q));
     if (rec.queue.length) {
       const texts = rec.queue.map((q) => q.text).filter(Boolean);
       this.emit(st, {
@@ -2462,6 +2497,13 @@ export class Runner {
     // so one with none at all is from an older release (legacyCeiling).
     msg.ceiling = opts.ceiling ?? 'full';
     rec.lastActivityAt = this.isoNow();
+    // A split's first message is made durable in its new thread before the
+    // old one lets it go; it starts once splitQueued kicks the queue.
+    if (opts.queueOnly) {
+      rec.queue.push(msg);
+      this.markDirty(st);
+      return turnId;
+    }
     if (rt.turn && !opts.queue && fromMike(text, opts) && this.switchWaiting(st)) {
       // He picked another login (another provider, usually) during this
       // turn, then wrote: the message is for the new one, now, as in T3
@@ -5320,6 +5362,106 @@ export class Runner {
     return true;
   }
 
+  // Moves one ordinary message of Mike's out of a thread's queue and starts
+  // it as its own thread in the same folder, with the same projects, pool and
+  // access. Automatic, card and edit traffic keeps its order where it was
+  // sent: only a plainly written user message can be split off. The move is
+  // journaled before either side changes: the new thread first holds the
+  // message without starting it, and only once that copy is durable does the
+  // old queue let it go, so a crash can't run it in both places.
+  splitQueued(threadId: string, turnId: string): { thread: ThreadSummary; turnId: string } {
+    const st = this.mustGet(threadId);
+    const i = st.rec.queue.findIndex((q) => q.turnId === turnId);
+    if (i < 0) throw new RpcError(ErrorCode.badParams, 'That message is no longer queued.');
+    const q = st.rec.queue[i]!;
+    const ordinary = (q.origin === undefined || q.origin === 'phone')
+      && !q.scheduleId
+      && !q.wakeReason
+      && !q.helperRunId
+      && !q.beforeMessage
+      && !q.retryAfterInterrupt
+      && !q.reviewId
+      && !q.reviewResponse
+      && !q.answers?.length
+      && !q.editOf
+      && !sentByAgent(q.text);
+    if (!ordinary) throw new RpcError(ErrorCode.badParams, 'Only an ordinary user message can be split into another thread.');
+    const excerpt = oneLine(q.text, LIMITS.previewChars) || 'Picture';
+    const at = this.isoNow();
+    const targetId = crypto.randomUUID();
+    const pending = { turnId, threadId: targetId, at };
+    st.rec.splitPending = pending;
+    try {
+      this.store.save(st.rec);
+    } catch (e) {
+      delete st.rec.splitPending;
+      throw e;
+    }
+    const cleanup = () => {
+      if (!this.threads.has(targetId)) return;
+      try {
+        this.delete(targetId);
+      } catch (e) {
+        this.log.warn('could not clean up an unfinished split thread', { threadId: targetId, error: String(e) });
+      }
+    };
+    const projectIds = (st.rec.projects ?? []).map((p) => p.id).filter((id) => {
+      const project = this.projects?.record(id);
+      return project && !project.archived;
+    });
+    let made: { thread: ThreadSummary; turnId: string };
+    try {
+      made = this.create({
+        text: q.text,
+        images: q.images,
+        cwd: st.rec.cwd,
+        ...(st.rec.poolId ? { poolId: st.rec.poolId } : { accountId: st.rec.accountId }),
+        provider: st.rec.provider,
+        model: st.rec.model,
+        effort: st.rec.effort,
+        permissionMode: st.rec.permissionMode,
+        origin: q.origin,
+        startedBy: { kind: 'thread', label: 'Queued message', threadId, why: `Split out of “${st.rec.title}”` },
+        detached: true,
+        ...(projectIds.length ? { projectIds } : {}),
+        id: targetId,
+        messageId: turnId,
+        queueOnly: true,
+      });
+      const split = this.mustGet(targetId);
+      split.rec.splitFrom = { threadId, turnId, at };
+      this.store.save(split.rec);
+    } catch (e) {
+      cleanup();
+      delete st.rec.splitPending;
+      try {
+        this.store.save(st.rec);
+      } catch {
+        st.rec.splitPending = pending;
+        this.markDirty(st);
+      }
+      throw e;
+    }
+    const split = this.mustGet(targetId);
+    const queueBefore = st.rec.queue;
+    st.rec.queue = st.rec.queue.filter((x) => x.turnId !== turnId);
+    delete st.rec.splitPending;
+    try {
+      this.store.save(st.rec);
+    } catch (e) {
+      st.rec.queue = queueBefore;
+      st.rec.splitPending = pending;
+      cleanup();
+      throw e;
+    }
+    // The record is already on disk; markDirty sends its new summary.
+    this.markDirty(st);
+    this.emit(st, { type: 'system.note', text: `Split a queued message into [its own thread](thread:${targetId}): “${excerpt}”` });
+    this.kickQueue(split);
+    this.emit(split, { type: 'system.note', text: `Split from [${st.rec.title}](thread:${threadId}): this message was queued behind another turn there.` }, made.turnId);
+    return { thread: this.summary(split), turnId: made.turnId };
+  }
+
   // Takes back a deleted schedule's messages still waiting for the thread,
   // each with a receipt so a retry or an old runner doesn't send it again.
   // A thread busy in a long turn otherwise got every tick's copy after
@@ -6277,7 +6419,7 @@ for (const part of [looseEndsPart, quietInboxPart, inboxGuessPart, nestedPart, c
 // starts ("14 h later · The app restarted", Mike 19 Nov).
 // `ceiling`: the most access the thread may have when these words reach its
 // agent, for words a thread with less access wrote earlier (runner/ceiling.ts).
-export type SendOptions = { ceiling?: PermissionMode; helperRunId?: string; origin?: MessageOrigin; wakeReason?: string; scheduleId?: string; preserveSchedule?: boolean; queue?: boolean; answers?: AskAnswer[]; editOf?: number; messageId?: string; scheduledSince?: number };
+export type SendOptions = { ceiling?: PermissionMode; helperRunId?: string; origin?: MessageOrigin; wakeReason?: string; scheduleId?: string; preserveSchedule?: boolean; queue?: boolean; queueOnly?: boolean; answers?: AskAnswer[]; editOf?: number; messageId?: string; scheduledSince?: number };
 
 type ScheduledDelivery = { seq: number; started: boolean; text: string; images: ImageRef[]; superseded?: false } | { superseded: true; started: true };
 
