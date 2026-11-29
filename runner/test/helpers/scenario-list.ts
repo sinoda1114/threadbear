@@ -94,6 +94,15 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: 'a thread whose folder was deleted',
+    shows: ['Moved to the default folder'],
+    play: (p) => {
+      p.say('Ready.');
+      p.endTurn({ needs: 'nothing' });
+      p.folderDeleted();
+    },
+  },
+  {
     // bruce's Claude login was signed out (canary, 13 Nov): its turns
     // failed there, and this Mac showed each as an empty reply.
     name: 'a turn that failed',

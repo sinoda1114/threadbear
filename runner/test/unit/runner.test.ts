@@ -748,8 +748,11 @@ test('a thread whose folder was deleted carries on in the default folder', async
   assert.match(sent, /^\[Threadbear handoff\]/);
   assert.match(sent, new RegExp(`Your folder ${cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} wasn't there`));
   assert.ok(sent.endsWith('Now commit it'));
-  const notes = h.events(thread.id).filter((e) => e.type === 'system.note').map((e) => e.text);
-  assert.ok(notes.some((text) => text === `This thread's folder ${cwd} wasn't there, so it carries on in the default folder, ${h.cfg.defaults.cwd}.`));
+  const note = h.events(thread.id).find((e) => e.type === 'system.note' && e.text === `Moved to the default folder, ${h.cfg.defaults.cwd}: this thread's folder ${cwd} wasn't there.`);
+  assert.ok(note);
+  assert.match(note.text, /^Moved to .+: /, 'as the desktop keeps lines worded this way on show');
+  assert.equal(note.folder, true);
+  assert.equal(note.turnId, undefined, 'the move belongs between turns, not to the next one');
   assert.ok(!h.events(thread.id).some((e) => e.type === 'error'));
   s2.init();
   s2.result();

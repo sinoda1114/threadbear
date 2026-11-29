@@ -14,7 +14,7 @@
 // steady as a unit test.
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeHarness } from './fakes.ts';
+import { makeHarness, tmpDir } from './fakes.ts';
 import { call, load, memoryBackend } from './convex-memory.ts';
 import { ConvexSync } from '../../src/sync.ts';
 import { Relay } from '../../src/relay.ts';
@@ -44,8 +44,8 @@ export type View = {
   // Plan first plans drawn as plan cards, "<first line> (waiting|go|revise)".
   plans: string[];
   messages: { role: 'user' | 'assistant'; text: string; pictures: number; origin?: string }[];
-  // The lines saying the thread's login ran out and what it did about it
-  // ("Moved to ...", "... Carrying on at ..."), which the Mac keeps on show.
+  // The runner's lines a person needs wherever they read the thread: a login
+  // running out, a saved message, a place move, a deleted folder's move.
   notes: string[];
   // Whether the last turn failed (the Mac's failed card, the website's
   // "The last turn failed"): a signed-out login on bruce read as an empty
@@ -88,6 +88,8 @@ export type Play = {
   stopForHandover(): Promise<void>;
   /** The thread's login ran out and the runner moved it to another (runner/pools.ts moveLogin). */
   loginMoved(): void;
+  /** The thread's folder is deleted; the runner moves it to the default folder (runner.ts leaveMissingFolder). */
+  folderDeleted(): void;
   /** The quiet inbox archives the finished thread, as Opus guessed it a skip (runner/inbox-guess.ts quietArchive, experiment quietInboxMine). */
   quietlyArchived(why: string): void;
   /** Alex brings it back with "Should have shown me" (threads.update's unarchive verdict). */
@@ -266,6 +268,12 @@ export async function playInto(post: Post, runner: { key: string; runnerId: stri
         h.runner.send(thread.id, text, [], { origin: 'phone' });
         h.adapter.last.init();
       },
+      folderDeleted: () => {
+        const cwd = tmpDir('tb-folder-deleted-');
+        h.runner.update({ threadId: thread.id, cwd });
+        fs.rmSync(cwd, { recursive: true, force: true });
+        h.runner.leaveMissingFolder(h.runner.threads.get(thread.id)!);
+      },
       quietlyArchived: (why) => {
         fs.writeFileSync(path.join(h.cfg.home, 'runner.json'), JSON.stringify({ experiments: { quietInboxMine: true } }));
         const st = h.runner.threads.get(thread.id)!;
@@ -317,10 +325,10 @@ function plansOf(events: Record<string, any>[]): string[] {
     });
 }
 
-// The notes that go up to the backend (a login's, a saved message's, and a
-// move to or from Hibernating or the archive), as their words.
+// The notes that go up to the backend (a login's, a saved message's, a move
+// to or from Hibernating or the archive, and a deleted folder's move), as words.
 function loginNotes(events: Record<string, any>[]): string[] {
-  return events.filter((e) => e.type === 'system.note' && (e.login === true || e.savedMessage === true || isPlaceNote(String(e.text)))).map((e) => String(e.text));
+  return events.filter((e) => e.type === 'system.note' && (e.login === true || e.savedMessage === true || e.folder === true || isPlaceNote(String(e.text)))).map((e) => String(e.text));
 }
 
 function lastFailed(events: Record<string, any>[]): boolean {

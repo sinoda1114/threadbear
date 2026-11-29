@@ -2808,7 +2808,7 @@ export class Runner {
   // data dir, so the conversation survives; what was in the folder itself
   // doesn't. The agent is told plainly, as it may otherwise work as if the
   // old checkout or project were still there.
-  leaveMissingFolder(st: ThreadState, turnId: string): boolean {
+  leaveMissingFolder(st: ThreadState): boolean {
     const { rec } = st;
     if (isDirectory(rec.cwd)) return false;
     const from = rec.cwd;
@@ -2824,7 +2824,9 @@ export class Runner {
     rec.cwdAt = rec.updatedAt = this.isoNow();
     this.markDirty(st);
     this.tellActivity({ kind: 'moved', threadId: rec.id, from, to });
-    this.emit(st, { type: 'system.note', text: `This thread's folder ${from} wasn't there, so it carries on in the default folder, ${to}.` }, turnId);
+    // Worded as a move the desktop never folds into the turn's work
+    // (row.rs is_login_note): a relayed note keeps its words, not this flag.
+    this.emit(st, { type: 'system.note', text: `Moved to the default folder, ${to}: this thread's folder ${from} wasn't there.`, folder: true });
     const notice = `[Threadbear] Your folder ${from} wasn't there, so this thread moved to the default folder, ${to}. Nothing that was in ${from} came with it. If it was a project or checkout, clone or recreate what you need before changing files; don't assume its files are still there.`;
     rec.agentNotice = rec.agentNotice ? `${rec.agentNotice}\n\n${notice}` : notice;
     this.markDirty(st);
@@ -2988,7 +2990,7 @@ export class Runner {
       const left = this.tellTornDown(st, msg.turnId);
       if (left) text = `${left}\n\n${text}`;
     }
-    if (!rt.session && this.leaveMissingFolder(st, msg.turnId)) {
+    if (!rt.session && this.leaveMissingFolder(st)) {
       // The look at the old folder is no answer for the one it moved to.
       forStart = undefined;
     }

@@ -2028,6 +2028,13 @@ test("a login's note waits for a backend that takes it, and goes up then", async
   await sync.stop();
 });
 
+test("a folder's move note goes up as a note row", () => {
+  const at = '2026-11-29T09:00:00.000Z';
+  const text = "Moved to the default folder, /home: this thread's folder /gone wasn't there.";
+  const row = toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text, folder: true } as never);
+  assert.deepEqual(row, { threadId: 't', seq: 4, role: 'note', text, at });
+});
+
 // The phone marks the wait before a turn the agent started itself with what
 // finished ("6 min later · Mine the repo finished"), and rows are all it has.
 test("a woken turn's first message row says what finished, once the backend takes it", async () => {
