@@ -2803,6 +2803,34 @@ export class Runner {
     });
   }
 
+  // A thread whose folder has gone carries on in the runner's default
+  // folder rather than failing every later turn. Its transcript is in the
+  // data dir, so the conversation survives; what was in the folder itself
+  // doesn't. The agent is told plainly, as it may otherwise work as if the
+  // old checkout or project were still there.
+  leaveMissingFolder(st: ThreadState, turnId: string): boolean {
+    const { rec } = st;
+    if (isDirectory(rec.cwd)) return false;
+    const from = rec.cwd;
+    const to = path.resolve(this.cfg.defaults.cwd);
+    // No default folder to fall back on (it has gone too): the start keeps
+    // its old error, which says how to pick another folder.
+    if (!isDirectory(to) || to === from) return false;
+    if (rec.sessionUsed) {
+      if (this.adapters[rec.provider]?.movesFolders) rec.moved ??= { fromCwd: from };
+      else rec.handoff ??= { fromCwd: from, fromAccountId: rec.accountId };
+    }
+    rec.cwd = to;
+    rec.cwdAt = rec.updatedAt = this.isoNow();
+    this.markDirty(st);
+    this.tellActivity({ kind: 'moved', threadId: rec.id, from, to });
+    this.emit(st, { type: 'system.note', text: `This thread's folder ${from} wasn't there, so it carries on in the default folder, ${to}.` }, turnId);
+    const notice = `[Threadbear] Your folder ${from} wasn't there, so this thread moved to the default folder, ${to}. Nothing that was in ${from} came with it. If it was a project or checkout, clone or recreate what you need before changing files; don't assume its files are still there.`;
+    rec.agentNotice = rec.agentNotice ? `${rec.agentNotice}\n\n${notice}` : notice;
+    this.markDirty(st);
+    return true;
+  }
+
   async deliver(st: ThreadState, msg: QueuedSend, live?: LiveLook): Promise<void> {
     const { rec, rt } = st;
     // Deleted (which leaves rt.turn as it was) or interrupted meanwhile.
@@ -2959,6 +2987,10 @@ export class Runner {
     } else if (!rt.session) {
       const left = this.tellTornDown(st, msg.turnId);
       if (left) text = `${left}\n\n${text}`;
+    }
+    if (!rt.session && this.leaveMissingFolder(st, msg.turnId)) {
+      // The look at the old folder is no answer for the one it moved to.
+      forStart = undefined;
     }
     if (!rt.session && typeof rec.agentNotice === 'string') {
       text = `${rec.agentNotice}\n\n${text}`;

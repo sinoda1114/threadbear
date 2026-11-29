@@ -683,7 +683,9 @@ the list), type a message and press Return.
 New threads start in the `ThreadbearThreads` folder in your home folder
 (`~/ThreadbearThreads`), which setup makes for you. You can pick another folder for
 one thread from the composer's + menu, or change the default in Settings
-(⌘,).
+(⌘,). If a thread's folder is later deleted, its next turn moves the thread
+to the default folder and says so in the transcript; what was in the deleted
+folder doesn't come with it.
 
 The agent starts while you write that first message, so its first reply
 comes about half a second sooner. If you change the folder, login, model,

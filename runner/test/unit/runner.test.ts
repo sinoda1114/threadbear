@@ -723,6 +723,65 @@ test('changing account or folder starts a new native session with a handoff note
   assert.equal(h.runner.get(thread.id).costUsd, 0.014);
 });
 
+test('a thread whose folder was deleted carries on in the default folder', async () => {
+  const h = makeHarness();
+  const cwd = tmpDir();
+  const { thread } = create(h, { cwd });
+  const s = h.adapter.last;
+  s.init();
+  s.text('m1:0', 'The tests pass now.');
+  s.result('completed', 0.01);
+  h.clock.advance(30 * MIN);
+  await tick();
+  assert.equal(h.runner.get(thread.id).live, false);
+  fs.rmSync(cwd, { recursive: true, force: true });
+
+  h.runner.send(thread.id, 'Now commit it');
+  await tick();
+
+  assert.equal(h.runner.get(thread.id).cwd, h.cfg.defaults.cwd);
+  assert.equal(h.adapter.sessions.length, 2);
+  const s2 = h.adapter.last;
+  assert.equal(s2.opts.resume, false);
+  assert.equal(s2.opts.cwd, h.cfg.defaults.cwd);
+  const sent = s2.sent[0].text;
+  assert.match(sent, /^\[Threadbear handoff\]/);
+  assert.match(sent, new RegExp(`Your folder ${cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} wasn't there`));
+  assert.ok(sent.endsWith('Now commit it'));
+  const notes = h.events(thread.id).filter((e) => e.type === 'system.note').map((e) => e.text);
+  assert.ok(notes.some((text) => text === `This thread's folder ${cwd} wasn't there, so it carries on in the default folder, ${h.cfg.defaults.cwd}.`));
+  assert.ok(!h.events(thread.id).some((e) => e.type === 'error'));
+  s2.init();
+  s2.result();
+  assert.equal(h.events(thread.id).at(-1).outcome, 'completed');
+  assert.equal(h.runner.get(thread.id).status, 'idle');
+});
+
+test('a Codex thread whose folder was deleted resumes in the default folder', async () => {
+  const h = makeHarness(undefined, {}, { accounts: new FakeAccounts(withCodex()) });
+  const cwd = tmpDir();
+  const { thread } = create(h, { cwd, accountId: 'codex-main' });
+  const s = h.codex.last;
+  s.init();
+  s.result();
+  h.clock.advance(30 * MIN);
+  await tick();
+  assert.equal(h.runner.get(thread.id).live, false);
+  fs.rmSync(cwd, { recursive: true, force: true });
+
+  h.runner.send(thread.id, 'carry on');
+  await tick();
+
+  assert.equal(h.runner.get(thread.id).cwd, h.cfg.defaults.cwd);
+  const s2 = h.codex.last;
+  assert.equal(h.codex.sessions.length, 2);
+  assert.equal(s2.opts.resume, true);
+  assert.equal(s2.opts.sessionId, s.opts.sessionId);
+  assert.equal(s2.opts.cwd, h.cfg.defaults.cwd);
+  assert.match(s2.sent[0].text, new RegExp(`^\\[Threadbear\\] Your folder ${cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} wasn't there`));
+  assert.ok(!h.events(thread.id).some((e) => e.type === 'error'));
+});
+
 test('a send while the CLI is shutting down waits for it, then starts the next one', async () => {
   for (const how of ['idle', 'folder'] as const) {
     const h = makeHarness();
