@@ -897,11 +897,21 @@ cargo_step() {
 # version than rust-toolchain.toml pins and rustup's is here. Homebrew's
 # cargo ignores the pin, and its newer clippy failed code nobody had changed
 # (Ville, 22 Nov). Only a cargo that names another version is passed over,
-# so a stand-in that names none (the tests' fakes) is still used.
+# so a stand-in that names none (the tests' fakes) is still used — but one
+# that can't answer --version at all is none: a version manager's shim with
+# no rust configured errors where a working cargo would answer (mise's did,
+# 29 Nov), and the real one is often rustup's beside it.
 pick_cargo() {
   local c v pin r=""
   c="$(command -v cargo || true)"
   [ -n "$c" ] || [ ! -x "$HOME/.cargo/bin/cargo" ] || c="$HOME/.cargo/bin/cargo"
+  if [ -n "$c" ] && ! (cd "$ROOT/desktop" 2>/dev/null && "$c" --version >/dev/null 2>&1); then
+    if [ "$c" != "$HOME/.cargo/bin/cargo" ] && [ -x "$HOME/.cargo/bin/cargo" ] && (cd "$ROOT/desktop" 2>/dev/null && "$HOME/.cargo/bin/cargo" --version >/dev/null 2>&1); then
+      c="$HOME/.cargo/bin/cargo"
+    else
+      c=""
+    fi
+  fi
   [ -n "$c" ] || return 0
   pin="$(sed -n 's/^channel *= *"\([0-9][0-9.]*\)".*/\1/p' "$ROOT/rust-toolchain.toml" 2>/dev/null)"
   v="$(cd "$ROOT/desktop" 2>/dev/null && "$c" --version 2>/dev/null | sed -n 's/^cargo \([0-9][0-9.]*\).*/\1/p')"
