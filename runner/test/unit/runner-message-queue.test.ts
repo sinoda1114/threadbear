@@ -129,6 +129,21 @@ test('a split turn written before its state flush is recovered as interrupted, n
   assert.ok(again.events(targetId).some((e) => e.type === 'turn.completed' && e.turnId === queued.turnId && e.outcome === 'interrupted'));
 });
 
+test('a split marker leaves with its first turn, so later restarts do not resurrect it', async () => {
+  const { h, thread } = running();
+  const queued = h.runner.send(thread.id, 'Split and finish before many events', [], { queue: true });
+  const made = h.runner.splitQueued(thread.id, queued.turnId);
+  h.adapter.last.result();
+  await tick(8);
+  const split = h.runner.mustGet(made.thread.id);
+  assert.equal(split.rec.splitFrom, undefined);
+  for (let i = 0; i < 210; i++) h.runner.emit(split, { type: 'system.note', text: `Later event ${i}` });
+
+  const again = h.restart();
+
+  assert.ok(!again.events(made.thread.id).some((e) => e.type === 'turn.completed' && e.turnId === made.turnId && e.outcome === 'interrupted'));
+});
+
 test('splitQueued refuses a missing or automatic queued message and changes nothing', () => {
   const { h, thread } = running();
   const automatic = h.runner.send(thread.id, 'Check again', [], { queue: true, origin: 'schedule', scheduleId: 's1' });

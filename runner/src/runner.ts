@@ -3872,6 +3872,13 @@ export class Runner {
       turn.projectReport = this.draining?.keep.has(rec.id) ? { toPrimary: true } : {};
     }
     const ev = this.emit(st, body, turn.turnId);
+    // The split journal is only for getting its first turn started. Once
+    // that turn has ended, leaving it would make every later restart look
+    // at a long-finished turn.
+    if (rec.splitFrom?.turnId === turn.turnId) {
+      delete rec.splitFrom;
+      this.markDirty(st);
+    }
     // Any completed turn replaces the last one's card; one that said
     // neither leaves no card, and counts as before.
     if (outcome === 'completed') {
