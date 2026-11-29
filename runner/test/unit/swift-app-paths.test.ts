@@ -49,6 +49,7 @@ const ALLOWED: Record<string, string> = {
   'runner/test/unit/dev-app-reap.test.ts': "tests the Swift app's dev-app.sh",
   'runner/test/unit/fork-view.test.ts': "reads the Swift app's sources for the fork view's checks",
   'runner/test/unit/shared-cases.test.ts': 'the Swift app (mac) is one of the apps a shared case can name',
+  'runner/test/unit/shared-copies.test.ts': "checks the Swift app's copies of the shared pictures and Pele stay byte-identical",
   'runner/test/unit/reviews.test.ts': "checks the Swift app's design review decoder against the protocol",
   'eslint.config.mjs': "lint leaves the Swift app's folders alone",
 };
