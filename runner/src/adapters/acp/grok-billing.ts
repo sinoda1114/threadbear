@@ -16,12 +16,9 @@
 import type { UsageWindow, UsageWindowKind } from '../../protocol.ts';
 import type { AdapterOutput } from '../types.ts';
 import { isPlainObject } from './normalize.ts';
-import { MIN_ROOM_PERCENT } from '../../usage.ts';
+import { FUNDED_DETAIL, MIN_ROOM_PERCENT } from '../../usage.ts';
 
 export const GROK_BILLING_METHOD = '_x.ai/billing';
-// The detail of a used-up plan's window while a balance keeps it going: the
-// runner takes it as room after a run-dry (Runner.recordReading).
-export const FUNDED_DETAIL = 'Plan used up, running on prepaid or on-demand balance';
 
 type Limits = Extract<AdapterOutput, { kind: 'limits' }>;
 

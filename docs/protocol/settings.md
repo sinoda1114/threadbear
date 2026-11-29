@@ -157,9 +157,13 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   drawing, not a contract (`runner/src/adapters/acp/devin-usage.ts`): the
   plan before `·` becomes `plan`, the percent an `other` window, `Quota`,
   and only a relative reset ("in 5h 50m") becomes a `resetsAt` against now.
-  Its single window always decides the login's room, with `blocked` under
-  1%. A screen that never draws a line that reads — signed out, no python3,
-  an old CLI — is no reading, never an error.
+  Its single window always decides the login's room. A used-up one is no
+  block: Devin goes on answering turns at 0% (its overage billing carries
+  the session — Mike, 29 Nov 2026), so the window reads the 1% floor with
+  the funded detail, as Grok's balance does (`usage.ts`, `FUNDED_DETAIL`),
+  and pools keep it, behind any login with real room. A screen that never
+  draws a line that reads — signed out, no python3, an old CLI — is no
+  reading, never an error.
 - **Cursor's plan usage** (since 29 Nov 2026). `cursor-agent acp` has no
   usage command either (one sent anyway would go to the model and cost a
   turn), so the runner reads its TUI's `/usage` panel the same way: the CLI
@@ -171,11 +175,15 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   listed — so no key can land as a prompt to the model. Polled as Gemini's
   and Devin's reads are. The panel (`runner/src/adapters/acp/cursor-usage.ts`):
   `Included`'s percent-used becomes the login's `monthly` window, `Monthly`,
-  which decides its room and its block under 1% left; the `Resets` text is
-  kept verbatim as its detail (it's localized, never parsed). `On-Demand`'s
-  `$<used> / $<limit>` becomes an `allowance` window that never decides a
-  block, and `Usage • <name>` becomes `plan`. A screen that never draws the
-  panel — signed out, no python3, an old CLI — is no reading, never an error.
+  which decides its room; the `Resets` text is kept verbatim as its detail
+  (it's localized, never parsed). `On-Demand`'s `$<used> / $<limit>` becomes
+  an `allowance` window that never decides a block, and `Usage • <name>`
+  becomes `plan`. The monthly window blocks under 1% left only with the
+  allowance spent or absent: money still in it runs Cursor past the plan's
+  share, so the window then reads the 1% floor with the funded detail
+  (which takes the reset text's place), as Grok's balance does. A screen
+  that never draws the panel — signed out, no python3, an old CLI — is no
+  reading, never an error.
 - **Cards for ACP tools.** Every frame of a tool call (its updates and its
   permission requests) is kept by id for the session, and a call is judged
   on all of them: what it said earlier can't be washed out by a later

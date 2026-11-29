@@ -7,8 +7,17 @@
 // the only way in. What it draws is for people, not a contract: anything
 // that doesn't read as expected is no reading at all. A Devin login shows
 // one quota window, so it always decides the login's room and its block.
+//
+// A used-up quota is no block: Devin goes on answering turns at 0% — its
+// overage billing carries the session (Mike, 29 Nov 2026: threads ran for
+// hours with the status line at "0% remaining", and chose it stays
+// schedulable). As with Grok's balance (usage.ts, FUNDED_DETAIL) nothing
+// says how much that buys, so the window reads the least room pools still
+// use rather than 0%, and its detail says why. A login whose plan truly
+// stops at 0% fails its turns instead, and ranDry holds it out itself.
 import type { UsageWindow } from '../../protocol.ts';
 import type { AdapterOutput } from '../types.ts';
+import { FUNDED_DETAIL, MIN_ROOM_PERCENT } from '../../usage.ts';
 
 export type DevinStatus = { plan: string; remainingPercent: number; resetInMs?: number };
 
@@ -66,5 +75,9 @@ export function devinLimits(text: string, now: number = Date.now()): Extract<Ada
   const read = parseDevinStatus(text);
   if (!read) return undefined;
   const window: UsageWindow = { kind: 'other', title: 'Quota', remainingPercent: read.remainingPercent, ...(read.resetInMs !== undefined ? { resetsAt: new Date(now + read.resetInMs).toISOString() } : {}) };
-  return { kind: 'limits', windows: [window], blocked: read.remainingPercent < 1, plan: read.plan };
+  if (window.remainingPercent < MIN_ROOM_PERCENT) {
+    window.remainingPercent = MIN_ROOM_PERCENT;
+    window.detail = FUNDED_DETAIL;
+  }
+  return { kind: 'limits', windows: [window], blocked: window.remainingPercent < MIN_ROOM_PERCENT, plan: read.plan };
 }

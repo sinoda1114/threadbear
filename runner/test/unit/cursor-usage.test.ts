@@ -40,11 +40,22 @@ test("the TUI's /usage panel is the login's monthly window and on-demand allowan
   });
 });
 
-test('an exhausted monthly window is blocked; a spent allowance alone is not', () => {
+test('an exhausted monthly window is blocked only when the on-demand allowance is spent or absent', () => {
+  // Included out but on-demand money left: Cursor runs on it, so the window
+  // reads the floor with the funded detail, as Grok's balance does.
   const out = PANEL.replace('Included        5% used', 'Included        100% used');
-  assert.equal(cursorLimits(out)?.blocked, true);
+  const funded = cursorLimits(out);
+  assert.equal(funded?.blocked, false);
+  assert.equal(funded?.windows[0]?.remainingPercent, 1);
+  assert.equal(funded?.windows[0]?.detail, 'Plan used up, running on prepaid or on-demand balance');
+  // Both spent: a real block.
+  const both = out.replace('On-Demand       $0 / $30', 'On-Demand       $30 / $30');
+  assert.equal(cursorLimits(both)?.blocked, true);
+  assert.equal(cursorLimits(both)?.windows[0]?.remainingPercent, 0);
+  // A spent allowance alone, with the monthly window fine, is no block.
   const spent = PANEL.replace('On-Demand       $0 / $30', 'On-Demand       $30 / $30');
   assert.equal(cursorLimits(spent)?.blocked, false);
+  assert.equal(cursorLimits(spent)?.windows[0]?.detail, 'Resets 12月6日');
   assert.equal(cursorLimits(spent)?.windows[1]?.remainingPercent, 0);
 });
 

@@ -16,8 +16,14 @@
 // Included is the plan's monthly window, which decides the login's room and
 // its block. On-Demand is its paid allowance, kept as an allowance window
 // that never decides the block: spending it down doesn't stop the plan.
+// Money still in it does the opposite for the monthly window — Cursor runs
+// on it past the plan's share — so while it has room a used-up window reads
+// the floor with the funded detail, as Grok's balance does (usage.ts,
+// FUNDED_DETAIL). Only with the allowance spent or absent is a used-up
+// monthly window a block.
 import type { UsageWindow } from '../../protocol.ts';
 import type { AdapterOutput } from '../types.ts';
+import { FUNDED_DETAIL, MIN_ROOM_PERCENT } from '../../usage.ts';
 
 export type CursorUsage = { windows: UsageWindow[]; blocked?: boolean; plan?: string };
 
@@ -48,22 +54,34 @@ export function parseCursorUsage(text: string): CursorUsage | undefined {
   const onDemand = ON_DEMAND.exec(clean);
   if (!included && !onDemand) return undefined;
   const windows: UsageWindow[] = [];
-  let blocked: boolean | undefined;
+  let monthly: UsageWindow | undefined;
   if (included) {
     const used = Number(included[1]);
     if (!Number.isFinite(used) || used < 0 || used > 100) return undefined;
     const remaining = 100 - used;
     const resets = RESETS.exec(clean)?.[1]?.trim();
-    windows.push({ kind: 'monthly', title: 'Monthly', remainingPercent: remaining, ...(resets ? { detail: `Resets ${resets}` } : {}) });
-    blocked = remaining < 1;
+    monthly = { kind: 'monthly', title: 'Monthly', remainingPercent: remaining, ...(resets ? { detail: `Resets ${resets}` } : {}) };
+    windows.push(monthly);
   }
+  let funded = false;
   if (onDemand) {
     const [used, limit] = [Number(onDemand[1]), Number(onDemand[2])];
     if (Number.isFinite(used) && Number.isFinite(limit) && limit > 0 && used >= 0 && used <= limit) {
       windows.push({ kind: 'allowance', title: 'On-demand', remainingPercent: Math.round(((limit - used) / limit) * 1000) / 10, detail: `$${onDemand[1]} / $${onDemand[2]}` });
+      funded = used < limit;
     }
   }
   if (!windows.length) return undefined;
+  let blocked: boolean | undefined;
+  if (monthly) {
+    // The funded detail takes the reset text's place: what money is keeping
+    // it going matters more there, and the runner knows the window by it.
+    if (funded && monthly.remainingPercent < MIN_ROOM_PERCENT) {
+      monthly.remainingPercent = MIN_ROOM_PERCENT;
+      monthly.detail = FUNDED_DETAIL;
+    }
+    blocked = monthly.remainingPercent < MIN_ROOM_PERCENT;
+  }
   // The plan's name from the panel header, the last "Usage • …" it drew.
   let plan: string | undefined;
   for (const m of clean.matchAll(HEADER)) plan = m[1]?.trim() || plan;

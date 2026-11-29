@@ -602,6 +602,13 @@ export function usageLine(u: AccountUsage | undefined, now: number = Date.now())
 // Nov 2026: it was 10%, and that 10% was going to waste on each login.
 export const MIN_ROOM_PERCENT = 1;
 
+// The detail of a used-up plan's window while money past the plan keeps it
+// going (Grok's prepaid or on-demand balance, Devin's overage, Cursor's
+// on-demand): the runner takes it as room after a run-dry
+// (Runner.recordReading). The window reads the MIN_ROOM_PERCENT floor
+// rather than 0%, which pools would pass over until the reset.
+export const FUNDED_DETAIL = 'Plan used up, running on prepaid or on-demand balance';
+
 // The tighter of the 5-hour and weekly windows, or the only one there is.
 // undefined when neither is known.
 export function accountRoom(account: Account): number | undefined {
