@@ -19,6 +19,16 @@ use std::collections::HashMap;
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 86_400_000;
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A reading older than this gets its time said in the login's row. Matches
+/// the runner's STALE_MS (runner/src/usage.ts): with Token Stats polling, a
+/// reading never gets this old unless something is wrong; without it, the
+/// reading only moves when one of the login's own turns runs, so it can be
+/// hours old with nothing wrong at all — worth dating either way.
+pub const OLD_READING_MS: i64 = 15 * 60_000;
 
 /// `AccountUsageText.chipWarning`: under this much room a window's words go
 /// orange.
@@ -416,7 +426,10 @@ pub fn clock_words<Tz: TimeZone>(at: i64, zone: &Tz) -> String {
 pub fn when<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
     match (local(at, zone), local(now, zone)) {
         (Some(d), Some(n)) if d.date_naive() == n.date_naive() => clock(&d),
-        (Some(d), Some(n)) => format!("{} {}", day_name(&d, &n), clock(&d)),
+        (Some(d), Some(n)) if (n.date_naive() - d.date_naive()).num_days().abs() < 7 => {
+            format!("{} {}", day_name(&d, &n), clock(&d))
+        }
+        (Some(d), _) => format!("{} {} {}", d.day(), MONTHS[d.month0() as usize], clock(&d)),
         _ => String::new(),
     }
 }
@@ -2751,8 +2764,13 @@ fn login_row<Tz: TimeZone>(
             });
             meters.push(Meter::new(window, samples, u.stale, now, zone));
         }
-        // When the numbers are old, since when.
-        if let (true, Some(read_at)) = (u.stale, u.read_at) {
+        // When the numbers are old, since when. By the clock, not the stale
+        // flag: the runner only calls them stale when a Token Stats baseline
+        // has gone quiet, so without Token Stats a reading can be hours old
+        // with nothing said, and the row's room looks fresher than it is. A
+        // fresh reading always carries a new readAt down the runner's rescan,
+        // so a quiet but healthy pipeline never trips this.
+        if let Some(read_at) = u.read_at.filter(|at| now - at > OLD_READING_MS) {
             more.push(format!("Numbers from {}", when(read_at, now, zone)));
         }
         more.extend(extra_lines(u, notice, now, zone));
@@ -4141,8 +4159,8 @@ mod tests {
         );
         assert_eq!(
             main.more,
-            vec!["$48.85 extra usage spent"],
-            "the shared part of the notice goes to the foot"
+            vec!["Numbers from 11:15 am", "$48.85 extra usage spent"],
+            "a reading this old is dated; the shared part of the notice goes to the foot"
         );
         assert!(!main.dot, "no colours before the stats");
         let blocked = &c[0].sections[0].logins[1];
@@ -4366,6 +4384,58 @@ mod tests {
         assert_eq!(
             c[0].sections[0].logins[0].more,
             vec!["Numbers from 11:55 am"]
+        );
+    }
+
+    // Without Token Stats nothing refreshes a reading between the login's own
+    // turns, so it can be hours old without the runner ever calling it stale
+    // (its stale flag needs a Token Stats baseline). The row still says since
+    // when.
+    #[test]
+    fn an_old_reading_says_since_when_even_when_not_stale() {
+        let mut l = logins();
+        l.accounts[0].usage = Some(
+            json!({ "source": "live", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+        );
+        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
+        assert_eq!(
+            c[0].sections[0].logins[0].more,
+            vec!["Numbers from 11:55 am"]
+        );
+    }
+
+    // A fresh reading carries a new readAt down the runner's ten-second
+    // rescan even when its numbers haven't moved, so an old readAt always
+    // means nothing has re-read the login lately, whichever the source. The
+    // one case stale can't say so: Token Stats writing away while this one
+    // login stays unread (the file's generatedAt is fresh, so no stale).
+    #[test]
+    fn a_polled_reading_is_dated_too_when_it_stops_moving() {
+        let mut l = logins();
+        l.accounts[0].usage = Some(
+            json!({ "source": "tokenStats", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+        );
+        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
+        assert_eq!(
+            c[0].sections[0].logins[0].more,
+            vec!["Numbers from 11:55 am"]
+        );
+    }
+
+    #[test]
+    fn a_fresh_reading_does_not_say_since_when() {
+        let mut l = logins();
+        l.accounts[0].usage = Some(
+            json!({ "source": "live", "readAt": iso_time(at(12, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+        );
+        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
+        assert!(
+            !c[0].sections[0].logins[0]
+                .more
+                .iter()
+                .any(|line| line.starts_with("Numbers from")),
+            "a reading 5 minutes old gets no such line: {:?}",
+            c[0].sections[0].logins[0].more
         );
     }
 
