@@ -902,15 +902,21 @@ cargo_step() {
 # no rust configured errors where a working cargo would answer (mise's did,
 # 29 Nov), and the real one is often rustup's beside it.
 pick_cargo() {
-  local c v pin r=""
-  c="$(command -v cargo || true)"
-  [ -n "$c" ] || [ ! -x "$HOME/.cargo/bin/cargo" ] || c="$HOME/.cargo/bin/cargo"
-  if [ -n "$c" ] && ! (cd "$ROOT/desktop" 2>/dev/null && "$c" --version >/dev/null 2>&1); then
-    if [ "$c" != "$HOME/.cargo/bin/cargo" ] && [ -x "$HOME/.cargo/bin/cargo" ] && (cd "$ROOT/desktop" 2>/dev/null && "$HOME/.cargo/bin/cargo" --version >/dev/null 2>&1); then
-      c="$HOME/.cargo/bin/cargo"
-    else
-      c=""
+  local c v pin r="" d
+  # The first cargo on the PATH that answers --version. A broken shim only
+  # shadows the ones behind it, not rustup's: each is tried in turn, and
+  # ~/.cargo/bin/cargo after them all (Devin's review, 29 Nov).
+  c=""
+  local IFS=:
+  for d in $PATH; do
+    [ -n "$d" ] && [ -x "$d/cargo" ] || continue
+    if (cd "$ROOT/desktop" 2>/dev/null && "$d/cargo" --version >/dev/null 2>&1); then
+      c="$d/cargo"
+      break
     fi
+  done
+  if [ -z "$c" ] && [ -x "$HOME/.cargo/bin/cargo" ] && (cd "$ROOT/desktop" 2>/dev/null && "$HOME/.cargo/bin/cargo" --version >/dev/null 2>&1); then
+    c="$HOME/.cargo/bin/cargo"
   fi
   [ -n "$c" ] || return 0
   pin="$(sed -n 's/^channel *= *"\([0-9][0-9.]*\)".*/\1/p' "$ROOT/rust-toolchain.toml" 2>/dev/null)"
