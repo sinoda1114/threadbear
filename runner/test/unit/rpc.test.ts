@@ -528,6 +528,38 @@ test('subscribe replays the gap then streams; thread.updated goes to everyone', 
   await server.close();
 });
 
+test('threads.splitQueued moves a queued message over RPC', async () => {
+  const { h, server, url } = await serve();
+  const c = await RunnerClient.connect(url, TOKEN);
+  try {
+    const first = await c.call('threads.create', { text: 'keep the turn running', accountId: 'claude-3' });
+    const running = h.adapter.last;
+    running.init();
+    // ACP-like: the running turn can't be steered, so the next send queues.
+    const rt = h.runner.mustGet(first.thread.id).rt.turn;
+    assert.ok(rt);
+    rt.noSteer = true;
+    const queued = await c.call('threads.send', { threadId: first.thread.id, text: 'split this one' });
+    assert.equal(typeof queued.turnId, 'string');
+
+    const made = await c.call('threads.splitQueued', { threadId: first.thread.id, turnId: queued.turnId });
+
+    assert.notEqual(made.thread.id, first.thread.id);
+    assert.equal(typeof made.turnId, 'string');
+    const source = await c.call('threads.events', { threadId: first.thread.id });
+    assert.ok(source.events.some((e: { type: string; text?: string }) => e.type === 'system.note' && e.text?.includes('Split a queued message')));
+    const split = await c.call('threads.events', { threadId: made.thread.id });
+    assert.ok(split.events.some((e: { type: string; text?: string }) => e.type === 'system.note' && e.text?.includes('queued behind another turn')));
+    await assert.rejects(c.call('threads.splitQueued', { threadId: first.thread.id, turnId: queued.turnId }), (e: { code: number }) => e.code === -32602);
+    running.result();
+    h.adapter.last.result();
+    await tick();
+  } finally {
+    c.close();
+    await server.close();
+  }
+});
+
 test('unauthenticated sockets are dropped: silence past the timeout, or a binary frame', async () => {
   const { server, url } = await serve({ authTimeoutMs: 200 });
   const quiet = new RunnerClient(url, undefined);

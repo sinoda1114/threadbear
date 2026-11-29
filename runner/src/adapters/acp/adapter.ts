@@ -30,6 +30,7 @@ import { SessionNotFoundError, SessionUsageLimitError } from '../types.ts';
 import { antigravityMcpSchemaDir, type AcpAgent } from './agents.ts';
 import { AcpExitedError, AcpProcess, AcpRpcError, AUTH_REQUIRED, failureNote, genericRpcMessage, isFatalExecutionError, laterFailure, outOfUsage, textFromUpdate, type AcpTimings, type InitializeResult, type RequestId } from './connection.ts';
 import { AcpMcpServer } from './mcp-http.ts';
+import { capturePtyScreen } from './pty-watch.ts';
 import { AcpNormalizer, absolutePath, diffsAgreeWithInput, hasEditContent, hasOddPatchHeader, isPlainEdit, isPlainObject, requestPaths, writesFiles, type AcpBackgroundShell, type AcpOutput, type AcpToolCall } from './normalize.ts';
 
 // Where an execute call can say it runs (OpenCode's bash tool: workdir).
@@ -237,7 +238,10 @@ export class AcpAdapter implements AgentAdapter {
     }
     const limits = deps.agent.limits;
     if (limits && 'method' in limits) this.readLimits = (account) => this.limitsNow(account, limits);
-    else if (limits) {
+    else if (limits && 'pty' in limits) {
+      this.readLimits = (account) => this.ptyNow(account, limits);
+      this.limitsPollMs = LIMITS_POLL_MS;
+    } else if (limits) {
       this.readLimits = (account) => this.usageNow(account, limits);
       this.limitsPollMs = LIMITS_POLL_MS;
     }
@@ -349,6 +353,27 @@ export class AcpAdapter implements AgentAdapter {
       },
       { deadlineMs: LIMITS_DEADLINE_MS },
     );
+  }
+
+  // A login's limits from the agent's own TUI (Devin's status line): the
+  // CLI in a pty in an empty temp folder, scraped until the line reads or
+  // the deadline passes, then killed before its session can start (nothing
+  // shows in `devin list`, 29 Nov 2026). null when it never drew a line
+  // that reads — signed out, no python3, an old CLI: never a reason to show
+  // an error.
+  private async ptyNow(account: Account, limits: Extract<NonNullable<AcpAgent['limits']>, { pty: string[] }>): Promise<Limits | null> {
+    const bin = this.binary();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'threadbear-acp-'));
+    try {
+      const text = await capturePtyScreen({ binary: bin, args: limits.pty, type: limits.type, cwd, env: this.env(account, bin), deadlineMs: LIMITS_DEADLINE_MS, enough: (t) => limits.read(t) !== undefined });
+      const read = limits.read(text);
+      if (!read && text.trim()) this.deps.log.info("the agent's usage screen didn't read", { provider: this.provider, chars: text.length });
+      return read ?? null;
+    } catch {
+      return null;
+    } finally {
+      removeQuietly(cwd);
+    }
   }
 
   // A process of its own for a small job, in an empty temp folder: closed,

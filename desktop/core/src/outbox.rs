@@ -238,6 +238,9 @@ struct Message<D> {
     /// How many summaries of its thread had come when it was sent, until
     /// it's taken (`Outbox::taken`).
     sent_at: Option<u64>,
+    /// The turn id `threads.send` returned, for splitting the runner's
+    /// queue entry rather than guessing it from the words.
+    runner_turn_id: Option<String>,
     state: State,
 }
 
@@ -252,6 +255,7 @@ impl<D> Message<D> {
             after_seq: self.after_seq,
             queued: bubble == Pending::Queued,
             waiting_for_runner: bubble == Pending::WaitingForRunner,
+            queued_turn_id: self.runner_turn_id.clone(),
         })
     }
 }
@@ -318,6 +322,17 @@ pub enum Event<D> {
     Answered {
         id: String,
         answer: Answer,
+    },
+    /// The id the runner gave the message when it took the send. Heard
+    /// just before `Answered` from the same response.
+    RunnerTurn {
+        id: String,
+        turn_id: String,
+    },
+    /// The runner moved the message out of its queue into a thread of its
+    /// own: it will never land here, so its queued bubble goes.
+    SplitOff {
+        id: String,
     },
     /// What a thread's transcript has as on its way now (its model's
     /// `pending`, after it took out what's landed): the ones it has dropped
@@ -422,6 +437,14 @@ impl<D: Clone> Outbox<D> {
                     fx.gave_back = Some(draft);
                 }
             }
+            Event::RunnerTurn { id, turn_id } => {
+                if let Some(m) = self.messages.iter_mut().find(|m| m.id == id) {
+                    m.runner_turn_id = Some(turn_id);
+                }
+            }
+            Event::SplitOff { id } => {
+                self.step(&id, Step::Dropped, now);
+            }
             Event::Transcript { thread, list } => {
                 let mut ids = Vec::new();
                 for m in self.messages.iter_mut().filter(|m| m.thread == thread) {
@@ -521,6 +544,7 @@ impl<D: Clone> Outbox<D> {
             // another message to this thread.
             gate: Gate::new(!send.remote),
             sent_at,
+            runner_turn_id: None,
             state,
         };
         let ticket = Ticket {

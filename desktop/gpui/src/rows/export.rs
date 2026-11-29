@@ -1,12 +1,16 @@
 // "Copy message" and "Copy transcript as Markdown": a port of
 // Transcript/MarkdownExport.swift, and the row's context menu.
 use super::metrics::*;
-use crate::thread::ThreadPane;
+use crate::thread::{move_outbox, ThreadPane};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
+use std::sync::Arc;
+use threadbear_client::runner::RpcError;
+use threadbear_core::inbox::ThreadSummary;
+use threadbear_core::outbox::Event as OutboxEvent;
 use threadbear_core::reducer::{
-    cost_text, duration, ApprovalDecision, DiffHunk, Event, EventsPage, PlanCardState, PlanStatus,
-    Row, RowContent, RowKind, TranscriptModel, TurnOutcome,
+    cost_text, duration, ApprovalDecision, DiffHunk, Event, EventsPage, PendingMessage,
+    PlanCardState, PlanStatus, Row, RowContent, RowKind, TranscriptModel, TurnOutcome,
 };
 
 /// The row's own content, for "Copy message". None for rows with nothing to
@@ -183,12 +187,17 @@ fn hunk_text(hunk: &DiffHunk) -> String {
 pub(crate) enum RowMenuAction {
     CopyMessage,
     Toggle,
+    SplitQueued,
     CopyTranscript,
     CopyDebugInfo,
 }
 
 /// The items of a row's menu, in order.
-pub(crate) fn row_menu(row: &Row, open: bool) -> Vec<(&'static str, RowMenuAction)> {
+pub(crate) fn row_menu(
+    row: &Row,
+    open: bool,
+    split_queued: bool,
+) -> Vec<(&'static str, RowMenuAction)> {
     let mut items = vec![];
     if message_text(row).is_some() {
         items.push(("Copy message", RowMenuAction::CopyMessage));
@@ -205,6 +214,9 @@ pub(crate) fn row_menu(row: &Row, open: bool) -> Vec<(&'static str, RowMenuActio
                 RowMenuAction::Toggle,
             ));
         }
+    }
+    if split_queued {
+        items.push(("Split into a new thread", RowMenuAction::SplitQueued));
     }
     items.push(("Copy transcript as Markdown", RowMenuAction::CopyTranscript));
     items.push(("Copy debug info", RowMenuAction::CopyDebugInfo));
@@ -266,6 +278,25 @@ fn transcript_text(title: &str, rows: &[Row]) -> String {
     format!("{}\n", parts.join("\n\n"))
 }
 
+fn split_queued_message(pane: &ThreadPane, row: &Row) -> Option<PendingMessage> {
+    // Another runner's thread can't be split through Convex yet, and a
+    // relayed send answers no turn id to name the queue entry with.
+    if pane.summary.runner_id.is_some() {
+        return None;
+    }
+    let local = row.id.strip_prefix("p:")?;
+    let pending = pane
+        .feed
+        .model()
+        .pending()
+        .iter()
+        .find(|p| p.id == local && p.queued)?;
+    if pending.queued_turn_id.as_deref()?.is_empty() {
+        return None;
+    }
+    Some(pending.clone())
+}
+
 impl ThreadPane {
     /// `menu(forRow:)`: Copy message, Expand or Collapse, Copy transcript as
     /// Markdown, and what an agent needs to find this row again.
@@ -286,14 +317,18 @@ impl ThreadPane {
                     .any(|(key, _)| key == &format!("copying/{}", p.summary.id))
             })
         });
+        let split_queued = pane
+            .upgrade()
+            .is_some_and(|p| split_queued_message(p.read(cx), &row).is_some());
         let mut menu = crate::native_text::context_items(menu, pane.clone(), window, cx)
             .min_w(px(CARD_PAD * 16.));
-        for (title, action) in row_menu(&row, open) {
+        for (title, action) in row_menu(&row, open, split_queued) {
             if action == RowMenuAction::CopyDebugInfo {
                 menu = menu.separator();
             }
             let symbol = match action {
                 RowMenuAction::CopyMessage => "doc.on.doc",
+                RowMenuAction::SplitQueued => "arrow.triangle.branch",
                 RowMenuAction::Toggle if open => "chevron.up",
                 RowMenuAction::Toggle => "chevron.down",
                 RowMenuAction::CopyTranscript => "doc.plaintext",
@@ -329,6 +364,7 @@ impl ThreadPane {
                 }
             }
             RowMenuAction::Toggle => self.toggle_row(row, cx),
+            RowMenuAction::SplitQueued => self.split_queued(row, cx),
             RowMenuAction::CopyTranscript => self.copy_transcript(cx),
             RowMenuAction::CopyDebugInfo => {
                 let info = self.debug_info(row);
@@ -358,7 +394,8 @@ impl ThreadPane {
             return Err(format!("no row starting {row:?}"));
         };
         let open = self.row_open(&found);
-        let items = row_menu(&found, open);
+        let split_queued = split_queued_message(self, &found).is_some();
+        let items = row_menu(&found, open, split_queued);
         let Some(title) = click else {
             return Ok(format!(
                 "ok {}",
@@ -390,6 +427,97 @@ impl ThreadPane {
             &runner_version,
             &events_source(&runner_version),
         )
+    }
+
+    /// Split the queued message this row shows into a thread of its own.
+    /// The runner owns the queue entry, so the local bubble goes only after
+    /// it answers; until then the banner says the click is being carried out.
+    fn split_queued(&mut self, row: &Row, cx: &mut Context<Self>) {
+        let Some(pending) = split_queued_message(self, row) else {
+            return;
+        };
+        let Some(turn_id) = pending.queued_turn_id.clone() else {
+            return;
+        };
+        let thread_id = self.summary.id.clone();
+        let key = format!("split-queued/{thread_id}/{}", pending.id);
+        let app = self.app.clone();
+        let params = serde_json::json!({
+            "threadId": thread_id,
+            "turnId": turn_id,
+            "runnerId": self.summary.runner_id,
+        });
+        // The click's place in restart order is taken here, as call_action's
+        // is. The banner itself starts in the task: the menu automation runs
+        // this with the app's entity already leased, so updating it here
+        // would lease it twice.
+        let client = self.client_handle();
+        let place = client.place_for("threads.splitQueued", &params);
+        let pending_id = pending.id;
+        cx.spawn(async move |this, cx| {
+            if !app
+                .update(cx, |app, cx| {
+                    app.begin_note(&key, "Splitting the queued message…", cx)
+                })
+                .unwrap_or(true)
+            {
+                return;
+            }
+            let res = crate::RT
+                .spawn(async move {
+                    client
+                        .call_in_restart_order_at(
+                            place,
+                            "threads.splitQueued",
+                            params,
+                            Arc::new(|_| {}),
+                        )
+                        .await
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    Err(RpcError {
+                        code: -1,
+                        message: e.to_string(),
+                        data: None,
+                    })
+                });
+            app.update(cx, |app, cx| app.end_note(&key, cx)).ok();
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(v) => {
+                        move_outbox(
+                            OutboxEvent::SplitOff { id: pending_id },
+                            Some(&this.app),
+                            cx,
+                        );
+                        if let Ok(thread) =
+                            serde_json::from_value::<ThreadSummary>(v["thread"].clone())
+                        {
+                            let id = thread.id.clone();
+                            app.update(cx, |app, _| app.store_reply_summary(thread))
+                                .ok();
+                            cx.emit(crate::rows::OpenThreadRequest(id));
+                        }
+                        this.show_outbox(cx);
+                        app.update(cx, |app, cx| app.flash_done("Split into a new thread", cx))
+                            .ok();
+                    }
+                    Err(e) => {
+                        app.update(cx, |app, cx| {
+                            app.show_error(
+                                format!("Couldn't split the queued message: {}", e.message),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// `copyTranscript`: fetches any older pages first, then copies the whole

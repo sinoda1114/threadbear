@@ -874,6 +874,9 @@ let pendingRestart;
 // starts its turn (and its user.message) that much later, as a message
 // queued behind a running turn is. Both 0 by default.
 let slow = { ms: 0, queueMs: 0 };
+// Sends whose turn hasn't started yet, by the turn id threads.send answered
+// with: what a splitQueued moves into a thread of its own.
+const queuedSends = new Map();
 // The runner's own update (protocol "Runner updates"), set by mock.updates.
 let updates = { state: 'idle', oldRunners: [] };
 
@@ -1294,8 +1297,9 @@ async function dispatch(client, method, p) {
       for (const project of startIn) join(summary, project, 'mike', true);
       broadcastSummary(threadId);
       if (startIn.length) broadcastProjects();
-      setTimeout(() => fakeTurn(threadId, p.text, p.images ?? []), 10);
-      return { thread: summary };
+      const turnId = 'turn_' + crypto.randomBytes(4).toString('hex');
+      setTimeout(() => fakeTurn(threadId, p.text, p.images ?? [], turnId), 10);
+      return { thread: summary, turnId };
     }
     // The Usage panel's Find work for it (protocol `accounts.findWork`): a
     // thread pinned to that login, or the one already open for it. A moment's
@@ -1363,9 +1367,33 @@ async function dispatch(client, method, p) {
       // As the runner has it once the CLI starts a session (the app's
       // Finish setting up counts that as a login that works).
       t.summary.nativeSessionId ??= 'mock-session-' + t.summary.id;
-      setTimeout(() => fakeTurn(t.summary.id, p.text ?? '', p.images ?? [], turnId, p.origin === 'phone' ? 'phone' : undefined, extra), 10 + slow.queueMs);
+      const timer = setTimeout(() => {
+        queuedSends.delete(turnId);
+        fakeTurn(t.summary.id, p.text ?? '', p.images ?? [], turnId, p.origin === 'phone' ? 'phone' : undefined, extra);
+      }, 10 + slow.queueMs);
+      queuedSends.set(turnId, { threadId: t.summary.id, text: p.text ?? '', images: p.images ?? [], timer });
       wakeForTopics(t.summary.id, p.text ?? '');
       return { turnId };
+    }
+    case 'threads.splitQueued': {
+      const t = need(p.threadId);
+      const queued = queuedSends.get(p.turnId);
+      if (!queued || queued.threadId !== t.summary.id) throw rpcError(-32602, 'That message is no longer queued.');
+      clearTimeout(queued.timer);
+      queuedSends.delete(p.turnId);
+      const made = await dispatch(client, 'threads.create', {
+        text: queued.text,
+        images: queued.images,
+        cwd: t.summary.cwd,
+        accountId: t.summary.accountId,
+        model: t.summary.model,
+        effort: t.summary.effort,
+        permissionMode: t.summary.permissionMode,
+      });
+      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into [its own thread](thread:${made.thread.id}): “${safeSlice(queued.text, 0, 80)}”` });
+      const sourceTitle = t.summary.title;
+      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from [${sourceTitle}](thread:${t.summary.id}): this message was queued behind another turn there.` }, made.turnId), 30);
+      return made;
     }
     case 'threads.edit': {
       // Editing a message (docs/protocol/threads.md, "Editing a message"): stop

@@ -174,6 +174,7 @@ for (const mode of MODES) {
         ['threads.update', { threadId: me.id, archived: true }],
         ['threads.delete', { threadId: full.id }],
         ['threads.edit', { threadId: me.id, seq: 1, text: 'x' }],
+        ['threads.splitQueued', { threadId: me.id, turnId: 'x' }],
         ['threads.share', { threadId: me.id, access: 'link' }],
         ['buttons.press', { threadId: me.id, buttonId: 'x' }],
         ['patches.trust', { threadId: me.id, files: [{ file: 'a', hash: 'b' }] }],
@@ -209,6 +210,18 @@ for (const mode of MODES) {
     }
   });
 }
+
+test('full: splitting a queued message is the user\'s click, never the thread\'s', async () => {
+  const { h, server, token, url } = await serve();
+  const me = thread(h, 'full');
+  try {
+    const c = await as(url, token, me.id);
+    await assert.rejects(c.call('threads.splitQueued', { threadId: me.id, turnId: 'x' }), refused);
+    c.close();
+  } finally {
+    await server.close();
+  }
+});
 
 test('every read the gate lets through is a real read, not a change', () => {
   for (const m of GATED_READS) assert.doesNotMatch(m.split('.').pop()!, /^(create|update|delete|set|save|respond|press|trust|run|pair|revoke|restart|answer|edit|share|move|merge|send)/i, m);

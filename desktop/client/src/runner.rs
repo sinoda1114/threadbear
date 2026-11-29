@@ -505,7 +505,11 @@ impl Client {
         let thread = params["threadId"].as_str().filter(|s| !s.is_empty());
         let key = match (method, thread) {
             (
-                "threads.send" | "threads.update" | "threads.setProjects" | "threads.delete",
+                "threads.send"
+                | "threads.splitQueued"
+                | "threads.update"
+                | "threads.setProjects"
+                | "threads.delete",
                 Some(id),
             ) => id.to_owned(),
             ("actions.run", Some(id)) => {

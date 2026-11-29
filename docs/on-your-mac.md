@@ -1014,7 +1014,11 @@ output cannot renew image work. Rejected oversized output imports no images.
   when it has changed, reading only assistant steps' token counts, upstream
   provider/model IDs and estimated USD cost from `session_message` (or
   `message` on OpenCode 1), never credentials, tokens or prompt text
-  (`THREADBEAR_TOKEN_TALLY=off` turns it off).
+  (`THREADBEAR_TOKEN_TALLY=off` turns it off). To read your Cursor plan's
+  usage (its TUI's `/usage` panel is the only place it shows), it also starts
+  `cursor-agent` under a pty in an empty temp folder every 10 minutes and
+  after its turns, types `/usage` once the prompt is up, kills the TUI once
+  the panel is drawn, and never sends it a prompt.
 - Whether `~/.local/bin/grok`, `~/.grok/bin/grok` or a `grok` on your PATH
   exists and where it really leads, and whether `~/.grok/auth.json` exists
   (never opened). Grok itself reads `~/.grok`, and as it does anywhere your
@@ -1026,7 +1030,10 @@ output cannot renew image work. Rejected oversized output imports no images.
   For a thread on Devin it starts `devin acp`, which reads and writes its own
   folders (`~/.local/share/devin`, `~/.config/devin`, including your MCP
   servers there, which it starts with the session) as it does anywhere you run
-  it. Threadbear never downloads it; Update runs `devin update`.
+  it. To read your plan's quota (Devin's TUI is the only place it shows), it
+  also starts `devin` under a pty in an empty temp folder every 10 minutes and
+  after its turns, kills it once the status line is drawn, and never sends it
+  a prompt. Threadbear never downloads it; Update runs `devin update`.
 - Whether `$GEMINI_HOME/antigravity-acp/acp_token.json` (`~/.gemini` by
   default) exists (never opened), and on an Antigravity thread whether its
   own `$GEMINI_HOME/antigravity-acp/brain/<sessionId>/mcp` directory exists
@@ -1095,10 +1102,10 @@ output cannot renew image work. Rejected oversized output imports no images.
 | downloads.claude.ai, registry.npmjs.org | Anthropic, npm | CLI version checks and installs; `npm ci` |
 | Anthropic, OpenAI | yours | Your threads, through the official CLIs on your own logins, and small jobs' text (titles, summaries, the librarian and fuzzy Wake when…) on whichever pool and provider order you pick in Settings > Models (Claude first, then Codex by default, using isolated `codex exec` with tools disabled). An approval card in a thread on Auto, with the thread's first and latest messages, goes to Opus through the same CLI so it can decide in your place. With the `inboxGuess` experiment on (off by default), when one of your own threads finishes with nothing for you, your last message to it and the agent's reply go to Haiku and to Opus through the same CLI, each to guess whether you needed to see it (not for a thread in a private folder). Unless you turn off Settings > General > Code review (`"labReview": false`), a thread's code change, with your message and the agent's reply, goes to your other provider's CLI as a review thread, as if you'd started one (or a fresh session of the same provider, with no other login). After a turn fails because the API couldn't be reached, the runner itself opens (and straight away closes) a connection to api.anthropic.com or chatgpt.com on port 443, at most once a minute, until one opens and the thread carries on. Nothing is sent over it (`runner/src/net-probe.ts`). |
 | OpenCode's Zen (opencode.ai), models.dev, and whichever providers you've logged it into | theirs | Only with a thread on OpenCode: that thread's prompts and tool output, through the official CLI, and small jobs' text when a pool with OpenCode logins is picked for them in Settings (according to your provider order, or when earlier providers in the pool are out of room) |
-| Cursor (api2.cursor.sh) | theirs | Only with a thread on Cursor: the same, on your own login |
+| Cursor (api2.cursor.sh) | theirs | Only with a thread on Cursor: the same, on your own login. When Cursor is set up, also its every-10-minute quota read, which starts `cursor-agent` in a pty for its `/usage` panel |
 | xAI (cli-chat-proxy.grok.com and Grok's other services) | theirs | Only with a thread on Grok: the same, on your own login, and small jobs' text when a pool with Grok logins is picked for them in Settings (according to your provider order, or when earlier providers in the pool are out of room). After a Grok turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cli-chat-proxy.grok.com as it does for the others |
 | Google (cloudcode-pa.googleapis.com and Antigravity's other services) | theirs | With a thread on Gemini: the same, on your own Google login. When Gemini is set up, also its every-10-minute `/usage` read, which asks Google for your plan's quota. After a Gemini turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cloudcode-pa.googleapis.com as it does for the others |
-| Cognition (server.codeium.com and Devin's other services) | theirs | Only with a thread on Devin: the same, on your own Devin login (its models, SWE-2.1 among them, are the ones your Devin plan offers). After a Devin turn fails because the API couldn't be reached, the runner opens (and closes) a connection to server.codeium.com as it does for the other agents |
+| Cognition (server.codeium.com and Devin's other services) | theirs | Only with a thread on Devin: the same, on your own Devin login (its models, SWE-2.1 among them, are the ones your Devin plan offers). When Devin is set up, also its every-10-minute quota read, which starts `devin` in a pty for its status line. After a Devin turn fails because the API couldn't be reached, the runner opens (and closes) a connection to server.codeium.com as it does for the other agents |
 | Fly.io (api.machines.dev) | yours, if you set it up | Never from the Mac: only from your Convex deployment, and only once you've made a virtual runner there (`boxes:setRunnerService`, docs/virtual-runners.md) and set `FLY_API_TOKEN` and `FLY_APP` on the deployment. It makes, pauses, resumes, lists and deletes a Fly Machine for each thread on a virtual runner (`convex/boxService.ts`, `convex/boxProviders/fly.ts`), and every 10 minutes lists them to delete any nobody wants. A machine's environment holds only your deployment's address and a single-use boot token that lapses in 10 minutes, and its tags name the box's rows. |
 | Mike's push relay | Mike's | Only when a paired iPhone or Android phone gets a notification (an Android phone's goes on to Google's Firebase Cloud Messaging, from the relay). It's sent from your Convex deployment, not the Mac. The text is encrypted for the phone; the relay sees the device token and thread id (`convex/push.ts`, `docs/push-relay.md`). The first time, your deployment registers with it, giving its own address; the relay keeps that address and checks it by posting a one-time code back to your deployment's `/relay/verify` (`convex/http.ts`). |
 | A UnifiedPush server (ntfy.sh or whichever distributor the phone uses) | the distributor's | Only with the Android app's F-Droid build paired: each notification is posted from your Convex deployment, not the Mac, to the https address the phone's distributor gave it, encrypted so the server sees neither the text nor the thread (`convex/push.ts` `sendWebPush`, `docs/push-relay.md`, "UnifiedPush"). Private and local addresses are refused. |

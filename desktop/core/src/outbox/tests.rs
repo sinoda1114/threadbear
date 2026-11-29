@@ -190,6 +190,57 @@ fn every_state_with_every_step() {
     }
 }
 
+/// A send's runner turn id is only for a queued bubble's menu: it stays as
+/// the message is called queued, and splitting that one takes its bubble away
+/// without touching another behind it.
+#[test]
+fn a_split_message_leaves_the_queue() {
+    let t = Instant::now();
+    let mut o = Outbox::default();
+    let (first, _) = sent(&mut o, send("t", "split me"), t);
+    o.next(
+        Event::Answered {
+            id: first.clone(),
+            answer: Answer::Took,
+        },
+        t,
+    );
+    o.next(
+        Event::RunnerTurn {
+            id: first.clone(),
+            turn_id: "turn-1".into(),
+        },
+        t,
+    );
+    o.next(Event::Clock, t + QUEUE_DELAY);
+    assert_eq!(o.state_of(&first), Some(State::Queued));
+    let pending = o.pending("t");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].queued_turn_id.as_deref(), Some("turn-1"));
+
+    let (second, _) = sent(&mut o, send("t", "still waiting"), t + ms(1));
+    o.next(
+        Event::Answered {
+            id: second.clone(),
+            answer: Answer::Took,
+        },
+        t + ms(1),
+    );
+    o.next(Event::Clock, t + QUEUE_DELAY + ms(1));
+    assert_eq!(o.pending("t").len(), 2);
+
+    o.next(Event::SplitOff { id: first.clone() }, t + ms(2));
+    assert_eq!(o.state_of(&first), None);
+    assert_eq!(o.state_of(&second), Some(State::Queued));
+    assert_eq!(
+        o.pending("t")
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        [second.as_str()]
+    );
+}
+
 #[test]
 fn what_each_state_draws_and_when_it_moves() {
     let t = Instant::now();
@@ -464,6 +515,37 @@ mod specs {
         landed(&mut o, "m", &id, t + Duration::from_secs(4));
         assert!(o.pending("m").is_empty());
         assert!(o.sending().is_empty());
+    }
+
+    /// A queued message keeps the runner's own id for it, so the row menu
+    /// can split exactly that queue entry, and a split takes its bubble away.
+    #[test]
+    fn a_queued_message_keeps_its_runner_turn_id_until_split_off() {
+        let t = Instant::now();
+        let mut o = Outbox::default();
+        let mut s = send("m", "Do this in parallel");
+        s.busy = true;
+        let (id, _) = sent(&mut o, s, t);
+        o.next(
+            Event::RunnerTurn {
+                id: id.clone(),
+                turn_id: "turn-queued".to_owned(),
+            },
+            t + ms(10),
+        );
+        o.next(
+            Event::Answered {
+                id: id.clone(),
+                answer: Answer::Took,
+            },
+            t + ms(20),
+        );
+        o.next(Event::Clock, t + ms(20) + QUEUE_DELAY);
+        let pending = o.pending("m");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].queued_turn_id.as_deref(), Some("turn-queued"));
+        o.next(Event::SplitOff { id }, t + ms(800));
+        assert!(o.pending("m").is_empty());
     }
 
     /// A second message while one is on its way isn't idle, so a restart

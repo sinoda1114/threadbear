@@ -35,6 +35,7 @@ export const THREAD_REQUESTS: Record<string, Row> = {
   'threads.subscribe': { what: 'Following it live (relaySeen skips relay events this reader has)', relay: 'yes', phone: { via: 'messages' } },
   'threads.heldBody': { what: "Opening a tool's output", relay: 'yes', phone: { via: 'eventBody' }, ios: { no: 'The iPhone shows a tool line, not its output.' }, android: { no: 'Android shows a tool line, not its output.' } },
   'threads.send': { what: 'Sending a message, pictures too', relay: 'yes', phone: { via: 'send' } },
+  'threads.splitQueued': { what: 'Splitting a queued message into a thread', relay: { no: 'The queue and new thread are on the runner that owns it.' }, phone: { no: 'Not on the phone.' } },
   'threads.interrupt': { what: 'Stop', relay: 'yes', phone: { via: 'interrupt' } },
   'threads.update': { what: 'Rename, archive, star, hibernate, and its pool, login, model or effort', relay: 'yes', phone: { via: 'update' } },
   'threads.markSeen': { what: 'Marking it read', relay: 'yes', phone: { via: 'update' } },

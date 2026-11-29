@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeHarness, tick } from '../helpers/fakes.ts';
+import { makeHarness, tick, tmpDir } from '../helpers/fakes.ts';
 import { Scheduler } from '../../src/schedules.ts';
 import { nullLogger } from '../../src/log.ts';
 import { scheduledMessageId } from '../../src/runner.ts';
 import { checkOutcome } from '../../src/schedule-check.ts';
+import { Projects } from '../../src/projects.ts';
+import { FakeClock } from '../../src/clock.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
 
 function running() {
   const h = makeHarness();
@@ -13,6 +18,141 @@ function running() {
   s.init();
   return { h, thread, turnId, s };
 }
+
+test('splitQueued moves one ordinary queued message into a new thread with its picture', () => {
+  const { h, thread, s } = running();
+  const picture = path.join(import.meta.dirname, '..', '..', '..', 'features', 'support', 'sample.png');
+  const queued = h.runner.send(thread.id, 'Split this into its own thread', [{ path: picture, mediaType: 'image/png' }], { queue: true });
+  const staying = h.runner.send(thread.id, 'Leave this one queued', [], { queue: true });
+  const queuedCopy = h.runner.mustGet(thread.id).rec.queue[0]?.images[0]?.path;
+  const before = h.adapter.sessions.length;
+
+  const made = h.runner.splitQueued(thread.id, queued.turnId);
+
+  const source = h.runner.mustGet(thread.id);
+  assert.deepEqual(source.rec.queue.map((q) => q.turnId), [staying.turnId]);
+  assert.equal(s.ended, false, 'the running turn is left alone');
+  assert.equal(h.adapter.sessions.length, before + 1);
+  const split = h.runner.mustGet(made.thread.id);
+  assert.equal(split.rec.cwd, source.rec.cwd);
+  assert.equal(split.rec.accountId, source.rec.accountId);
+  assert.equal(split.rec.permissionMode, source.rec.permissionMode);
+  assert.equal(split.rec.startedBy?.kind, 'thread');
+  assert.equal(split.rec.startedBy?.threadId, thread.id);
+  assert.equal(split.rec.detached, true);
+  assert.equal(h.adapter.last.sent[0]?.text, 'Split this into its own thread');
+  assert.equal(h.adapter.last.sent[0]?.images.length, 1);
+  assert.notEqual(h.adapter.last.sent[0]?.images[0]?.path, picture);
+  assert.notEqual(h.adapter.last.sent[0]?.images[0]?.path, queuedCopy);
+  assert.ok(fs.existsSync(h.adapter.last.sent[0]!.images[0]!.path));
+  assert.ok(h.events(thread.id).some((e) => e.type === 'system.note' && e.text.includes('Split a queued message')));
+  assert.ok(h.events(made.thread.id).some((e) => e.type === 'system.note' && e.text.includes('queued behind another turn')));
+});
+
+test('splitQueued carries projects and the pool into the new thread', () => {
+  const home = tmpDir();
+  const projects = new Projects({ home, clock: new FakeClock(), log: nullLogger });
+  const h = makeHarness(home, {}, { projects });
+  projects.start(h.runner);
+  const project = projects.create({ title: 'Split context', goals: 'Keep the split brief', by: 'mike' });
+  const { thread } = h.runner.create({ text: 'Measure', poolId: 'claude' });
+  h.adapter.last.init();
+  projects.changeMembership(thread.id, { add: [project.id], by: 'mike' });
+  const queued = h.runner.send(thread.id, 'Split with the same context', [], { queue: true });
+
+  const made = h.runner.splitQueued(thread.id, queued.turnId);
+
+  const split = h.runner.mustGet(made.thread.id);
+  assert.equal(split.rec.poolId, h.runner.mustGet(thread.id).rec.poolId);
+  assert.ok(split.rec.projects?.some((p) => p.id === project.id));
+  assert.match(h.adapter.last.opts.instructions ?? '', /Split context/);
+  assert.match(h.adapter.last.opts.instructions ?? '', /Keep the split brief/);
+});
+
+test('a crash after the split copy reaches the new thread does not run it twice', () => {
+  const { h, thread } = running();
+  const queued = h.runner.send(thread.id, 'Split surviving a restart', [], { queue: true });
+  const source = h.runner.mustGet(thread.id);
+  const targetId = crypto.randomUUID();
+  const at = new Date(h.clock.now()).toISOString();
+  source.rec.splitPending = { turnId: queued.turnId, threadId: targetId, at };
+  h.store.save(source.rec);
+  h.runner.create({
+    text: 'Split surviving a restart',
+    cwd: source.rec.cwd,
+    accountId: source.rec.accountId,
+    id: targetId,
+    messageId: queued.turnId,
+    queueOnly: true,
+  });
+  const copied = h.runner.mustGet(targetId);
+  copied.rec.splitFrom = { threadId: thread.id, turnId: queued.turnId, at };
+  h.store.save(copied.rec);
+
+  const again = h.restart();
+
+  assert.deepEqual(again.runner.mustGet(thread.id).rec.queue.map((q) => q.turnId), []);
+  assert.equal(again.runner.mustGet(thread.id).rec.splitPending, undefined);
+  const split = again.runner.mustGet(targetId);
+  assert.equal(split.rec.queue.length, 0, 'the durable copy started rather than waiting for a second split');
+  assert.equal(split.rt.turn?.turnId, queued.turnId);
+  assert.equal(again.adapter.last.sent[0]?.text, 'Split surviving a restart');
+});
+
+test('a split turn written before its state flush is recovered as interrupted, not rerun', () => {
+  const { h, thread } = running();
+  const queued = h.runner.send(thread.id, 'Split interrupted before its state was saved', [], { queue: true });
+  const source = h.runner.mustGet(thread.id);
+  const targetId = crypto.randomUUID();
+  const at = new Date(h.clock.now()).toISOString();
+  source.rec.splitPending = { turnId: queued.turnId, threadId: targetId, at };
+  h.store.save(source.rec);
+  h.runner.create({
+    text: 'Split interrupted before its state was saved',
+    cwd: source.rec.cwd,
+    accountId: source.rec.accountId,
+    id: targetId,
+    messageId: queued.turnId,
+    queueOnly: true,
+  });
+  const copied = h.runner.mustGet(targetId);
+  copied.rec.splitFrom = { threadId: thread.id, turnId: queued.turnId, at };
+  h.store.save(copied.rec);
+  h.runner.emit(copied, { type: 'user.message', text: 'Split interrupted before its state was saved', images: [] }, queued.turnId);
+  h.runner.emit(copied, { type: 'turn.started', turnId: queued.turnId }, queued.turnId);
+
+  const again = h.restart();
+
+  const split = again.runner.mustGet(targetId);
+  assert.equal(split.rec.queue.length, 0, 'the written turn is not sent again');
+  assert.equal(split.rt.turn, undefined);
+  assert.ok(again.events(targetId).some((e) => e.type === 'turn.completed' && e.turnId === queued.turnId && e.outcome === 'interrupted'));
+});
+
+test('a split marker leaves with its first turn, so later restarts do not resurrect it', async () => {
+  const { h, thread } = running();
+  const queued = h.runner.send(thread.id, 'Split and finish before many events', [], { queue: true });
+  const made = h.runner.splitQueued(thread.id, queued.turnId);
+  h.adapter.last.result();
+  await tick(8);
+  const split = h.runner.mustGet(made.thread.id);
+  assert.equal(split.rec.splitFrom, undefined);
+  for (let i = 0; i < 210; i++) h.runner.emit(split, { type: 'system.note', text: `Later event ${i}` });
+
+  const again = h.restart();
+
+  assert.ok(!again.events(made.thread.id).some((e) => e.type === 'turn.completed' && e.turnId === made.turnId && e.outcome === 'interrupted'));
+});
+
+test('splitQueued refuses a missing or automatic queued message and changes nothing', () => {
+  const { h, thread } = running();
+  const automatic = h.runner.send(thread.id, 'Check again', [], { queue: true, origin: 'schedule', scheduleId: 's1' });
+  const before = h.adapter.sessions.length;
+  assert.throws(() => h.runner.splitQueued(thread.id, 'missing'), /no longer queued|not queued/i);
+  assert.throws(() => h.runner.splitQueued(thread.id, automatic.turnId), /ordinary user message/i);
+  assert.deepEqual(h.runner.mustGet(thread.id).rec.queue.map((q) => q.turnId), [automatic.turnId]);
+  assert.equal(h.adapter.sessions.length, before);
+});
 
 test('rebooked reminders keep only the current queued text while a turn runs', async () => {
   const { h, thread, s } = running();

@@ -561,6 +561,30 @@ test("GitHub's runs read no records, and no test file inherits the records folde
   }
 });
 
+test("a cargo that can't answer --version is passed over for rustup's: a version manager's broken shim is no cargo", () => {
+  const c = checkout();
+  try {
+    // A version manager's shim with no rust configured (mise's, 29 Nov):
+    // first on the PATH, and every call errors instead of answering.
+    c.put('bin/cargo', '#!/bin/bash\necho "mise ERROR No version is set for shim: cargo" >&2\nexit 1\n', 0o755);
+    c.put('bin/rustc', '#!/bin/bash\nexit 1\n', 0o755);
+    // rustup's own, working, where pick_cargo looks next. It writes down
+    // what it was asked, so the test can tell it was the one that ran.
+    const cargoHome = path.join(c.home, '.cargo', 'bin');
+    fs.mkdirSync(cargoHome, { recursive: true });
+    const used = path.join(c.home, 'cargo-used');
+    fs.writeFileSync(path.join(cargoHome, 'cargo'), `#!/bin/bash\necho "$*" >>${JSON.stringify(used)}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(cargoHome, 'rustc'), '#!/bin/bash\n[ "$1" != --version ] || echo "rustc 1.99.1"\n', { mode: 0o755 });
+    const r = run(c);
+    assert.equal(r.status, 0, r.out);
+    assert.match(line(r.out, 'desktop core tests'), /^ok/, r.out);
+    assert.ok(fs.existsSync(used), "rustup's cargo ran the desktop steps");
+    assert.match(fs.readFileSync(used, 'utf8'), /--locked --no-fail-fast/, 'the core tests themselves went through it');
+  } finally {
+    c.remove();
+  }
+});
+
 // Hetzner Cloud's release lives under "Application Support": the script
 // compared import.meta.url (%20) with a bare file:// path, never ran its main,
 // and printed nothing (couldn't update to 27ea98efe, 22 Nov 2026).

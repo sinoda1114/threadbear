@@ -12,6 +12,8 @@ import { exeName } from '../../platform.ts';
 import { grokGuardDir, grokTrusts, guardPluginName } from './grok-guard.ts';
 import { GROK_BILLING_METHOD, grokLimits } from './grok-billing.ts';
 import { agyLimits } from './agy-usage.ts';
+import { devinLimits } from './devin-usage.ts';
+import { cursorLimits } from './cursor-usage.ts';
 import type { AdapterOutput } from '../types.ts';
 
 export type AcpProvider = Extract<Provider, 'cursor' | 'opencode' | 'grok' | 'antigravity' | 'devin'>;
@@ -110,8 +112,15 @@ export type AcpAgent = {
   // the session lists it among its commands, read with its answer's text and
   // session/new's result. That one's turns carry no reading, so the runner
   // reads it in a short-lived process every few minutes and soon after each
-  // of its turns (AcpAdapter.limitsPollMs, limit-recheck.ts).
-  limits?: { method: string; read(result: unknown): AcpLimits | undefined } | { command: string; read(text: string, session: unknown): AcpLimits | undefined };
+  // of its turns (AcpAdapter.limitsPollMs, limit-recheck.ts). Or the agent's
+  // own TUI, when it is the only place the limits show (Devin's status line:
+  // devin-usage.ts): the CLI is run under a pty with these args, its screen
+  // scraped until read takes it or the deadline passes (pty-watch.ts), then
+  // killed. It polls the same way. `type` is for a TUI that needs a key
+  // first (Cursor's /usage: cursor-usage.ts): each step's text goes in only
+  // once its `when` marker shows on the screen, so a key never lands in a
+  // prompt that would send it to the model.
+  limits?: { method: string; read(result: unknown): AcpLimits | undefined } | { command: string; read(text: string, session: unknown): AcpLimits | undefined } | { pty: string[]; type?: { when: string; text: string; at?: number }[]; read(text: string): AcpLimits | undefined };
   // Reports thought_level only for the session's active model (OpenCode 2),
   // so models() switches through each model to discover its effortLevels even
   // when the initial model has none.
@@ -540,6 +549,22 @@ export const ACP_AGENTS: Record<AcpProvider, AcpAgent> = {
     // Its ask and plan modes are read-only, so a thread that has to ask
     // runs in one of those: it can't change anything, card or no card.
     modeFor: (mode) => (mode === 'full' ? 'agent' : mode === 'plan' ? 'plan' : 'ask'),
+    // `cursor-agent acp` lists no usage command (one sent anyway would go
+    // to the model), so its TUI's /usage panel under a pty is the only read
+    // (2026.11.22, 29 Nov 2026). Each step's key goes in only once its own
+    // marker is drawn: /usage once the prompt's placeholder shows, Enter
+    // once its menu line is listed, so no key can land as a prompt. The
+    // TUI is killed once the panel reads, before a chat could be saved.
+    // The first key waits out the TUI's own load (typed earlier it's echoed
+    // but its menu never opens).
+    limits: {
+      pty: ['--trust'],
+      type: [
+        { when: 'Plan, search, build anything', at: 8_000, text: '/usage' },
+        { when: 'Show plan and on-demand usage', text: '\r' },
+      ],
+      read: cursorLimits,
+    },
   },
   grok: {
     provider: 'grok',
@@ -613,6 +638,13 @@ export const ACP_AGENTS: Record<AcpProvider, AcpAgent> = {
     // can approve more, so, as with Cursor, a thread that has to ask runs in
     // Ask or Plan (both read-only) and only Full access gets Bypass.
     modeFor: (mode) => (mode === 'full' ? 'bypass' : mode === 'plan' ? 'plan' : 'ask'),
+    // /usage is the REPL's own command: `devin acp` answers "Unknown
+    // command" (3000.15.14, 29 Nov 2026), so the TUI's status line under a
+    // pty is the only read. The REPL is killed on the line's first draw,
+    // before its session starts: nothing shows in `devin list`.
+    // --respect-workspace-trust false: its temp folder is never trusted,
+    // and trusting it would only ever be asked, not needed for the line.
+    limits: { pty: ['--respect-workspace-trust', 'false'], read: devinLimits },
   },
 };
 

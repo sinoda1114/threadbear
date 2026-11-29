@@ -165,6 +165,10 @@ export class CallerGate {
     // Reinstalling stops every thread's runner; an agent hands that to the
     // user (install-runner.sh refuses from a thread too), Full access or not.
     if (method === 'runner.reinstall') throw new RpcError(ErrorCode.notAllowed, "Reinstalling the runner stops every thread's turn, so it's the user's to do: Reinstall now in the app's Updates panel.");
+    // Splitting a queued message drops it where it was and starts a new
+    // thread: the user's click in the app, never a thread's own call at any
+    // access.
+    if (method === 'threads.splitQueued') throw new RpcError(ErrorCode.notAllowed, "Splitting a queued message into another thread is the user's to do, from the queued message's menu in the app.");
     // A year-long token changes which Claude account a login (on any of
     // the user's runners) runs as: a thread could approve the page with an
     // account of its own choosing. Only the user's click in the app, Full
