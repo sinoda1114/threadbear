@@ -2366,7 +2366,10 @@ app can start a thread for you with `threadbear://new?text=<words>`, plus
 box opens with the words in it, in that project and folder if this Mac has
 them, and nothing is sent until you press Send. The iPhone app takes the same
 link and opens its New thread sheet with the words (Earshot's Ask Claude
-button uses it to start a thread that works out who a voice was). With
+button uses it to start a thread that works out who a voice was). The new
+desktop app also takes `threadbear://settings`, which opens Settings on
+General, and `threadbear://settings/models`, which opens the section it names
+(`general`, `models`, `pools`, `runners`, `devices` or `keyboard`). With
 the new desktop app installed beside the Mac app, those links open the new
 one; `desktop/scripts/thread-links.sh swift` sends them back to the Mac app.
 
