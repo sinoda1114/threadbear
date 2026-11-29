@@ -198,6 +198,7 @@ export const newThreadsPart = {
     detached?: boolean;
     coordinatorHelperFor?: string;
     id?: string;
+    queueOnly?: boolean;
   }, warmId?: string): { st: ThreadState; notes: string[]; loginNote?: string; spare?: Spare } {
     // A request waiting for model catalogs can try again with the warm CLI.
     const warm = warmId && this.spare?.id === warmId && !this.threads.has(warmId) ? this.spare : undefined;
@@ -249,12 +250,15 @@ export const newThreadsPart = {
     detached?: boolean;
     coordinatorHelperFor?: string;
     id?: string;
+    queueOnly?: boolean;
   }, ids?: { id: string; sessionId: string }): { rec: ThreadRecord; account: Account; poolId?: string; notes: string[]; loginNote?: string } {
     // A box runs one thread (docs/virtual-runners.md, decision 1): only that
     // one, once, under its own id. Anything else asks the main Mac
     // (create_thread from a box files a request, as from any runner key).
     if (this.boxThread !== undefined) {
       if (params.id !== this.boxThread || this.threads.has(this.boxThread)) throw new RpcError(ErrorCode.badParams, "This runner is a box for one thread, so it can't start another here.");
+    } else if (params.id !== undefined && !params.queueOnly) {
+      throw new RpcError(ErrorCode.badParams, 'Only a box names the id of a new thread.');
     } else if (params.id !== undefined && (this.threads.has(params.id) || this.store.load(params.id))) {
       throw new RpcError(ErrorCode.badParams, `Thread already exists: ${params.id}`);
     }
