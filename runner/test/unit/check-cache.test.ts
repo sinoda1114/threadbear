@@ -454,7 +454,7 @@ test('check.sh skips what passed with the same inputs, says so, and runs what ch
     const again = run(c);
     assert.equal(again.status, 0, again.out);
     // (When; a check host's copy is always on main, so it says no branch.)
-    assert.match(line(again.out, 'web tests'), /^ok\s+web tests\s+0s  \(skipped: passed with the same inputs \d\d \w+ \d\d:\d\d\)$/, again.out);
+    assert.match(line(again.out, 'web tests'), /^ok\s+web tests\s+0s  \(skipped: passed with the same inputs \d\d \S+ \d\d:\d\d\)$/, again.out);
     assert.match(line(again.out, 'runner unit tests'), /^ok .*\(skipped: all 2 test files passed/, again.out);
 
     // One test's import changes: just that file runs, and the line says so.
