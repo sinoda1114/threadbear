@@ -485,6 +485,10 @@ const ANTIGRAVITY_EXHAUSTED_STATUS = /, Status: RESOURCE_EXHAUSTED\b/;
 const ANTIGRAVITY_RATE_RETRY = /\b(?:requests?|tokens?) per (?:minute|hour)\b|\bretry in \d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/i;
 
 type State = 'starting' | 'ready' | 'turn' | 'closing' | 'closed';
+// ACP cannot hand a held message over with end_turn's refusal: the first
+// refusal tells the agent to end this response so the message becomes the
+// next prompt. Two is only the backstop for one that keeps calling anyway,
+// the same cap Claude and Codex have for a handover that never comes.
 const UNREAD_REFUSALS = 2;
 // failure: what the agent said went wrong in the turn outside the prompt's
 // answer (Grok's retry_state and turn_completed notes), with any HTTP status.

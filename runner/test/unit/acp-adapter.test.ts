@@ -413,7 +413,7 @@ test('the reply, its usage and cost come through; messages sent during a turn ru
   assert.ok(r.outputs.some((o) => o.kind === 'cliVersion' && o.version === '9.9.9'));
 });
 
-test('unreadMessage gives a held message two refusals, then lets the part end', async () => {
+test('unreadMessage caps a held message at two refusals and clears when it starts', async () => {
   const r = rig({ mode: 'full' });
   const s = r.start();
   const done = r.nextResult();
@@ -421,7 +421,7 @@ test('unreadMessage gives a held message two refusals, then lets the part end', 
   s.send({ id: 'b', text: 'late', images: [] });
   assert.equal(s.unreadMessage(), true, 'held for a later prompt (1/2)');
   assert.equal(s.unreadMessage(), true, 'held for a later prompt (2/2)');
-  assert.equal(s.unreadMessage(), false, 'capped so the first part can end');
+  assert.equal(s.unreadMessage(), false, 'capped so a repeated end_turn cannot loop forever');
   await done;
   await until(() => r.log().filter((l) => l.prompt).length === 2);
   assert.equal(s.unreadMessage(), false, 'cleared once the held message starts');

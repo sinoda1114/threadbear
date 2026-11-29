@@ -287,9 +287,12 @@ export interface AgentSession {
   // For end_turn's handler: whether a message sent into the running turn is
   // one the CLI hasn't handed to the agent yet, so the call being handled was
   // written without it. Each call counts as a refusal for the messages still
-  // waiting, and a message is refused for twice at most: the refusal is what
-  // it is handed over with. Only on an adapter whose CLI says when it hands
-  // one over.
+  // waiting, and a message is refused for twice at most, so a handover that
+  // never comes cannot hold the turn open. The refusal is what a CLI that can
+  // do so hands it over with; where it cannot (ACP), the runner keeps the
+  // logical turn open and the message runs as the next prompt. Only on an
+  // adapter whose CLI says when it hands one over, or that knows a queued
+  // input cannot have been handed over.
   unreadMessage?(): boolean;
   // Moves the session to another folder from its next turn, in the same
   // native session. Only on adapters with movesFolders.
