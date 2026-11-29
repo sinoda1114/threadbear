@@ -78,7 +78,7 @@ import { threadEnv } from './restart.ts';
 import { worktreeInstructions } from './worktrees.ts';
 import { type AccountRegistry, type LearnedAccountInfo } from './accounts.ts';
 import { ACCESS_OFF_HOLD_MS, ACCESS_OFF_TEXT, type SignInState } from './sign-in-state.ts';
-import { decidingWindows, FUNDED_DETAIL, MIN_ROOM_PERCENT, pickAccount as pickByRoom, type UsageReading } from './usage.ts';
+import { decidingWindows, continuesPastPlan, MIN_ROOM_PERCENT, pickAccount as pickByRoom, type UsageReading } from './usage.ts';
 import { outOfUsage } from './adapters/acp/connection.ts';
 import { RUNNER_VERSION, expandHome, paths, peekRunnerJson, type Config } from './config.ts';
 import { limitWhy, loginOk, nextLogin, pickInPool, poolAccounts } from './pools.ts';
@@ -1284,9 +1284,9 @@ export class Runner {
     const least = deciding.length ? Math.min(...deciding.map((w) => w.remainingPercent)) : undefined;
     const was = this.dryRoom.get(accountId);
     const dryUntil = this.ranDry.get(accountId);
-    // Grok running on a prepaid or on-demand balance past its plan reads as
-    // the 1% floor whatever it read before; that balance is room.
-    const funded = reading.windows.some((w) => w.detail === FUNDED_DETAIL);
+    // Running past the plan on a balance or a free model reads as the 1%
+    // floor whatever it read before; that continuation is room.
+    const funded = reading.windows.some((w) => continuesPastPlan(w.detail));
     if (reading.blocked === false && least !== undefined && least >= MIN_ROOM_PERCENT && (was === undefined || least > was || funded)) {
       this.ranDry.delete(accountId);
       this.dryRoom.delete(accountId);

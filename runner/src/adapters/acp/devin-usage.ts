@@ -8,16 +8,17 @@
 // that doesn't read as expected is no reading at all. A Devin login shows
 // one quota window, so it always decides the login's room and its block.
 //
-// A used-up quota is no block: Devin goes on answering turns at 0% — its
-// overage billing carries the session (Mike, 29 Nov 2026: threads ran for
-// hours with the status line at "0% remaining", and chose it stays
-// schedulable). As with Grok's balance (usage.ts, FUNDED_DETAIL) nothing
-// says how much that buys, so the window reads the least room pools still
-// use rather than 0%, and its detail says why. A login whose plan truly
-// stops at 0% fails its turns instead, and ranDry holds it out itself.
+// A used-up quota is no block: a free model doesn't use it, and a paid one
+// may go on overage billing (Mike, 29 Nov 2026: threads ran for hours with
+// the status line at "0% remaining", and chose it stays schedulable). As
+// with Grok's balance (usage.ts, FUNDED_DETAIL) nothing says how much
+// overage buys, so the window reads the least room pools still use rather
+// than 0%, and its detail says why without calling free models overage. A
+// login whose plan truly stops at 0% fails its turns instead, and ranDry
+// holds it out itself.
 import type { UsageWindow } from '../../protocol.ts';
 import type { AdapterOutput } from '../types.ts';
-import { FUNDED_DETAIL, MIN_ROOM_PERCENT } from '../../usage.ts';
+import { DEVIN_CONTINUATION_DETAIL, MIN_ROOM_PERCENT } from '../../usage.ts';
 
 export type DevinStatus = { plan: string; remainingPercent: number; resetInMs?: number };
 
@@ -77,7 +78,7 @@ export function devinLimits(text: string, now: number = Date.now()): Extract<Ada
   const window: UsageWindow = { kind: 'other', title: 'Quota', remainingPercent: read.remainingPercent, ...(read.resetInMs !== undefined ? { resetsAt: new Date(now + read.resetInMs).toISOString() } : {}) };
   if (window.remainingPercent < MIN_ROOM_PERCENT) {
     window.remainingPercent = MIN_ROOM_PERCENT;
-    window.detail = FUNDED_DETAIL;
+    window.detail = DEVIN_CONTINUATION_DETAIL;
   }
   return { kind: 'limits', windows: [window], blocked: window.remainingPercent < MIN_ROOM_PERCENT, plan: read.plan };
 }

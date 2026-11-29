@@ -603,11 +603,19 @@ export function usageLine(u: AccountUsage | undefined, now: number = Date.now())
 export const MIN_ROOM_PERCENT = 1;
 
 // The detail of a used-up plan's window while money past the plan keeps it
-// going (Grok's prepaid or on-demand balance, Devin's overage, Cursor's
-// on-demand): the runner takes it as room after a run-dry
-// (Runner.recordReading). The window reads the MIN_ROOM_PERCENT floor
-// rather than 0%, which pools would pass over until the reset.
+// going (Grok's prepaid or on-demand balance, Cursor's on-demand). Devin's
+// own detail also names its free models, which need no money past the plan.
+// The runner takes either as room after a run-dry (Runner.recordReading). The
+// window reads the MIN_ROOM_PERCENT floor rather than 0%, which pools would
+// pass over until the reset.
 export const FUNDED_DETAIL = 'Plan used up, running on prepaid or on-demand balance';
+export const DEVIN_CONTINUATION_DETAIL = 'Plan used up; free or overage-billed models can still run';
+
+// Whether a used-up plan's detail says work can go on past it, by balance or
+// by a model that is itself free.
+export function continuesPastPlan(detail: string | undefined): boolean {
+  return detail === FUNDED_DETAIL || detail === DEVIN_CONTINUATION_DETAIL;
+}
 
 // The tighter of the 5-hour and weekly windows, or the only one there is.
 // undefined when neither is known.

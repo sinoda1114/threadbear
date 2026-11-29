@@ -17,17 +17,17 @@ test('the TUI status line is the login\'s plan and quota window', () => {
   assert.deepEqual(parseDevinStatus(CAPTURED), { plan: 'Pro', remainingPercent: 0, resetInMs: 5 * 3_600_000 + 50 * 60_000 });
   assert.deepEqual(devinLimits(CAPTURED, NOW), {
     kind: 'limits',
-    windows: [{ kind: 'other', title: 'Quota', remainingPercent: 1, resetsAt: '2026-11-29T07:50:00.000Z', detail: 'Plan used up, running on prepaid or on-demand balance' }],
+    windows: [{ kind: 'other', title: 'Quota', remainingPercent: 1, resetsAt: '2026-11-29T07:50:00.000Z', detail: 'Plan used up; free or overage-billed models can still run' }],
     blocked: false,
     plan: 'Pro',
   });
 });
 
-test('a used-up quota is no block: Devin answers turns past 0% on its overage, so the window reads the floor with the funded detail', () => {
+test('a used-up quota is no block: free or overage-billed models can still run, so the window reads the floor with its detail', () => {
   const read = devinLimits('Pro · 0% remaining (resets in 2h 0m)', NOW);
   assert.equal(read?.blocked, false);
   assert.equal(read?.windows[0]?.remainingPercent, 1);
-  assert.equal(read?.windows[0]?.detail, 'Plan used up, running on prepaid or on-demand balance');
+  assert.equal(read?.windows[0]?.detail, 'Plan used up; free or overage-billed models can still run');
   // Under the floor but not zero floors the same way.
   assert.equal(devinLimits('Pro · 0.5% remaining (resets in 2h 0m)', NOW)?.windows[0]?.remainingPercent, 1);
   // At the floor or over it the true share shows, with no detail.

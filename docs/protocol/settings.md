@@ -158,10 +158,10 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   plan before `·` becomes `plan`, the percent an `other` window, `Quota`,
   and only a relative reset ("in 5h 50m") becomes a `resetsAt` against now.
   Its single window always decides the login's room. A used-up one is no
-  block: Devin goes on answering turns at 0% (its overage billing carries
-  the session — Mike, 29 Nov 2026), so the window reads the 1% floor with
-  the funded detail, as Grok's balance does (`usage.ts`, `FUNDED_DETAIL`),
-  and pools keep it, behind any login with real room. A screen that never
+  block: free models don't use it, and paid ones may go on overage billing
+  (Mike, 29 Nov 2026), so the window reads the 1% floor with Devin's
+  continuation detail (`usage.ts`, `DEVIN_CONTINUATION_DETAIL`), and pools
+  keep it, behind any login with real room. A screen that never
   draws a line that reads — signed out, no python3, an old CLI — is no
   reading, never an error.
 - **Cursor's plan usage** (since 29 Nov 2026). `cursor-agent acp` has no
