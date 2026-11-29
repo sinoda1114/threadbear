@@ -688,7 +688,15 @@ async function agyPrompt(id, p, s, word, rest) {
 }
 
 let clientForms = false;
+let authenticated = false;
 const handlers = {
+  authenticate: (p) => {
+    if (!env.FAKE_ACP_REQUIRE_AUTH) throw new Error('no authentication needed');
+    if (p?.methodId !== 'cursor_login') throw new Error('unknown auth method');
+    authenticated = true;
+    log({ authenticated: p.methodId });
+    return {};
+  },
   initialize: (p) => (
     (clientForms = Boolean(p?.clientCapabilities?.elicitation?.form)),
     {
@@ -701,7 +709,10 @@ const handlers = {
       : { authMethods: AGENT === 'Cursor' ? [{ id: 'cursor_login', name: 'Log in' }] : [{ id: 'opencode-login', name: 'Log in' }], agentInfo: { name: AGENT, version: '9.9.9' } }),
   }),
   'session/new': (p) => {
-    if (env.FAKE_ACP_NEEDS_LOGIN) throw Object.assign(new Error('Authentication required'), { code: -32000 });
+    if (env.FAKE_ACP_NEEDS_LOGIN || (env.FAKE_ACP_REQUIRE_AUTH && !authenticated)) {
+      log({ sessionNewAuthRequired: true });
+      throw Object.assign(new Error('Authentication required'), { code: -32000 });
+    }
     const sessionId = `ses-${Math.random().toString(36).slice(2)}`;
     sessions.set(sessionId, { cwd: p.cwd, dirs: p.additionalDirectories, mcpServers: p.mcpServers ?? [], steps: 0 });
     openedSession(p.cwd);

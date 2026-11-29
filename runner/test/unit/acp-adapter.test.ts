@@ -448,6 +448,25 @@ test('models come from session/new', async () => {
   assert.deepEqual(models.map((m) => m.id), ['fake/one', 'fake/two']);
 });
 
+test('models: Cursor is authenticated after auth required, then its session opens', async () => {
+  const r = rig({ agent: ACP_AGENTS.cursor, env: { FAKE_ACP_NAME: 'Cursor', FAKE_ACP_REQUIRE_AUTH: '1' } });
+  const account: Account = { ...r.account, id: 'cursor-main', provider: 'cursor' };
+  const models = await r.adapter.models(account);
+  assert.deepEqual(models.map((m) => m.id), ['fake/one', 'fake/two']);
+  const order = r.log().flatMap((l) => (l.sessionNewAuthRequired ? ['required'] : l.authenticated ? ['authenticated'] : l.newSession ? ['new'] : []));
+  assert.deepEqual(order.slice(0, 3), ['required', 'authenticated', 'new']);
+});
+
+test('a Cursor thread is authenticated after auth required, then its session opens', async () => {
+  const r = rig({ agent: ACP_AGENTS.cursor, env: { FAKE_ACP_NAME: 'Cursor', FAKE_ACP_REQUIRE_AUTH: '1' } });
+  const s = r.start();
+  await until(() => r.log().some((l) => l.newSession) || Boolean(r.exitError()));
+  const order = r.log().flatMap((l) => (l.sessionNewAuthRequired ? ['required'] : l.authenticated ? ['authenticated'] : l.newSession ? ['new'] : []));
+  assert.deepEqual(order.slice(0, 3), ['required', 'authenticated', 'new']);
+  await turn(r, s, 'hello');
+  assert.equal(results(r.outputs).at(-1)?.outcome, 'completed');
+});
+
 test('modelChoices reads named groups too', () => {
   const opts = [{ category: 'model', options: [{ group: 'a', options: [{ value: 'x', name: 'X' }] }, { value: 'y' }] }];
   assert.deepEqual(modelChoices(opts).map((m) => [m.id, m.title]), [['x', 'X'], ['y', 'y']]);

@@ -195,6 +195,22 @@ export const TURN_LIMITS_MS = 5_000;
 // one that ran out of usage always does.
 export const LIMITS_EVERY_MS = 5 * 60_000;
 
+async function requestWithAuth<T>(proc: AcpProcess, init: InitializeResult, method: string, params?: unknown, timeoutMs?: number | null): Promise<T> {
+  try {
+    return await proc.request<T>(method, params, timeoutMs);
+  } catch (e) {
+    if (!(e instanceof AcpRpcError) || e.code !== AUTH_REQUIRED) throw e;
+    const methodId = init.authMethods?.find((m) => typeof m.id === 'string' && m.id)?.id;
+    if (!methodId) throw e;
+    try {
+      await proc.request('authenticate', { methodId });
+    } catch {
+      throw e;
+    }
+    return proc.request<T>(method, params, timeoutMs);
+  }
+}
+
 export class AcpAdapter implements AgentAdapter {
   readonly provider;
   readonly settingsApplyNextTurn = true;
@@ -384,7 +400,7 @@ export class AcpAdapter implements AgentAdapter {
     try {
       init = await p.start();
       if (!deps.agent.identifies(init)) throw new Error(`The program found for ${providerName(this.provider)} isn't it.`);
-      if (o.session !== false) r = await p.request<SessionResult>('session/new', { cwd, mcpServers: [] });
+      if (o.session !== false) r = await requestWithAuth<SessionResult>(p, init, 'session/new', { cwd, mcpServers: [] });
       return await job(p, r, commands);
     } finally {
       if (r?.sessionId && p.alive && init?.agentCapabilities?.sessionCapabilities?.close !== undefined) await p.request('session/close', { sessionId: r.sessionId }, CLOSE_SESSION_MS).catch(() => undefined);
@@ -686,11 +702,11 @@ export class AcpSession implements AgentSession {
       this.ownFolder = sessionFolder();
     }
     const where = this.ownFolder ? { cwd: this.ownFolder, additionalDirectories: [opts.cwd] } : { cwd: opts.cwd };
-    if (!opts.resume) return this.proc.request<SessionResult>('session/new', { ...where, mcpServers });
+    if (!opts.resume) return requestWithAuth<SessionResult>(this.proc, this.init, 'session/new', { ...where, mcpServers });
     this.sessionId = opts.sessionId;
     const common = { sessionId: opts.sessionId, ...where, mcpServers };
     const opened = caps?.sessionCapabilities?.resume !== undefined
-      ? this.proc.request<SessionResult>('session/resume', common)
+      ? requestWithAuth<SessionResult>(this.proc, this.init, 'session/resume', common)
       : caps?.loadSession
         ? this.load(common)
         : Promise.reject(new SessionNotFoundError('This agent can\'t carry on a session in a new process.'));
@@ -705,7 +721,7 @@ export class AcpSession implements AgentSession {
   private async load(params: Record<string, unknown>): Promise<SessionResult> {
     this.replaying = true;
     try {
-      return await this.proc.request<SessionResult>('session/load', params);
+      return await requestWithAuth<SessionResult>(this.proc, this.init, 'session/load', params);
     } finally {
       this.replaying = false;
     }
