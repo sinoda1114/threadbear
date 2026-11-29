@@ -46,7 +46,9 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     // Its read tools work in any mode and nothing turns them off, and a small
     // job's text can come from anywhere.
     smallJobs: false,
-    usageReadings: false,
+    // Its plan's monthly and on-demand usage, off the TUI's /usage panel
+    // under a pty (adapters/acp/cursor-usage.ts, pty-watch.ts).
+    usageReadings: true,
   },
   opencode: {
     id: 'opencode',
@@ -105,7 +107,9 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     autoMode: 'asks',
     rewind: false,
     smallJobs: false,
-    usageReadings: false,
+    // Its plan's quota, scraped off the TUI's status line under a pty
+    // (adapters/acp/devin-usage.ts, pty-watch.ts).
+    usageReadings: true,
   },
 };
 

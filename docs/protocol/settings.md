@@ -143,6 +143,39 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   `_meta.antigravity.tier.name` ("Google AI Ultra"), sent only with a reading. An answer that doesn't
   read, or no Gemini group (or two), is no reading: nothing is recorded and
   nothing is shown as an error. The login's token is never read.
+- **Devin's plan usage** (since 29 Nov 2026). `devin acp` has no usage
+  reading either: `/usage` is the REPL's own command (`Unknown command`
+  over ACP) and `usage_update` is the session's running cost, not the
+  account's. So the runner runs `devin` itself under a pty in an empty temp
+  folder with `--respect-workspace-trust false`
+  (`runner/src/adapters/acp/pty-watch.ts`, through python3's pty, which
+  answers the terminal's questions the TUI waits on before drawing), scrapes
+  the status line it draws — `Pro · 0% remaining (resets in 5h 50m)` — and
+  kills it on the line's first read, long before its session can start:
+  nothing shows in `devin list`, and no model turn runs. It polls the same
+  way Gemini's read does (`LIMITS_POLL_MS`, after turns). The line is a
+  drawing, not a contract (`runner/src/adapters/acp/devin-usage.ts`): the
+  plan before `·` becomes `plan`, the percent an `other` window, `Quota`,
+  and only a relative reset ("in 5h 50m") becomes a `resetsAt` against now.
+  Its single window always decides the login's room, with `blocked` under
+  1%. A screen that never draws a line that reads — signed out, no python3,
+  an old CLI — is no reading, never an error.
+- **Cursor's plan usage** (since 29 Nov 2026). `cursor-agent acp` has no
+  usage command either (one sent anyway would go to the model and cost a
+  turn), so the runner reads its TUI's `/usage` panel the same way: the CLI
+  under a pty in an empty temp folder with `--trust`, its screen scraped
+  (`runner/src/adapters/acp/pty-watch.ts`), killed once the panel reads.
+  The panel needs two keys, and each goes in only once its own marker is
+  drawn — `/usage` once the prompt's placeholder shows (and only once the
+  TUI's own load is done, `at`), Enter only once `/usage`'s menu line is
+  listed — so no key can land as a prompt to the model. Polled as Gemini's
+  and Devin's reads are. The panel (`runner/src/adapters/acp/cursor-usage.ts`):
+  `Included`'s percent-used becomes the login's `monthly` window, `Monthly`,
+  which decides its room and its block under 1% left; the `Resets` text is
+  kept verbatim as its detail (it's localized, never parsed). `On-Demand`'s
+  `$<used> / $<limit>` becomes an `allowance` window that never decides a
+  block, and `Usage • <name>` becomes `plan`. A screen that never draws the
+  panel — signed out, no python3, an old CLI — is no reading, never an error.
 - **Cards for ACP tools.** Every frame of a tool call (its updates and its
   permission requests) is kept by id for the session, and a call is judged
   on all of them: what it said earlier can't be washed out by a later
