@@ -485,6 +485,11 @@ const ANTIGRAVITY_EXHAUSTED_STATUS = /, Status: RESOURCE_EXHAUSTED\b/;
 const ANTIGRAVITY_RATE_RETRY = /\b(?:requests?|tokens?) per (?:minute|hour)\b|\bretry in \d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b/i;
 
 type State = 'starting' | 'ready' | 'turn' | 'closing' | 'closed';
+// ACP cannot hand a held message over with end_turn's refusal: the first
+// refusal tells the agent to end this response so the message becomes the
+// next prompt. Two is only the backstop for one that keeps calling anyway,
+// the same cap Claude and Codex have for a handover that never comes.
+const UNREAD_REFUSALS = 2;
 // failure: what the agent said went wrong in the turn outside the prompt's
 // answer (Grok's retry_state and turn_completed notes), with any HTTP status.
 type Turn = {
@@ -521,6 +526,7 @@ export class AcpSession implements AgentSession {
   private sessionId?: string;
   private init: InitializeResult = {};
   private held: UserInput[] = [];
+  private unreadRefusals = new Map<UserInput, number>();
   private turn?: Turn;
   // When this process last read the login's limits after a turn.
   private limitsReadAt?: number;
@@ -983,6 +989,7 @@ export class AcpSession implements AgentSession {
     this.state = 'closing';
     this.stopShellPoll();
     this.held = [];
+    this.unreadRefusals.clear();
     const fail = this.turn ? this.failureFor(this.turn, new Error(detail)) : { error: detail };
     const errorText = fail.error ?? detail;
     const err = fail.errorKind === 'usageLimit' ? new SessionUsageLimitError(errorText) : new Error(errorText);
@@ -1772,12 +1779,21 @@ export class AcpSession implements AgentSession {
   }
 
   unreadMessage(): boolean {
-    return this.held.length > 0 || Boolean(this.turn && !this.turn.unsolicited && !this.turn.dispatched);
+    let unread = false;
+    for (const input of this.held) {
+      const refused = this.unreadRefusals.get(input) ?? 0;
+      if (refused >= UNREAD_REFUSALS) continue;
+      this.unreadRefusals.set(input, refused + 1);
+      unread = true;
+    }
+    return unread || Boolean(this.turn && !this.turn.unsolicited && !this.turn.dispatched);
   }
 
   private next(): void {
     if (this.state !== 'ready' || this.turn || !this.held.length) return;
-    void this.runTurn(this.held.shift()!);
+    const input = this.held.shift()!;
+    this.unreadRefusals.delete(input);
+    void this.runTurn(input);
   }
 
   private promptBlocks(input: UserInput): unknown[] {
@@ -1854,7 +1870,10 @@ export class AcpSession implements AgentSession {
       const text = this.normalizer.takeLastAssistantText();
       if (text) this.sink.output({ kind: 'planProposed', itemId: `${turn.id ?? 'plan'}-plan`, text });
     }
-    if (result.errorKind === 'usageLimit') this.held = [];
+    if (result.errorKind === 'usageLimit') {
+      this.held = [];
+      this.unreadRefusals.clear();
+    }
     this.reconcileBackgroundShells();
     this.sendResult(turn, result);
     // After the result, not before it: the runner records a reading under
@@ -2077,6 +2096,7 @@ export class AcpSession implements AgentSession {
     // Stop means stop: what's waiting for a later turn goes too.
     const dropped = this.held.map((m) => m.id).filter((x): x is string => Boolean(x));
     this.held = [];
+    this.unreadRefusals.clear();
     const turn = this.turn;
     if (!turn) {
       if (dropped.length) this.sink.output({ kind: 'result', result: { outcome: 'interrupted', durationMs: 0, answers: dropped[0], answered: dropped, unreceived: dropped, queuedTurns: 0 } });
@@ -2173,6 +2193,7 @@ export class AcpSession implements AgentSession {
     this.backgroundShells.clear();
     this.announcedDeadShells.clear();
     this.held = [];
+    this.unreadRefusals.clear();
     this.cancelPending(false);
     this.proc.onRequest = null;
     this.mcp?.close();

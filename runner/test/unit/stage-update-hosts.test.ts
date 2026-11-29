@@ -161,10 +161,17 @@ test('a host that went away after a busy one neither resets the busy clock nor s
 test("the app's SIGTERM at quit stops remote.sh too, not just the script", async () => {
   const { child, marks } = setup({ updateBuildHosts: ['builder.invalid'] }, 'slow').start();
   const pidFile = path.join(marks, 'remote-pid');
-  for (let i = 0; i < 200 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+  // The script stages the clone and checks the host before remote.sh starts,
+  // which ran past the old 10s under the deploy's load. Wait like run()'s own
+  // 60s, but stop waiting if the script itself is gone.
+  for (let i = 0; i < 1200 && !fs.existsSync(pidFile) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(
+    fs.existsSync(pidFile),
+    `remote.sh never ran (the script ${child.exitCode === null ? 'was still running after 60s' : `exited with ${child.exitCode}`})`,
+  );
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
   child.kill('SIGTERM');
-  const code = await new Promise<number | null>((r) => child.on('exit', (c) => r(c)));
+  const code = child.exitCode ?? (await new Promise<number | null>((r) => child.on('exit', (c) => r(c))));
   assert.equal(code, 143);
   assert.match(fs.readFileSync(path.join(marks, 'remote'), 'utf8'), /stopped/);
   assert.throws(() => process.kill(pid, 0), 'remote.sh is gone when the script has exited');

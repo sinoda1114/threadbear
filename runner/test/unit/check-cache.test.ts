@@ -561,6 +561,12 @@ test("GitHub's runs read no records, and no test file inherits the records folde
   }
 });
 
+// A PATH with every folder holding a cargo left out, so pick_cargo's scan
+// can't reach a real one of the machine's (the broken shims under test are
+// in the folders named ahead of it, on purpose).
+const pathWithoutCargo = (...first: string[]) =>
+  [...first, ...(process.env.PATH ?? '').split(':').filter((d) => d && !fs.existsSync(path.join(d, 'cargo')))].join(':');
+
 test("a cargo that can't answer --version is passed over for rustup's: a version manager's broken shim is no cargo", () => {
   const c = checkout();
   try {
@@ -568,6 +574,9 @@ test("a cargo that can't answer --version is passed over for rustup's: a version
     // first on the PATH, and every call errors instead of answering.
     c.put('bin/cargo', '#!/bin/bash\necho "mise ERROR No version is set for shim: cargo" >&2\nexit 1\n', 0o755);
     c.put('bin/rustc', '#!/bin/bash\nexit 1\n', 0o755);
+    // npm too: the typecheck and web steps' scripts are all `true` in this
+    // copy, and the real one's seconds a run on a loaded machine.
+    c.put('bin/npm', '#!/bin/bash\n[ "$1" != --version ] || echo "10.9.4"\nexit 0\n', 0o755);
     // rustup's own, working, where pick_cargo looks next. It writes down
     // what it was asked, so the test can tell it was the one that ran.
     const cargoHome = path.join(c.home, '.cargo', 'bin');
@@ -575,10 +584,34 @@ test("a cargo that can't answer --version is passed over for rustup's: a version
     const used = path.join(c.home, 'cargo-used');
     fs.writeFileSync(path.join(cargoHome, 'cargo'), `#!/bin/bash\necho "$*" >>${JSON.stringify(used)}\n`, { mode: 0o755 });
     fs.writeFileSync(path.join(cargoHome, 'rustc'), '#!/bin/bash\n[ "$1" != --version ] || echo "rustc 1.99.1"\n', { mode: 0o755 });
-    const r = run(c);
+    const r = run(c, ['--quick'], { PATH: pathWithoutCargo(path.join(c.root, 'bin')) });
     assert.equal(r.status, 0, r.out);
     assert.match(line(r.out, 'desktop core tests'), /^ok/, r.out);
     assert.ok(fs.existsSync(used), "rustup's cargo ran the desktop steps");
+    assert.match(fs.readFileSync(used, 'utf8'), /--locked --no-fail-fast/, 'the core tests themselves went through it');
+  } finally {
+    c.remove();
+  }
+});
+
+test('a broken shim only shadows the cargo behind it: the first answering one on the PATH is used', () => {
+  const c = checkout();
+  try {
+    // The version manager's broken shim first on the PATH, a working cargo
+    // in a folder further down it, and no rustup's at ~/.cargo/bin at all
+    // (Devin's review, 29 Nov): the working one still runs the desktop steps.
+    c.put('bin/cargo', '#!/bin/bash\necho "mise ERROR No version is set for shim: cargo" >&2\nexit 1\n', 0o755);
+    c.put('bin/rustc', '#!/bin/bash\nexit 1\n', 0o755);
+    // npm too: the typecheck and web steps' scripts are all `true` in this
+    // copy, and the real one's seconds a run on a loaded machine.
+    c.put('bin/npm', '#!/bin/bash\n[ "$1" != --version ] || echo "10.9.4"\nexit 0\n', 0o755);
+    const used = path.join(c.home, 'cargo-used');
+    c.put('bin2/cargo', `#!/bin/bash\necho "$*" >>${JSON.stringify(used)}\n`, 0o755);
+    c.put('bin2/rustc', '#!/bin/bash\n[ "$1" != --version ] || echo "rustc 1.99.1"\n', 0o755);
+    const r = run(c, ['--quick'], { PATH: pathWithoutCargo(path.join(c.root, 'bin'), path.join(c.root, 'bin2')) });
+    assert.equal(r.status, 0, r.out);
+    assert.match(line(r.out, 'desktop core tests'), /^ok/, r.out);
+    assert.ok(fs.existsSync(used), 'the cargo further down the PATH ran the desktop steps');
     assert.match(fs.readFileSync(used, 'utf8'), /--locked --no-fail-fast/, 'the core tests themselves went through it');
   } finally {
     c.remove();

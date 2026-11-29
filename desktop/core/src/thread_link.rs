@@ -2,8 +2,9 @@
 // of ThreadbearCore's ThreadLink.swift. BrowserBear's Open thread pill on an
 // agent's Chrome tab opens one (`open threadbear://thread/<id>`), so the thread
 // shows in the app rather than on the website. It comes from outside the app,
-// so all it can ever do is name a thread to show: anything else under the
-// scheme (the phone's `threadbear://pair`, `quickask`) is no thread link here.
+// so all it can ever do is name a thread to show, fill in the new-thread box
+// or open one of Settings' fixed sections: anything else under the scheme
+// (the phone's `threadbear://pair`, `quickask`) opens nothing here.
 
 pub const SCHEME: &str = "threadbear";
 
@@ -96,6 +97,41 @@ pub fn new_thread(url: &str) -> Option<NewThreadLink> {
     Some(link)
 }
 
+/// A `threadbear://settings/<section>` link: Settings opened on one of its
+/// fixed sections. The section is only named here; the app matches it against
+/// the sections it has, so a made-up one opens nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsLink {
+    /// The section's name as Settings names it, or None for General.
+    pub tab: Option<String>,
+}
+
+/// The Settings section a link asks for, or None for any other link. The
+/// scheme and the host are matched whatever their case; the section is the
+/// path's first part, decoded and lowercased.
+pub fn settings(url: &str) -> Option<SettingsLink> {
+    let (scheme, rest) = url.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case(SCHEME) {
+        return None;
+    }
+    let rest = rest.strip_prefix("//")?;
+    // Cut the query and fragment off first, as a URL parser does.
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // A user before the host, or a port after it, are still that host.
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    if !host.eq_ignore_ascii_case("settings") {
+        return None;
+    }
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    if first.is_empty() {
+        return Some(SettingsLink { tab: None });
+    }
+    let tab = crate::open_policy::percent_decode(first).to_ascii_lowercase();
+    Some(SettingsLink { tab: Some(tab) })
+}
+
 /// The last thread among links the system handed over at once, as the Swift
 /// app's `application(_:open:)` takes the last of them.
 pub fn last_thread<'a>(urls: impl IntoIterator<Item = &'a str>) -> Option<String> {
@@ -140,6 +176,49 @@ mod tests {
             "a".repeat(NEW_THREAD_TEXT_MAX + 5)
         );
         assert_eq!(new_thread(&long).unwrap().text.len(), NEW_THREAD_TEXT_MAX);
+    }
+
+    #[test]
+    fn a_settings_link_names_its_section() {
+        assert_eq!(settings("threadbear://settings").unwrap().tab, None);
+        assert_eq!(settings("threadbear://settings/").unwrap().tab, None);
+        assert_eq!(
+            settings("threadbear://settings/general")
+                .unwrap()
+                .tab
+                .as_deref(),
+            Some("general")
+        );
+        assert_eq!(
+            settings("THREADBEAR://Settings/Keyboard?from=link#top")
+                .unwrap()
+                .tab
+                .as_deref(),
+            Some("keyboard"),
+            "scheme and host in any case; a section's name comes out as Settings names it"
+        );
+        assert_eq!(
+            settings("threadbear://settings/models/")
+                .unwrap()
+                .tab
+                .as_deref(),
+            Some("models")
+        );
+    }
+
+    #[test]
+    fn other_links_name_no_settings() {
+        for link in [
+            "threadbear://thread/abc",
+            "threadbear://new?text=hi",
+            "threadbear://pair?url=x",
+            "threadbear:settings/general",
+            "https://settings/general",
+            "settings/general",
+            "",
+        ] {
+            assert_eq!(settings(link), None, "{link}");
+        }
     }
 
     #[test]
