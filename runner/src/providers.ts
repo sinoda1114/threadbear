@@ -93,14 +93,15 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     usageReadings: false,
   },
   // Devin's CLI (`devin acp`), whose models (SWE-2.1 among them) come from
-  // the Devin plan it's logged in to. Its effort levels are part of each
-  // model's id, not a separate option.
+  // the Devin plan it's logged in to. Each model lists its own levels (low
+  // to max, or fewer) as the session's thought_level option, which narrow
+  // this; a model with none (Adaptive) lists none.
   devin: {
     id: 'devin',
     name: 'Devin',
     cliName: 'Devin CLI',
     loginCommand: 'devin auth login',
-    effort: 'none',
+    effort: 'claude',
     autoMode: 'asks',
     rewind: false,
     smallJobs: false,

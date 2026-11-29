@@ -1760,7 +1760,8 @@ directly to it (or choose a specific unpooled login from the Login line at the
 foot). OpenCode's
 free models work with no login; Cursor needs `agent login` first, Grok
 `grok login` and Devin `devin auth login` (Devin's CLI is `brew install --cask
-devin-cli`; its models, SWE-2.1 among them, are the ones your Devin plan offers).
+devin-cli`; its models, SWE-2.1 among them, are the ones your Devin plan offers,
+each with the effort levels Devin gives it, Low to Max for most).
 A Devin thread that has to ask runs read-only, as a Cursor one does: choose Full
 access for it to change files.
 Gemini on a Google AI plan (Pro or Ultra) runs through Google's own

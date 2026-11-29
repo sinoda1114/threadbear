@@ -72,7 +72,8 @@ test('what Devin can do', () => {
   const d = PROVIDER_INFO.devin;
   assert.equal(d.name, 'Devin');
   assert.equal(d.loginCommand, 'devin auth login');
-  assert.equal(d.effort, 'none');
+  // Each model lists its own levels (thought_level), which narrow this.
+  assert.equal(d.effort, 'claude');
   assert.equal(d.autoMode, 'asks');
   assert.equal(d.rewind, false);
   assert.equal(d.smallJobs, false);

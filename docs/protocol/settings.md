@@ -30,9 +30,16 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   writes files without asking (tried on 3000.15.14, 28 Nov 2026) and its own
   rules can approve more, so, as with Cursor, a thread that must ask runs in
   Ask, which is read-only, Plan in Plan, and only Full access gets Bypass. A
-  Devin coordinator stays in Ask even then. Each model's effort is part of its
-  id (`swe-2-1-low` to `swe-2-1-max`), not a separate option, so Devin lists
-  none. Threadbear's own tools reach it over HTTP MCP as for every ACP agent
+  Devin coordinator stays in Ask even then. Each model's levels come as the
+  session's `thought_level` option for the model picked (SWE-2.1 and Claude
+  Opus 5.5 low to max, SWE-2 medium, high and max, Adaptive none), and
+  setting it keeps the model's id (`claude-opus-5-5-medium` stays; the
+  level-named ids aren't offered), so models() switches through each model
+  to read them, as for OpenCode 2. Devin offers no `default` level, so
+  Default sets the model's own (its current level when picked). 121 models
+  take longer than the 20 s list deadline (tried on 3000.15.14, 29 Nov 2026):
+  the first hundred or so, the current ones, get their levels and the rest
+  show none. Threadbear's own tools reach it over HTTP MCP as for every ACP agent
   (tried: `end_turn` works); the extra stdio servers (Agent Archive) aren't
   given to it yet, as that isn't tried on Devin.
 - **Asking.** Every tool comes to the runner first. OpenCode gets `*: ask` as

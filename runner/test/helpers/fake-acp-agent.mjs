@@ -56,19 +56,23 @@ const ask = (method, params) =>
 
 const GROK = AGENT === 'Grok';
 const AGY = AGENT === 'Antigravity';
-const OPENCODE_EFFORTS = !GROK && !AGY && Boolean(env.FAKE_ACP_OPENCODE_EFFORTS);
+// Devin's shape: the same per-model thought_level, but no "default" option,
+// and the model's own level (medium) as its current value.
+const DEVIN_EFFORTS = !GROK && !AGY && Boolean(env.FAKE_ACP_DEVIN_EFFORTS);
+const OPENCODE_EFFORTS = !GROK && !AGY && (Boolean(env.FAKE_ACP_OPENCODE_EFFORTS) || DEVIN_EFFORTS);
 const sessions = new Map();
 let mode = AGENT === 'Antigravity' ? 'default' : 'build';
 let model = GROK ? 'grok-4.7' : AGENT === 'Antigravity' ? 'gemini-3.8-flash' : 'fake/one';
-let effort = OPENCODE_EFFORTS ? 'default' : 'high';
+let effort = DEVIN_EFFORTS ? 'medium' : OPENCODE_EFFORTS ? 'default' : 'high';
 const agyThinkingOptions = () =>
   model === 'gemini-4-neon'
     ? [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }]
     : [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }];
 const opencodeEffortOption = () => {
   if (!OPENCODE_EFFORTS || model === 'fake/two') return [];
-  const opts =
-    model === 'fake/one'
+  const opts = DEVIN_EFFORTS
+    ? [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }]
+    : model === 'fake/one'
       ? [{ value: 'minimal' }, { value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }, { value: 'max' }, { value: 'default' }]
       : [{ value: 'low' }, { value: 'high' }, { value: 'default' }];
   return [{ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: effort, options: opts }];
@@ -754,6 +758,7 @@ const handlers = {
     if (p.configId === 'mode' && !env.FAKE_ACP_IGNORE_MODE) mode = p.value;
     if (p.configId === 'model') {
       model = p.value;
+      if (DEVIN_EFFORTS) effort = 'medium';
       if (AGY && model !== 'gemini-4-neon' && effort === 'xhigh') effort = 'high';
     }
     if (p.configId === 'reasoning_effort' || p.configId === 'thinking_level' || p.configId === 'effort') effort = p.value;
