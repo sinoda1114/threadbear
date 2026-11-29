@@ -191,7 +191,9 @@ test('tb updates: what to bring in, or that there is nothing', async () => {
   assert.equal(formatUpstream({ state: 'off', reason: 'upstream is this repo', published: { tag: 'release/2026-10-30', at: checkedAt } }, now), "Mike's releases: off (upstream is this repo)\nLast release tagged here: release/2026-10-30");
 });
 
-test('upstream with thousands of tags: only a bounded few are fetched, and none that fail to verify stay', async () => {
+// Minutes of real work on a quiet Mac (the ref writes, the signings, the two
+// checks); under the deploy's load it ran past the 300s a test gets.
+test('upstream with thousands of tags: only a bounded few are fetched, and none that fail to verify stay', { timeout: 600_000 }, async () => {
   const w = world();
   assert.equal((await upstreamFor(w.theirs, w.home).check()).release?.tag, 'release/2026-10-01');
   const base = git(w.mike, 'rev-parse', 'HEAD');
