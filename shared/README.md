@@ -10,13 +10,15 @@ checks the copy is the same bytes.
   (cases/README.md).
 - `art/`: pictures in the apps: the Home page's Scheduled and Librarian
   pictures (desktop/gpui/src/home_page.rs) and the Swift app's "Try the new
-  app" card (`gpui-app.png`, which goes when it does). The Swift app's
-  `Resources/Art` is a link to this folder, so it holds only what goes in that
+  app" card (`gpui-app.png`, which goes when it does). The Swift app keeps a
+  copy in `app/Sources/Threadbear/Resources/Art`: SwiftPM's native build
+  copies a linked resource folder as a link, which then points outside the
   bundle.
 - `rich/`: Pele, the diagram library for `rich` blocks, and its licence.
-  The desktop app builds it in (desktop/web/src/mac/rich.rs) and the Swift
-  app's `Resources/Rich` links here. The iPhone app (`ios/Threadbear/Rich`) and
-  Android (`android-native/app/src/main/assets`) keep copies.
+  The desktop app builds it in (desktop/web/src/mac/rich.rs). The Swift app
+  (`app/Sources/Threadbear/Resources/Rich`), the iPhone app
+  (`ios/Threadbear/Rich`) and Android (`android-native/app/src/main/assets`)
+  keep copies.
 - `icons/threadbear.png`: the bear, 1024 px, that the site's icons, the runner
   launcher's icon and the mock runner's sample project icon are made from.
 
