@@ -529,6 +529,7 @@ impl<D: Clone> Outbox<D> {
                     gate: Gate::new(false),
                     turn_id: Some(turn_id),
                     sent_at: None,
+                    runner_turn_id: None,
                     state: State::Queued,
                 });
             }

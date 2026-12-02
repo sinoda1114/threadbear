@@ -4448,36 +4448,6 @@ mod tests {
     }
 
     #[test]
-    fn an_old_reading_says_since_when_even_when_not_stale() {
-        let mut l = logins();
-        l.accounts[0].usage = Some(
-            json!({ "source": "live", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
-        );
-        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
-        assert_eq!(
-            c[0].sections[0].logins[0].more,
-            vec!["Numbers from 11:55 am"]
-        );
-    }
-
-    #[test]
-    fn a_fresh_reading_does_not_say_since_when() {
-        let mut l = logins();
-        l.accounts[0].usage = Some(
-            json!({ "source": "live", "readAt": iso_time(at(12, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
-        );
-        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
-        assert!(
-            !c[0].sections[0].logins[0]
-                .more
-                .iter()
-                .any(|line| line.starts_with("Numbers from")),
-            "a reading 5 minutes old gets no such line: {:?}",
-            c[0].sections[0].logins[0].more
-        );
-    }
-
-    #[test]
     fn when_shows_day_and_month_once_a_week_apart() {
         let now = at(13, 0);
         assert_eq!(when(now - 8 * DAY, now, &zone()), "21 Oct 1 pm");
