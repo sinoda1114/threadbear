@@ -205,6 +205,7 @@ export async function readCursorUsage(o: CursorReadOptions): Promise<Limits | un
   const limits = cursorLimits(usage, plan, me);
   if (!limits) throw new Error("Cursor's usage answer had no share used");
   return limits;
+}
 
 // ——— The pty read, when no API key is saved ———
 // The same plan usage off the TUI's own /usage panel, for a login with no

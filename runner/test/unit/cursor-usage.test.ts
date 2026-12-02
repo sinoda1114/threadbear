@@ -238,3 +238,4 @@ test('anything that does not read is no reading, not an error', () => {
   assert.equal(cursorPanelLimits('Press any key to log in'), undefined);
   // The menu open, before its panel loads.
   assert.equal(cursorPanelLimits('  → /usage                    Show plan and on-demand usage'), undefined);
+});

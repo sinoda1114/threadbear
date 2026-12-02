@@ -288,12 +288,6 @@ export async function playInto(post: Post, runner: { key: string; runnerId: stri
         h.runner.send(thread.id, text, [], { origin: 'phone' });
         h.adapter.last.init();
       },
-      folderDeleted: () => {
-        const cwd = tmpDir('tb-folder-deleted-');
-        h.runner.update({ threadId: thread.id, cwd });
-        fs.rmSync(cwd, { recursive: true, force: true });
-        h.runner.leaveMissingFolder(h.runner.threads.get(thread.id)!);
-      },
       quietlyArchived: (why) => {
         fs.writeFileSync(path.join(h.cfg.home, 'runner.json'), JSON.stringify({ quietInbox: true }));
         const st = h.runner.threads.get(thread.id)!;
