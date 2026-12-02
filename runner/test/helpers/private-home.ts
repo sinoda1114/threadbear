@@ -88,7 +88,22 @@ function canonicalPath(named: string): string {
 }
 // A thread inherits the installed release's bin directory. Probing every
 // PATH entry must not probe that release or accidentally invoke its tb.
-process.env.PATH = (process.env.PATH ?? '').split(path.delimiter).filter((p) => !p || (!forbidden(path.resolve(p)) && !forbidden(canonicalPath(path.resolve(p))))).join(path.delimiter);
+// An entry whose own files link into a real account folder goes too: a
+// bare-name probe follows the link (e.g. ~/.local/bin/codex -> ~/.codex,
+// hit as `Codex` on a case-insensitive disk).
+process.env.PATH = (process.env.PATH ?? '')
+  .split(path.delimiter)
+  .filter((p) => {
+    if (!p) return true;
+    const resolved = path.resolve(p);
+    if (forbidden(resolved) || forbidden(canonicalPath(resolved))) return false;
+    try {
+      return !fs.readdirSync(resolved).some((entry) => forbidden(canonicalPath(path.join(resolved, entry))));
+    } catch {
+      return true;
+    }
+  })
+  .join(path.delimiter);
 
 // readlink and lstat read a link itself, not where it points, so only its
 // folder is resolved. A process lookup readlinks /proc/<pid>/fd/*, and the
