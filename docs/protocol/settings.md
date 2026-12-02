@@ -164,26 +164,26 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   keep it, behind any login with real room. A screen that never
   draws a line that reads — signed out, no python3, an old CLI — is no
   reading, never an error.
-- **Cursor's plan usage** (since 29 Nov 2026). `cursor-agent acp` has no
-  usage command either (one sent anyway would go to the model and cost a
-  turn), so the runner reads its TUI's `/usage` panel the same way: the CLI
-  under a pty in an empty temp folder with `--trust`, its screen scraped
-  (`runner/src/adapters/acp/pty-watch.ts`), killed once the panel reads.
-  The panel needs two keys, and each goes in only once its own marker is
-  drawn — `/usage` once the prompt's placeholder shows (and only once the
-  TUI's own load is done, `at`), Enter only once `/usage`'s menu line is
-  listed — so no key can land as a prompt to the model. Polled as Gemini's
-  and Devin's reads are. The panel (`runner/src/adapters/acp/cursor-usage.ts`):
-  `Included`'s percent-used becomes the login's `monthly` window, `Monthly`,
+- **Cursor's plan usage** (since 29 Nov 2026). With a Cursor user API key in
+  `<data dir>/secrets/cursor-api-key` (or `CURSOR_API_KEY`), the runner trades
+  it for a token at api2.cursor.sh and asks the dashboard's usage, plan and
+  account RPCs on Gemini's timetable, with no process
+  (`runner/src/adapters/acp/cursor-usage.ts`). With no key saved it reads the
+  TUI's own `/usage` panel instead: the CLI under a pty in an empty temp
+  folder with `--trust`, its screen scraped (`pty-watch.ts`), killed once the
+  panel reads. The panel needs two keys, and each goes in only once its own
+  marker is drawn — `/usage` once the prompt's placeholder shows (and only
+  once the TUI's own load is done, `at`), Enter only once `/usage`'s menu
+  line is listed — so no key can land as a prompt to the model. The panel's
+  `Included` percent-used becomes the login's `monthly` window, `Monthly`,
   which decides its room; the `Resets` text is kept verbatim as its detail
-  (it's localized, never parsed). `On-Demand`'s `$<used> / $<limit>` becomes
+  (it's localized, never parsed); `On-Demand`'s `$<used> / $<limit>` becomes
   an `allowance` window that never decides a block, and `Usage • <name>`
   becomes `plan`. The monthly window blocks under 1% left only with the
   allowance spent or absent: money still in it runs Cursor past the plan's
-  share, so the window then reads the 1% floor with the funded detail
-  (which takes the reset text's place), as Grok's balance does. A screen
-  that never draws the panel — signed out, no python3, an old CLI — is no
-  reading, never an error.
+  share, so the window then reads the 1% floor with the funded detail, as
+  Grok's balance does. A screen that never draws the panel — signed out, no
+  python3, an old CLI — is no reading, never an error.
 - **Cards for ACP tools.** Every frame of a tool call (its updates and its
   permission requests) is kept by id for the session, and a call is judged
   on all of them: what it said earlier can't be washed out by a later
@@ -216,6 +216,9 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   version feed to compare with: `clis.list` has a row for each, and
   `clis.update` runs the agent's own updater when asked. `clis.setPolicy` does
   nothing for them, and `THREADBEAR_CLI_UPDATES=off` turns updating off.
+- **Gemini startup.** Antigravity can take longer to launch on a busy Mac.
+  When starting or resuming a thread on Gemini, the runner gives ACP
+  `initialize` the same 90-second limit as opening a session.
 - **Not offered:** rewind, steering
   (a message sent during a turn runs next).
 
@@ -354,7 +357,7 @@ type StandingInstructions = {
   message, not in a fresh session's instructions, can fade in a compaction, as a
   project's joined line can.
 
-With the `recipes` experiment on, the habits of the recipes the user has
+The habits of the recipes the user has
 switched on are given after these, in the same message and the same note
 when either changes (projects.md, "Habits").
 
@@ -444,7 +447,9 @@ brief, and his words. It answers with a time, a topic, or both:
   does.
 - **A topic** ("woodworking") waits for the librarian. While any thread is
   waiting on one, every look lists them, and its answer's `wake` names the
-  ones Mike's own messages in the looked-at thread are about. Each wakes,
+  ones Mike's own messages in the looked-at thread are about. One wakes only
+  if a second opinion on the strong model, shown that wait and the thread
+  as the look saw it, says yes (`Librarian.checkWakes`). Each wakes,
   unread, with a `system.note` saying where ("Woke up: you talked about
   woodworking in "Router table jig"."). A topic with no time has the far-off
   `snoozedUntil`; with one, whichever comes first wakes it.
@@ -821,7 +826,7 @@ thread to another login when the one it's on runs out of room.
   too, it moves on again while another login has room (since 12 Nov 2026;
   it used to wait after one move). It can't loop: each login that runs dry
   stays blocked until its window resets.
-- **Signed out** (since 16 Nov 2026). From Claude Code 2.1.325 a Claude
+- **Signed out** (since 16 Nov 2026; Codex since 1 Dec 2026). From Claude Code 2.1.325 a Claude
   sign-in ends 28 days after it was made, and the CLI can't renew it: every
   turn fails with `errorKind: "auth"` until someone signs in again through
   claude.ai's captcha. The runner asks each Claude login's CLI
@@ -832,19 +837,17 @@ thread to another login when the one it's on runs out of room.
   hours after, on an access token it can't renew), or for an hour after a
   turn on it was refused, unless a new sign-in (another `loginExpiresAt`)
   or a working turn is seen first. The hour is so a one-off refusal
-  doesn't keep a good login out until its end date. A turn refused with "Your organization has disabled Claude subscription access for Claude Code" or "Claude Code can't use your Claude subscription, usually because a payment is past due" (org access or billing: nothing in the profile or `auth status` shows it) holds a day instead. Refusals still held are kept in the data dir's `sign-in-refusals.json` across restarts, and the dev runner's login (`runner/src/test-login.ts`) skips them. `loginEndsAt` is that `loginExpiresAt`. Pools and
+  doesn't keep a good login out until its end date. A turn refused with "Your organization has disabled Claude subscription access for Claude Code" or "Claude Code can't use your Claude subscription, usually because a payment is past due" (org access or billing: nothing in the profile or `auth status` shows it) holds a day instead. A Codex login refused with an auth error (`unauthorized`, HTTP 401, `token_expired`, or a spent refresh token such as `refresh token was already used` / `Please log out and sign in again`), from either a thread turn or a small job, is marked `signedOut` too (an hour for generic 401s, a day for a spent refresh token when `auth.json` is on disk) and clears as soon as `codex login` rewrites `auth.json` (checked by `stat`ing its modification time only, never reading token bytes) or a turn succeeds. Refusals still held are kept in the data dir's `sign-in-refusals.json` across restarts, and the dev runner's login (`runner/src/test-login.ts`) skips them. `loginEndsAt` is that `loginExpiresAt`. Pools, small jobs, automatic reviews and
   new threads skip a signed-out login whatever its room. A pool thread
-  whose turn on a Claude login is refused moves like one at its limit
-  (only Claude: a Codex refusal isn't remembered, so moving on it could
-  bounce a thread between two refused logins), with the
+  whose turn on a Claude or Codex login is refused moves like one at its limit, with the
   runner-origin message "Your last login was signed out, so this thread
   has moved to another one. Carry on from where you left off." and the
   note "Moved to <login>: <login> is signed out."; with nowhere to go, or
   pinned, it stays put with the app's sign-in line, which names the login.
   A signed-out login brings no wait: nothing says when it's back.
-  A schedule's new thread pinned to a signed-out Claude login starts on a
+  A schedule's new thread pinned to a signed-out Claude or Codex login starts on a
   pool holding that login instead (the folder's pool first), on another
-  Claude login there that's OK, with the same note marked `login`. A
+  login of the same provider there that's OK, with the same note marked `login`. A
   login alone in its pools has nowhere to go: its run makes its thread as
   usual, and while that thread is still out, failed, on the same login,
   later runs skip with the note "<login> is signed out. The last run's

@@ -136,12 +136,11 @@ pub(crate) fn open_web_page(url: &str, cx: &mut App) {
 /// browser (or an agent's tab already on it), a file through `open_file` (a relative one from `cwd`), anything
 /// else only once Mike says yes to it.
 pub(crate) fn open_link(url: &str, origin: Origin, cwd: &str, cx: &mut App) {
-    // Threadbear's own settings link never goes back to the system for the
-    // same app to open: it opens Settings where the click was.
+    // Threadbear's own settings link opens Settings directly inside the app
+    // instead of handing back to the system.
     if let Some(tab) = crate::deep_links::settings_tab(url) {
         if let Some(app) = cx.try_global::<GateNotices>().and_then(|n| n.0.upgrade()) {
-            // Once the click's own update is over, as `refuse` is: a link in
-            // the app's own view is followed inside one already.
+            // Defer past the click's own view update, as `refuse` does.
             cx.defer(move |cx| {
                 app.update(cx, |app, cx| app.open_settings(Some(tab), cx));
             });

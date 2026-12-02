@@ -1,12 +1,13 @@
-// threadbear://thread/<id> and threadbear://new?text= links from outside the app: BrowserBear's Open
-// thread pill on an agent's Chrome tab runs `open` on one, and the thread comes
-// up in the window as it does from a notification (the Swift app's
-// `application(_:open:)`). The bundle claims the scheme in its Info.plist
-// (desktop/scripts/install-app.sh, which also says which of the two apps gets
-// the links while both are installed). A link is input from outside the app,
-// so all it can do is name a thread to show, fill in the new-thread box
-// for Mike to send, or open one of Settings' fixed sections
-// (threadbear_core::thread_link); anything else under the scheme is left alone.
+// threadbear://thread/<id>, threadbear://new?text= and threadbear://settings[/<section>]
+// links from outside the app: BrowserBear's Open thread pill on an agent's
+// Chrome tab runs `open` on one, and the thread comes up in the window as it
+// does from a notification (the Swift app's `application(_:open:)`). The bundle
+// claims the scheme in its Info.plist (desktop/scripts/install-app.sh, which
+// also says which of the two apps gets the links while both are installed). A
+// link is input from outside the app, so all it can do is name a thread to
+// show, fill in the new-thread box for Mike to send, or open one of Settings'
+// fixed sections (threadbear_core::thread_link); anything else under the scheme
+// is left alone.
 use crate::app::Threadbear;
 use crate::settings_window::Tab;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
@@ -26,8 +27,8 @@ pub(crate) fn receive(application: &Application) -> UnboundedReceiver<Vec<String
     rx
 }
 
-/// The Settings section a link names, as the window's own section. A bare one
-/// is General; a made-up one is no settings link here, so it opens nothing.
+/// The Settings section a link names, matched against the window's fixed tabs.
+/// A bare `threadbear://settings` opens General; an unknown name opens nothing.
 pub(crate) fn settings_tab(url: &str) -> Option<Tab> {
     let link = thread_link::settings(url)?;
     match link.tab.as_deref() {
@@ -36,7 +37,7 @@ pub(crate) fn settings_tab(url: &str) -> Option<Tab> {
     }
 }
 
-/// Shows each link's thread or Settings section, in turn.
+/// Handles the last recognized link in each batch the system hands over.
 pub(crate) fn listen(
     mut links: UnboundedReceiver<Vec<String>>,
     app: WeakEntity<Threadbear>,
@@ -45,29 +46,31 @@ pub(crate) fn listen(
 ) {
     cx.spawn(async move |cx| {
         while let Some(urls) = links.next().await {
-            // A new thread to start (Earshot's Ask Claude): the box, filled in.
-            if let Some(link) = urls.iter().rev().find_map(|u| thread_link::new_thread(u)) {
-                let app = app.clone();
-                cx.update(|cx| compose(&app, window, link, true, cx));
-                continue;
+            for url in urls.iter().rev() {
+                // A new thread to start (Earshot's Ask Claude): the box, filled in.
+                if let Some(link) = thread_link::new_thread(url) {
+                    let app = app.clone();
+                    cx.update(|cx| compose(&app, window, link, true, cx));
+                    break;
+                }
+                if let Some(tab) = settings_tab(url) {
+                    let app = app.clone();
+                    cx.update(|cx| open_settings_link(&app, tab, true, cx));
+                    break;
+                }
+                if let Some(id) = thread_link::thread_id(url) {
+                    let app = app.clone();
+                    cx.update(|cx| show(&app, window, id, true, cx));
+                    break;
+                }
             }
-            if let Some(tab) = urls.iter().rev().find_map(|u| settings_tab(u)) {
-                let app = app.clone();
-                cx.update(|cx| open_settings_link(&app, tab, true, cx));
-                continue;
-            }
-            let Some(id) = thread_link::last_thread(urls.iter().map(String::as_str)) else {
-                continue;
-            };
-            let app = app.clone();
-            cx.update(|cx| show(&app, window, id, true, cx));
         }
     })
     .detach();
 }
 
-/// A settings link's section, in front: the app comes forward (not a script's,
-/// which stays behind whatever's on that screen) and Settings opens there.
+/// Opens Settings on the section a link named, activating the app for real
+/// external links (not scripted ones).
 fn open_settings_link(app: &WeakEntity<Threadbear>, tab: Tab, activate: bool, cx: &mut App) {
     if activate {
         cx.activate(true);

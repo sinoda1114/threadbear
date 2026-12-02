@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { tmpDir } from '../helpers/fakes.ts';
+import { tmpDir } from '../helpers/tmp.ts';
 
 const SCRIPT = path.join(import.meta.dirname, '..', '..', '..', 'desktop', 'scripts', 'stage-update.sh');
 
@@ -161,9 +161,8 @@ test('a host that went away after a busy one neither resets the busy clock nor s
 test("the app's SIGTERM at quit stops remote.sh too, not just the script", async () => {
   const { child, marks } = setup({ updateBuildHosts: ['builder.invalid'] }, 'slow').start();
   const pidFile = path.join(marks, 'remote-pid');
-  // The script stages the clone and checks the host before remote.sh starts,
-  // which ran past the old 10s under the deploy's load. Wait like run()'s own
-  // 60s, but stop waiting if the script itself is gone.
+  // Staging the clone and checking the host can exceed 10s on a loaded Mac;
+  // wait up to 60s, stopping early if the script exits on its own.
   for (let i = 0; i < 1200 && !fs.existsSync(pidFile) && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 50));
   assert.ok(
     fs.existsSync(pidFile),

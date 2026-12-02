@@ -23,11 +23,9 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// A reading older than this gets its time said in the login's row. Matches
-/// the runner's STALE_MS (runner/src/usage.ts): with Token Stats polling, a
-/// reading never gets this old unless something is wrong; without it, the
-/// reading only moves when one of the login's own turns runs, so it can be
-/// hours old with nothing wrong at all — worth dating either way.
+/// A reading older than this gets its time shown on the login's row. Matches
+/// the runner's STALE_MS (runner/src/usage.ts): without Token Stats polling,
+/// a reading never gets marked stale even when it's hours old.
 pub const OLD_READING_MS: i64 = 15 * 60_000;
 
 /// `AccountUsageText.chipWarning`: under this much room a window's words go
@@ -422,7 +420,8 @@ pub fn clock_words<Tz: TimeZone>(at: i64, zone: &Tz) -> String {
     local(at, zone).map(|d| clock(&d)).unwrap_or_default()
 }
 
-/// `AccountUsageText.when`: "6:02 am" today, else "Mon 6:02 am".
+/// `AccountUsageText.when`: "6:02 am" today, "Mon 6:02 am" within a week,
+/// else "12 Nov 6:02 am".
 pub fn when<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
     match (local(at, zone), local(now, zone)) {
         (Some(d), Some(n)) if d.date_naive() == n.date_naive() => clock(&d),
@@ -2423,7 +2422,9 @@ pub struct Unknown {
 /// since 24 Nov 2026), and a Gemini login's from its own `/usage` every 10
 /// minutes and after each of its turns (since 23 Nov 2026), so one with none
 /// hasn't been read yet (or its answer didn't read); OpenCode's own models
-/// bill a balance.
+/// bill a balance. A Cursor login is read from Cursor's dashboard every 10
+/// minutes only with a Cursor API key in the runner's secrets folder (since
+/// 29 Nov 2026), so one with none has no key there (or it was refused).
 pub fn unknown_reason(provider: &str, provider_name: &str) -> Unknown {
     let (text, tip) = match provider {
         "claude" | "codex" | "" => ("No turn has run on it yet".to_owned(), "Its limit shows after its first turn here".to_owned()),
@@ -2434,6 +2435,10 @@ pub fn unknown_reason(provider: &str, provider_name: &str) -> Unknown {
         "grok" => (
             "Not read yet".to_owned(),
             "Threadbear asks Grok how much of its plan is left a minute after the runner starts, and after Grok turns".to_owned(),
+        ),
+        "cursor" => (
+            "Needs a Cursor API key".to_owned(),
+            "Threadbear reads your Cursor plan every 10 minutes with a Cursor user API key saved as cursor-api-key in its secrets folder. The guide's Usage section says how".to_owned(),
         ),
         "opencode" => ("Pay as you go, no weekly limit".to_owned(), "OpenCode's own models spend a balance rather than a weekly limit, and its turns don't report either".to_owned()),
         _ => (format!("{provider_name} doesn't report its limit"), "Threadbear reads each login's limit from what its turns report".to_owned()),
@@ -2764,13 +2769,10 @@ fn login_row<Tz: TimeZone>(
             });
             meters.push(Meter::new(window, samples, u.stale, now, zone));
         }
-        // When the numbers are old, since when. By the clock, not the stale
-        // flag: the runner only calls them stale when a Token Stats baseline
-        // has gone quiet, so without Token Stats a reading can be hours old
-        // with nothing said, and the row's room looks fresher than it is. A
-        // fresh reading always carries a new readAt down the runner's rescan,
-        // so a quiet but healthy pipeline never trips this.
-        if let Some(read_at) = u.read_at.filter(|at| now - at > OLD_READING_MS) {
+        // When the numbers are old, since when. Check the clock as well as
+        // stale: without Token Stats, the runner doesn't flag old readings
+        // stale, so hours-old numbers would otherwise look live.
+        if let Some(read_at) = u.read_at.filter(|at| u.stale || now - at > OLD_READING_MS) {
             more.push(format!("Numbers from {}", when(read_at, now, zone)));
         }
         more.extend(extra_lines(u, notice, now, zone));
@@ -4359,6 +4361,12 @@ mod tests {
             Some("Pay as you go, no weekly limit".into())
         );
         assert_eq!(
+            row_for(bare("cursor-main", "cursor"), now)
+                .unknown
+                .map(|u| u.text),
+            Some("Needs a Cursor API key".into())
+        );
+        assert_eq!(
             row_for(bare("c9", "claude"), now).unknown.map(|u| u.text),
             Some("No turn has run on it yet".into())
         );
@@ -4437,6 +4445,42 @@ mod tests {
             "a reading 5 minutes old gets no such line: {:?}",
             c[0].sections[0].logins[0].more
         );
+    }
+
+    #[test]
+    fn an_old_reading_says_since_when_even_when_not_stale() {
+        let mut l = logins();
+        l.accounts[0].usage = Some(
+            json!({ "source": "live", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+        );
+        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
+        assert_eq!(
+            c[0].sections[0].logins[0].more,
+            vec!["Numbers from 11:55 am"]
+        );
+    }
+
+    #[test]
+    fn a_fresh_reading_does_not_say_since_when() {
+        let mut l = logins();
+        l.accounts[0].usage = Some(
+            json!({ "source": "live", "readAt": iso_time(at(12, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+        );
+        let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
+        assert!(
+            !c[0].sections[0].logins[0]
+                .more
+                .iter()
+                .any(|line| line.starts_with("Numbers from")),
+            "a reading 5 minutes old gets no such line: {:?}",
+            c[0].sections[0].logins[0].more
+        );
+    }
+
+    #[test]
+    fn when_shows_day_and_month_once_a_week_apart() {
+        let now = at(13, 0);
+        assert_eq!(when(now - 8 * DAY, now, &zone()), "21 Oct 1 pm");
     }
 
     #[test]

@@ -45,6 +45,8 @@ const KNOWN: Record<string, { everywhere: true } | { linux: string; files: strin
   '/usr/bin/caffeinate': { linux: 'behind a darwin check: keeping awake is Mac only', files: ['keep-awake.ts'] },
   '/usr/bin/lockf': { linux: 'behind a darwin check; flock on Linux', files: ['worktrees.ts', 'build-cache-cleanup.ts'] },
   '/usr/local/bin/devin': { linux: "one of the places Devin's finder tries, only when it's there (isExecutableFile), else devin on the PATH", files: ['agents.ts'] },
+  '/usr/bin/tar': { linux: 'used only if it exists; /bin/tar otherwise', files: ['codex-artifacts.ts'] },
+  '/bin/tar': { linux: 'the Linux fallback for non-usrmerge systems', files: ['codex-artifacts.ts'] },
   '/usr/bin/python3': { linux: 'only when it exists (fs.existsSync), else python3 on the PATH', files: ['year-token-maker.ts', 'pty-watch.ts'] },
 };
 
