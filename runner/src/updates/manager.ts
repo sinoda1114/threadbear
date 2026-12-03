@@ -10,7 +10,7 @@
 // rest move as their turns end; every new process starts the new version.
 import fs from 'node:fs';
 import path from 'node:path';
-import { codexBeside, npmBeside } from '../platform.ts';
+import { codexBeside, isExecutableFile, npmBeside } from '../platform.ts';
 import type { Clock, TimerHandle } from '../clock.ts';
 import type { Config } from '../config.ts';
 import type { Logger } from '../log.ts';
@@ -21,7 +21,7 @@ import type { Provider as AnyProvider } from '../protocol.ts';
 import { PROVIDERS } from '../protocol.ts';
 import { cliName } from '../providers.ts';
 
-// What this updates. An ACP agent's CLI isn't touched by Threadbear.
+// What this updates. An ACP agent's CLI is only updated when asked.
 const MANAGED: readonly AnyProvider[] = ['claude', 'codex'];
 import { claudeChannel, claudeInstalledVersion, claudeLatestVersion, runClaudeUpdate } from './claude.ts';
 import { CodexCopies, NPM_LATEST, codexPackageVersion, type CodexHold, type CodexResolver, type SurfaceCheck } from './codex.ts';
@@ -79,6 +79,8 @@ export type CliUpdatesDeps = {
 type UpdateOptions = { version?: string; force?: boolean; bootstrap?: boolean };
 
 const ACP_UPDATE_TIMEOUT_MS = 5 * 60_000;
+// A cask download can be hundreds of MB, unlike the small self-updaters.
+const HOMEBREW_UPDATE_TIMEOUT_MS = 15 * 60_000;
 // How long an ACP agent's "nothing newer" stands before Update is offered again.
 export const ACP_CHECK_FRESH_MS = 24 * 60 * 60_000;
 
@@ -309,8 +311,9 @@ export class CliUpdates {
   private acpStatus(p: Provider): CliStatus {
     const installedVersion = this.installed[p];
     const s = this.st[p] ?? {};
-    // With no version feed, Update asking the agent's own updater is the
-    // only check there is. When that found nothing newer (or just
+    const binary = this.d.acp!.binary(p) ?? '';
+    // With no version feed, Update asking the agent's own updater (or brew,
+    // for a cask) is the only check there is. When that found nothing newer (or just
     // installed it) in the last day, say it's up to date, as a feed would:
     // before 17 Nov the row kept its Update button and a press that found
     // nothing just spun and came back, saying nothing.
@@ -323,12 +326,13 @@ export class CliUpdates {
       this.d.clock.now() - Date.parse(u.finishedAt) < ACP_CHECK_FRESH_MS;
     return {
       provider: p,
-      path: this.d.acp!.binary(p) ?? '',
+      path: binary,
       managedBy: 'cli',
       status: fresh ? 'current' : 'unknown',
       policy: 'off',
-      // An agent with no updater of its own (Antigravity) can't be updated here.
-      canUpdateNow: (this.d.acp?.updateArgs(p).length ?? 0) > 0,
+      // An agent with no updater of its own (Antigravity) can't be updated here,
+      // unless Homebrew owns it as a cask.
+      canUpdateNow: (this.d.acp?.updateArgs(p).length ?? 0) > 0 || homebrewCaskUpdate(binary) !== undefined,
       inUse: this.d.hooks.versionsInUse(p),
       ...(installedVersion ? { installedVersion } : {}),
       ...(fresh ? { latestVersion: installedVersion, checkedAt: u!.finishedAt } : {}),
@@ -350,12 +354,16 @@ export class CliUpdates {
   private async updateAcp(p: Provider): Promise<void> {
     const binary = this.d.acp?.binary(p);
     if (!binary || this.ps(p).update?.state === 'running') return;
-    // One with no updater of its own (Antigravity): a new version is a new download.
-    if (!this.d.acp!.updateArgs(p).length) return this.finish(p, { state: 'unchanged', message: `${cliName(p)} has no updater: download a new version yourself.` });
+    const homebrew = homebrewCaskUpdate(binary);
+    // One with no updater of its own (Antigravity): a new version is a new download,
+    // unless Homebrew owns it as a cask.
+    if (!homebrew && !this.d.acp!.updateArgs(p).length) return this.finish(p, { state: 'unchanged', message: `${cliName(p)} has no updater: download a new version yourself.` });
+    const command = homebrew?.command ?? binary;
+    const args = homebrew?.args ?? this.d.acp!.updateArgs(p);
     this.setUpdate(p, { state: 'running', message: `Updating ${cliName(p)}` });
     await this.refreshAcp(p);
     const before = this.installed[p];
-    const r = await this.exec(binary, this.d.acp!.updateArgs(p), { timeoutMs: ACP_UPDATE_TIMEOUT_MS });
+    const r = await this.exec(command, args, { timeoutMs: homebrew ? HOMEBREW_UPDATE_TIMEOUT_MS : ACP_UPDATE_TIMEOUT_MS });
     await this.refreshAcp(p);
     const now = this.installed[p];
     if (r.code !== 0) {
@@ -804,6 +812,26 @@ export class CliUpdates {
   private iso(): string {
     return new Date(this.d.clock.now()).toISOString();
   }
+}
+
+// When the binary is a link into a Homebrew cask, Homebrew owns the files:
+// Devin's own updater can see the new release but can't replace them (3 Dec,
+// Devin under /opt/homebrew/Caskroom). Its cask token is the folder after
+// Caskroom, and brew sits with the link under the same prefix.
+function homebrewCaskUpdate(binary: string): { command: string; args: string[] } | undefined {
+  let real = binary;
+  try {
+    real = fs.realpathSync(binary);
+  } catch {
+    // The path as given.
+  }
+  const m = /^(.*)\/Caskroom\/([^/]+)\//.exec(real);
+  if (!m) return undefined;
+  const [, prefix, token] = m;
+  if (!/^[a-z0-9][a-z0-9+@._-]*$/.test(token)) return undefined;
+  const brew = path.join(prefix, 'bin', 'brew');
+  if (!isExecutableFile(brew)) return undefined;
+  return { command: brew, args: ['upgrade', '--cask', '--yes', token] };
 }
 
 // The line of an updater's output that says why it failed, as plain text.

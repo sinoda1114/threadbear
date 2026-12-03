@@ -214,8 +214,9 @@ where it installs (Antigravity: an `agy_acp_server.par` on the PATH; Devin:
   its arguments.
 - **Updates.** Threadbear never updates these CLIs by itself, as they have no
   version feed to compare with: `clis.list` has a row for each, and
-  `clis.update` runs the agent's own updater when asked. `clis.setPolicy` does
-  nothing for them, and `THREADBEAR_CLI_UPDATES=off` turns updating off.
+  `clis.update` runs the agent's own updater when asked, or `brew upgrade --cask`
+  when the command is a link into a Homebrew cask (Homebrew owns those files).
+  `clis.setPolicy` does nothing, and `THREADBEAR_CLI_UPDATES=off` turns updating off.
 - **Gemini startup.** Antigravity can take longer to launch on a busy Mac.
   When starting or resuming a thread on Gemini, the runner gives ACP
   `initialize` the same 90-second limit as opening a session.

@@ -746,6 +746,25 @@ test('an ACP agent shows its version, and never updates by itself', async () => 
   assert.equal(c.u.list().find((r) => r.provider === 'opencode')!.policy, 'off');
 });
 
+// Homebrew keeps a cask's real files under <prefix>/Caskroom/<token>/<version>
+// and links the command into <prefix>/bin. `brew` itself is the stub here too:
+// the test's exec intercepts it, so nothing really installs.
+function fakeHomebrewCask(root: string): { binary: string; brew: string } {
+  const prefix = path.join(root, 'homebrew');
+  const target = path.join(prefix, 'Caskroom', 'devin-cli', '3000.16.10', 'bin', 'devin');
+  script(target, 'exit 0');
+  fs.mkdirSync(path.join(prefix, 'bin'), { recursive: true });
+  fs.symlinkSync(target, path.join(prefix, 'bin', 'devin'));
+  script(path.join(prefix, 'bin', 'brew'), 'exit 0');
+  return { binary: path.join(prefix, 'bin', 'devin'), brew: path.join(prefix, 'bin', 'brew') };
+}
+
+function acpDevinSetup(exec: Exec, binary: string, updateArgs: string[] = ['update']) {
+  const ctx = setup({ exec });
+  (ctx.u as unknown as { d: Record<string, unknown> }).d.acp = { providers: ['devin'], binary: () => binary, updateArgs: () => updateArgs };
+  return ctx;
+}
+
 test('Update runs the agent\'s own updater and reports what happened', async () => {
   let v = '1.0.0';
   const c = acpSetup({ version: () => v });
@@ -761,6 +780,70 @@ test('Update runs the agent\'s own updater and reports what happened', async () 
   const row = c.u.list().find((r) => r.provider === 'opencode')!;
   assert.equal(row.update?.state, 'succeeded');
   assert.equal(row.installedVersion, '2.0.0');
+});
+
+test('Update on a Homebrew cask CLI runs brew upgrade, not the CLI\'s own updater', async () => {
+  const homebrew = fakeHomebrewCask(tmpDir('tb-homebrew-cask-'));
+  const calls: string[][] = [];
+  let version = '3000.16.10';
+  const exec: Exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === homebrew.binary && args[0] === '--version') return { code: 0, stdout: `${version}\n`, stderr: '' };
+    if (cmd === homebrew.binary && args[0] === 'update') return { code: 0, stdout: '', stderr: '' };
+    if (cmd === homebrew.brew && args.join(' ') === 'upgrade --cask --yes devin-cli') {
+      version = '3000.16.11';
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    return { code: 1, stdout: '', stderr: `unexpected ${cmd} ${args.join(' ')}` };
+  };
+  const c = acpDevinSetup(exec, homebrew.binary);
+
+  c.u.update('devin');
+  await c.u.settled();
+
+  assert.deepEqual(calls.filter((a) => a[0] === homebrew.brew), [[homebrew.brew, 'upgrade', '--cask', '--yes', 'devin-cli']]);
+  assert.ok(!calls.some((a) => a[0] === homebrew.binary && a[1] === 'update'));
+  const row = c.u.list().find((r) => r.provider === 'devin')!;
+  assert.equal(row.update?.state, 'succeeded');
+  assert.equal(row.installedVersion, '3000.16.11');
+});
+
+test('a Homebrew cask CLI with no updater of its own still offers Update', async () => {
+  const homebrew = fakeHomebrewCask(tmpDir('tb-homebrew-cask-'));
+  const calls: string[][] = [];
+  const exec: Exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === homebrew.binary && args[0] === '--version') return { code: 0, stdout: '3000.16.10\n', stderr: '' };
+    if (cmd === homebrew.brew && args[0] === 'upgrade') return { code: 0, stdout: '', stderr: '' };
+    return { code: 1, stdout: '', stderr: `unexpected ${cmd} ${args.join(' ')}` };
+  };
+  const c = acpDevinSetup(exec, homebrew.binary, []);
+
+  assert.equal(c.u.list().find((r) => r.provider === 'devin')!.canUpdateNow, true);
+  c.u.update('devin');
+  await c.u.settled();
+
+  assert.deepEqual(calls.filter((a) => a[0] === homebrew.brew), [[homebrew.brew, 'upgrade', '--cask', '--yes', 'devin-cli']]);
+  assert.notEqual(c.u.list().find((r) => r.provider === 'devin')!.update?.message, 'Devin CLI has no updater: download a new version yourself.');
+});
+
+test('a cask CLI without brew beside it keeps its own updater', async () => {
+  const homebrew = fakeHomebrewCask(tmpDir('tb-homebrew-cask-'));
+  fs.unlinkSync(homebrew.brew);
+  const calls: string[][] = [];
+  const exec: Exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === homebrew.binary && args[0] === '--version') return { code: 0, stdout: '3000.16.10\n', stderr: '' };
+    if (cmd === homebrew.binary && args[0] === 'update') return { code: 0, stdout: '', stderr: '' };
+    return { code: 1, stdout: '', stderr: `unexpected ${cmd} ${args.join(' ')}` };
+  };
+  const c = acpDevinSetup(exec, homebrew.binary);
+
+  c.u.update('devin');
+  await c.u.settled();
+
+  assert.ok(calls.some((a) => a[0] === homebrew.binary && a[1] === 'update'));
+  assert.ok(!calls.some((a) => a[0] === homebrew.brew));
 });
 
 test('an Update that finds nothing newer says up to date for a day, then offers Update again', async () => {
