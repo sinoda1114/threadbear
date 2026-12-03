@@ -18,6 +18,26 @@ async function menuLines(world: ThreadbearWorld, menu: string): Promise<string[]
   return JSON.parse(out.slice(out.indexOf('['))) as string[];
 }
 
+async function visibleLabels(world: ThreadbearWorld): Promise<string[]> {
+  const out = await world.app.do({ cmd: 'labels' });
+  return (JSON.parse(out) as { label?: unknown }[]).flatMap((control) => (typeof control.label === 'string' ? [control.label] : []));
+}
+
+for (const [step, want] of [
+  ['the model picker shows {string}', true],
+  ['the model picker hides {string}', false],
+] as const) {
+  Then(step, async function (this: ThreadbearWorld, title: string) {
+    let labels: string[] = [];
+    for (let tries = 0; tries < 40; tries += 1) {
+      labels = await visibleLabels(this);
+      if (labels.includes(title) === want) return;
+      await sleep(150);
+    }
+    assert.fail(`the model picker ${want ? 'does not show' : 'still shows'} "${title}":\n${labels.join('\n')}`);
+  });
+}
+
 Then('the {string} menu shows {string} ticked', async function (this: ThreadbearWorld, menu: string, title: string) {
   let lines: string[] = [];
   for (let tries = 0; tries < 40; tries += 1) {

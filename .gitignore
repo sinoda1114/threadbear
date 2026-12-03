@@ -13,3 +13,4 @@ __pycache__/
 # iOS app (ios/)
 ios/ThreadbearKit/.build/
 ios/**/xcuserdata/
+.vetdd/

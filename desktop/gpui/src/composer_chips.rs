@@ -2160,11 +2160,8 @@ impl ModelPickerView {
                             this.update(cx, |this, cx| {
                                 this.pool = Some(pool_id.clone());
                                 this.login_expanded = false;
-                                let keep = this.provider.as_deref().is_some_and(|p| {
-                                    p == STARRED_PROVIDER || pool_providers.iter().any(|x| x == p)
-                                });
-                                if !keep {
-                                    this.provider = None;
+                                if !active {
+                                    this.provider = pool_providers.first().cloned();
                                 }
                                 cx.notify();
                             });
