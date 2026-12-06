@@ -1704,8 +1704,13 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
     const flat = linkLabels(bounded).trim();
     const cut = cutSafely(flat, NOTE_CHARS);
-    const stub = cut.length < flat.length || bounded.length < want.length ? linkStubEnd(cut) : -1;
-    const text = stub > 0 ? cut.slice(0, stub).trimEnd() : cut;
+    const wasCut = cut.length < flat.length || bounded.length < want.length;
+    // Code spans and escapes are judged on `flat` while it still shares
+    // the row's positions — a scrub fallback that rewrites them doesn't.
+    const stub = wasCut ? linkStubEnd(cut, flat.startsWith(cut) ? flat : undefined) : -1;
+    // A stub at the row's own start still drops to the cut mark, the
+    // same as the preview does — and a cut that left no mark gets one.
+    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() + '…' : wasCut && !cut.endsWith('…') ? cut + '…' : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

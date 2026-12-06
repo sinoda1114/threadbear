@@ -2044,6 +2044,24 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 26, ts: at, threadId: 't', text: 'token=[REDACTED](prod) now', login: true } as never), { threadId: 't', seq: 26, role: 'note', text: 'token=[REDACTED](prod) now', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 27, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part 1 ) notes") end.', login: true } as never), { threadId: 't', seq: 27, role: 'note', text: 'See guide end.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 28, ts: at, threadId: 't', text: 'Read[the guide](docs/guide.md) next.', login: true } as never), { threadId: 't', seq: 28, role: 'note', text: 'Readthe guide next.', at });
+  // A glued label that reads as code — operators and commas — isn't a
+  // prose label, so the call stays written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 29, ts: at, threadId: 't', text: 'Fix arr[i + 1](n) crash', login: true } as never), { threadId: 't', seq: 29, role: 'note', text: 'Fix arr[i + 1](n) crash', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 30, ts: at, threadId: 't', text: 'Call fns[a, b](x) twice', login: true } as never), { threadId: 't', seq: 30, role: 'note', text: 'Call fns[a, b](x) twice', at });
+  // A <> target can hold a quoted title of its own.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 31, ts: at, threadId: 't', text: 'See [g](<docs/User Guide.md> "Ref") ok', login: true } as never), { threadId: 't', seq: 31, role: 'note', text: 'See g ok', at });
+  // An escaped backtick opens no code span.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 32, ts: at, threadId: 't', text: 'x \\` [y](https://z) w', login: true } as never), { threadId: 't', seq: 32, role: 'note', text: 'x \\` y w', at });
+  // A whole row that's just a link's stub still leaves the cut mark.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 33, ts: at, threadId: 't', text: '[label](' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 33, role: 'note', text: '…', at });
+  // A stub half-written inside a code span isn't dropped — the span's
+  // closer sits past the cut, so the code stays.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 34, ts: at, threadId: 't', text: '`a [b](f' + 'r'.repeat(490) + '`' + 'z'.repeat(100), login: true } as never)?.text.startsWith('`a [b](f'), true);
+  // A cut that left no mark still gets one.
+  {
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 35, ts: at, threadId: 't', text: 'w'.repeat(600), login: true } as never);
+    assert.equal(doc?.text.endsWith('…'), true);
+  }
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

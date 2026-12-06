@@ -1416,10 +1416,14 @@ async function dispatch(client, method, p) {
       // The notes go out as plain words like the real runner's: any link
       // in the excerpt or the title shows as its label, flattened the
       // same way before the excerpt's cut, and a link a bound or the cut
-      // left half-written drops its stub too.
-      const row = safeSlice(linkLabels(safeSlice(queued.text, 0, 1024).replace(/\s+/g, ' ')), 0, 80);
-      const stubAt = linkStubEnd(row);
-      const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() : row;
+      // left half-written drops its stub — but only where something was
+      // cut, so a never-closed link that fits stays as written.
+      const bound = safeSlice(queued.text, 0, 1024);
+      const flat = linkLabels(bound.replace(/\s+/g, ' '));
+      const row = safeSlice(flat, 0, 80);
+      const cut = bound.length < queued.text.length || row.length < flat.length;
+      const stubAt = cut ? linkStubEnd(row, flat) : -1;
+      const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? row + '…' : row;
       persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
       const sourceTitle = linkLabels(t.summary.title.replace(/\s+/g, ' ')).trim() || 'the other thread';
       setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true }, made.turnId), 30);

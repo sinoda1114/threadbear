@@ -6412,11 +6412,19 @@ export class Runner {
     // did.
     const cut = bounded.length < words.length || bounded.replace(/\s+/g, ' ').length > 4 * 1024 || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
     const stubAt = cut ? linkStubEnd(row) : -1;
-    const stubbed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() + '…' : row;
+    const trimmed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() : row;
+    // Something was cut, so the row says so — a bound the flatten made
+    // cheap to keep under 140 still reads as a part, not the whole.
+    const stubbed = cut && !trimmed.endsWith('…') ? trimmed + '…' : trimmed;
     // A cut through a code span closes it, so the same backticks guard
-    // the same words on every surface.
-    const openRun = openCodeTail(stubbed);
-    const closed = openRun > 0 && stubbed.endsWith('…') ? stubbed.slice(0, -1) + '`'.repeat(openRun) + '…' : stubbed;
+    // the same words on every surface — but only where something was
+    // cut, and only when the run really opens a span: a backtick nothing
+    // closes in the source isn't code, and the rewrite stays inside the
+    // mask check like every other.
+    const openRun = cut ? openCodeTail(stubbed) : 0;
+    const closed = openRun > 0 && openCodeTail(bounded) !== openRun
+      ? safeTransform(stubbed, (s) => s.slice(0, -1) + '`'.repeat(openRun) + '…')
+      : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
     // Mac's and the phone's note then match this one's. A rewrite the
