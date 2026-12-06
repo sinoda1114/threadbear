@@ -145,6 +145,8 @@ function redactPemBlocks(text: string): string {
 // so its rescans draw on a purse: each level spends its length, and an
 // unbounded chain stops instead of running quadratic. Real chains are
 // short — a value's rescan costs one pass over it — so they always finish.
+// The purse refills at a top-level call, never mid-scan (`inside` marks a
+// rescan), so a nested one can't top it up.
 const BARE_VALUE_FUEL = 1 << 18;
 let bareValueFuel = BARE_VALUE_FUEL;
 function rescanBare(value: string): string {
@@ -296,7 +298,9 @@ const secretRules: SecretRule[] = [
           let end = bare.length;
           while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
           const core = bare.slice(0, end);
-          if (bareValueFuel < core.length) return match;
+          // Fuel out means the chain kept matching past the bound —
+          // over-mask rather than pass a value its tail never read.
+          if (bareValueFuel < core.length) return match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
           const inner = rescanBare(core);
           if (inner === core) return match;
           return match.slice(0, match.length - bare.length) + inner + bare.slice(end);

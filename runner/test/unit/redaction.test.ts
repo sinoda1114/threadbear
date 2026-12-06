@@ -622,6 +622,13 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     ["client_secret:=SuperSecret12345", "client_secret:=[REDACTED]"],
   ];
   for (const [text, want] of cases) for (const scrub of [scrubText, backend.scrubText]) assert.equal(scrub(text), want, text);
+  // A chain past the rescan purse still can't leak its tail: fuel out
+  // over-masks rather than passes the unread rest.
+  for (const scrub of [scrubText, backend.scrubText]) {
+    const chained = scrub(`${"a:".repeat(600)}AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ`);
+    assert.match(chained, /^(a:)+\[REDACTED\]$/, chained.slice(-80));
+    assert.ok(!chained.includes("AbCd0123"));
+  }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();
     scrubText(unit.repeat(200_000));

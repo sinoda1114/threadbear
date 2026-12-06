@@ -972,7 +972,7 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   // was really cut (the cut's own mark doesn't count), and only where
   // cutting there wouldn't split a secret, which the plain cut never
   // did.
-  const cut = bounded.length < words.length || (usage.n > 0 ? usage.n : bounded.length) < words.length || squashed.length > limit;
+  const cut = (usage.n > 0 ? usage.n : bounded.length) < words.length || squashed.length > limit;
   // Code spans and escapes are judged on the uncut row while its
   // positions still line up — a span's closer can sit past the cut, and
   // a blank label can leave the flattened line starting with a blank

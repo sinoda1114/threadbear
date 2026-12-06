@@ -1690,7 +1690,7 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // email (outside, runner/outside.ts), and a queued message's split into
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
-    const want = isNoteForBackend(e) ? e.text : '';
+    const want = (isNoteForBackend(e) ? e.text : '').trimStart();
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
     // still carried theirs — goes up as its label. A `flat` note's words

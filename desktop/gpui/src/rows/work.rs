@@ -405,7 +405,7 @@ impl ThreadPane {
     }
 
     /// A system note folded into an open group reads as one of its
-    /// lines — its own line breaks collapse to spaces there.
+    /// lines — its first paragraph's breaks collapse to spaces there.
     pub(crate) fn grouped_note_row(
         &mut self,
         ix: usize,
@@ -413,17 +413,22 @@ impl ThreadPane {
         note: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A note can hold a fenced excerpt's own line breaks — the fold
-        // reads it as one line, so its breaks collapse to spaces there.
+        // A note folds to its first paragraph: a fenced excerpt's own
+        // breaks are single, so its words still come through, while a
+        // note of paragraphs shows its head, as it always did.
         let first = {
-            let joined = note
+            let para = note
+                .split("\n\n")
+                .find(|p| !p.trim().is_empty())
+                .unwrap_or(note);
+            let joined = para
                 .split('\n')
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
             if joined.is_empty() {
-                note.to_owned()
+                para.to_owned()
             } else {
                 joined
             }
