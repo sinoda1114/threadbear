@@ -412,12 +412,25 @@ impl ThreadPane {
         note: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let first = note.split('\n').find(|l| !l.is_empty()).unwrap_or(note);
+        // A note can hold a fenced excerpt's own line breaks — the fold
+        // reads it as one line, so its breaks collapse to spaces there.
+        let first = {
+            let joined = note
+                .split('\n')
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if joined.is_empty() {
+                note.to_owned()
+            } else {
+                joined
+            }
+        };
         let line = work_line(
             ("note-line", ix).into(),
             "info.circle",
             style::faint_icon(cx),
-            &vec![(first.to_owned(), style::quiet_text(cx))],
+            &vec![(first, style::quiet_text(cx))],
             None,
             None,
             None,

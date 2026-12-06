@@ -435,7 +435,8 @@ the mirror back as state. The Mac app doesn't use it.
   text on every surface, so a markdown link in one goes up flattened to
   its label (runner/src/linear-text.ts). A few shapes stay written on
   purpose — a label that is all blanks, a bare target holding a space (a `<…>` run and the apps' own schemes keep theirs), marks
-  glued to a word, a mask run like `[REDACTED](prod)`, and a note sent
+  glued to a word unless the target is plainly a link's or the label
+  reads as prose, a mask run like `[REDACTED](prod)`, and a note sent
   with `flat` already settled.
   `relay:remoteTail` and `relay:remoteMessages` give note rows to a runner
   that asks with `notes: true` (one from before API 78 would draw a note

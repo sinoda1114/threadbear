@@ -573,7 +573,8 @@ export function linkStubEnd(text: string, inside?: string): number {
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
     // An escaped or in-code "[" is text, not a stub's start.
     if (esc[p] || code[p]) continue;
-    const m = LINK_STUB.exec(text.slice(p)) ?? LINK_STUB_ROOMY.exec(text.slice(p));
+    const tail = text.slice(p);
+    const m = LINK_STUB.exec(tail) ?? LINK_STUB_ROOMY.exec(tail);
     if (!m) continue;
     // A blank-labelled link is written to stay — cutting it would leave
     // the row just its mark. And a scrub mask's label before ordinary
@@ -816,7 +817,7 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   let work = head;
   const codeBack: string[] = [];
   const codeSent = new Set<string>();
-  {
+  if (code.includes(1)) {
     const mask = code;
     const used = new Set(head);
     const sent = new Map<string, number>();

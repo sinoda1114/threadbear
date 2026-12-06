@@ -1742,8 +1742,15 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // A stub at the row's own start still drops to the cut mark, the
     // same as the preview does — and a cut that left no mark gets one
     // inside the bound, so the row never runs a char over the limit.
-    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() + '…' : wasCut && !cut.endsWith('…') ? (cut.length >= NOTE_CHARS ? cut.slice(0, safeEnd(cut, NOTE_CHARS - 1)).trimEnd() + '…' : cut + '…') : cut;
-    return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
+    let text: string;
+    if (stub >= 0) text = cut.slice(0, safeEnd(cut, stub)).trimEnd() + '…';
+    else if (!wasCut || cut.endsWith('…')) text = cut;
+    else if (cut.length >= NOTE_CHARS) text = cut.slice(0, safeEnd(cut, NOTE_CHARS - 1)).trimEnd() + '…';
+    else text = cut + '…';
+    // A note that was only blanks earns the mark alone — a row of just
+    // the mark carries nothing, so nothing goes up (a stub that ate the
+    // row still shows its mark, as it always has).
+    return cut && text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {
     // The plan in full (up to PLAN_CHARS), scrubbed as a reply is, so the
