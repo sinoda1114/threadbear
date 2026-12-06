@@ -117,7 +117,7 @@ import {
   type Screenshot,
   webPage,
 } from './patches.ts';
-import { cutSafely, safeTransform } from './safe-cut.ts';
+import { cutSafely } from './safe-cut.ts';
 import { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART } from './runner/timings.ts';
 export { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART };
 import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_NETWORK, CARRY_ON_RESTART, CARRY_ON_SIGNED_OUT, CARRY_ON_TOKEN, NET_CARRY_ON_MAX, NET_PROBE_FIRST_MS, NET_PROBE_MAX_MS, NET_WAIT_MAX_MS, STOPPED_CARRY_ON_MAX_AGE_MS, STOPPED_WORK_WAKES, STOPPED_WORK_WAKE_MAX_AGE_MS, UNREAD_SHELLS_WAKE, WROTE_INSTEAD, isCarryOn, isUnreadShellsNudge, stoppedWorkMessage, unreadShellsMessage } from './runner/carry-on.ts';
@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { flatWords, linkLabels, splitExcerpt } from './linear-text.ts';
+import { splitNotes } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6389,30 +6389,17 @@ export class Runner {
       && !q.editOf
       && !sentByAgent(q.text);
     if (!ordinary) throw new RpcError(ErrorCode.badParams, 'Only an ordinary user message can be split into another thread.');
-    // The excerpt: the message's words, links flattened, stubs dropped,
-    // a cut-open code span closed — all through safeEnd/safeTransform so
-    // a rewrite can't hide part of a secret (splitExcerpt, shared with
-    // the mock so both say the same words).
-    const { excerpt } = splitExcerpt(q.text, LIMITS.previewChars);
-    // The title's flattening too, worked out before any record changes:
-    // a failure there shouldn't leave the split half-made. linkLabels
-    // already settles to a fixed point, so the second stage only
-    // collapses the whitespace a title that couldn't take the rewrite
-    // still holds; only then does it go in as written.
-    const shaped = safeTransform(st.rec.title, flatWords);
-    const title = safeTransform(shaped, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
-    // Both notes are plain words: every app's note row is plain text, so a
-    // markdown link would show its markup rather than open anywhere — the
-    // title and the excerpt go in with their links flattened to the label.
-    // `flat` tells sync the words are the fixed point already — or the
-    // ones a blank-label flatten deliberately gave back as written (an
-    // empty excerpt there would leave the quote blank everywhere else
-    // too). A note a refused mask check left link-shaped goes without it,
-    // so sync still flattens it the way it always has.
-    const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-    const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
-    const flatTo = linkLabels(noteTo) === noteTo;
-    const flatFrom = linkLabels(noteFrom) === noteFrom;
+    // The two notes — excerpt and title flattened, stubs dropped, a
+    // cut-open code span closed, all through safeEnd/safeTransform so a
+    // rewrite can't hide part of a secret — built before any record
+    // changes: a failure there shouldn't leave the split half-made.
+    // splitNotes shares the wording with the mock so both say the same
+    // words; `flat` tells sync the words are the fixed point already (or
+    // the written form a blank-label flatten deliberately kept — an empty
+    // excerpt there would leave the quote blank everywhere else too), and
+    // a note a refused mask check left link-shaped goes without it, so
+    // sync still flattens it the way it always has.
+    const { noteTo, noteFrom, flatTo, flatFrom } = splitNotes(q.text, st.rec.title, LIMITS.previewChars);
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };

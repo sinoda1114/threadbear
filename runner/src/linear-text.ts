@@ -198,7 +198,7 @@ function linkTargetEnd(
       const c = text[i];
       // A quote inside the run is just a character — a title only starts
       // after a blank — and a candidate this long is no link anyway.
-      if (c === undefined || i - f > 8 * 1024 || (fuel !== undefined && (fuel.left -= 1) <= 0)) return -1;
+      if (c === undefined || (fuel !== undefined && (fuel.left -= 1) <= 0)) return -1;
       if (skip?.(i)) continue;
       if (c === '(') depth++;
       else if (c === ')') { if (depth === 0) break; depth--; }
@@ -255,10 +255,37 @@ function pairMatch(text: string, open: string, close: string, skip?: (i: number)
 // the rest of the text to be read again.
 export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[number, number]> {
   const esc = escapedMask(text);
+  // Fenced blocks: a line of three or more backticks or tildes opens
+  // one (a backtick fence's info line holds no other backtick), a bare
+  // same-char line at least as long closes it, and one left open runs
+  // to the end. A fenced example of a link is still an example — the
+  // runs inside count for neither side of the inline pairing.
+  const fenced = new Uint8Array(text.length);
+  const fences: Array<[number, number]> = [];
+  if (text.includes('\n')) {
+    let fStart = -1, fLen = 0, fCh = '';
+    for (const m of text.matchAll(/^[^\S\n]*(`{3,}|~{3,})[^\n]*/gm)) {
+      const run = m[1]!;
+      const at = m.index + m[0].indexOf(run);
+      if (fStart < 0) {
+        if (skip?.(at)) continue;
+        if (run[0] === '`' && m[0].includes('`', at - m.index + run.length)) continue;
+        fStart = m.index; fLen = run.length; fCh = run[0]!;
+      } else if (run[0] === fCh && run.length >= fLen && m[0].trim() === run) {
+        fences.push([fStart, m.index + m[0].length]);
+        fenced.fill(1, fStart, m.index + m[0].length);
+        fStart = -1;
+      }
+    }
+    if (fStart >= 0) {
+      fences.push([fStart, text.length]);
+      fenced.fill(1, fStart);
+    }
+  }
   const starts: number[] = [];
   const ends: number[] = [];
   for (let i = 0; i < text.length; ) {
-    if (text[i] !== '`') { i++; continue; }
+    if (text[i] !== '`' || fenced[i]) { i++; continue; }
     let j = i;
     while (j < text.length && text[j] === '`') j++;
     // A run whose start is skipped counts for neither side — inside a
@@ -300,6 +327,8 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
       k = list[lo]!; // everything to the closer is inside the span
     }
   }
+  spans.push(...fences);
+  spans.sort(([a], [b]) => a - b);
   return spans;
 }
 
@@ -624,7 +653,7 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   // The window the code and escape calls are made on — `inside` where
   // the caller has it, the input itself where not. The caller keeps the
   // input a prefix of it, so the positions still line up.
-  const judged = inside ? inside.slice(0, Math.min(inside.length, head.length + 8 * 1024)) : head;
+  const judged = inside ? inside.slice(0, Math.min(inside.length, head.length + 32 * 1024)) : head;
   const esc = escapedMask(judged);
   // A quoted title can carry a backtick as a letter — a span that opens
   // inside a link's own marks is no span — but pairing runs before the
@@ -769,11 +798,52 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
 // One pass of the flatten over the line's squashed words — the excerpt's
 // source and a note's title both go through it, so both judge the same
 // text. linkLabels bounds itself, so no bound is taken here.
+// One space per run of whitespace — but a leftover link's marks keep
+// their line breaks: a blank line inside one is what keeps it words,
+// and folding it to a space would draw a link the words never had, one
+// the next flatten pass would take.
+export function squashWords(s: string): string {
+  const esc = escapedMask(s);
+  const code = new Uint8Array(s.length);
+  const marks = new Uint8Array(s.length);
+  for (const [a, b] of codeSpans(s)) {
+    code.fill(1, a, b);
+    marks.fill(1, a, b);
+  }
+  const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
+  const brackets = pairMatch(s, '[', ']', skip);
+  const parens = pairMatch(s, '(', ')', skip);
+  // Code and a leftover link's marks keep their line breaks: a blank
+  // line inside one is what keeps it words, and folding it to a space
+  // would draw a link the words never had — one the next flatten pass
+  // would take. A shape the parser refuses still bounds its marks by
+  // the brackets alone.
+  const fuel = { left: 256 * 1024 };
+  const seek = { gt: seeker(s, (c) => c === '>'), dq: seeker(s, (c) => c === '"'), sq: seeker(s, (c) => c === "'"), pc: seeker(s, (c) => c === ')') };
+  for (let i = s.indexOf(']('); i >= 0 && fuel.left > 0; i = s.indexOf('](', i + 1)) {
+    if (skip(i)) continue;
+    const open = brackets[i];
+    if (open < 0) continue;
+    let end = linkTargetEnd(s, i + 2, skip, seek, fuel);
+    if (end < 0) end = parens[i + 1];
+    if (end >= 0) marks.fill(1, open, end + 1);
+  }
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (!isSpace(c)) { out += c; continue; }
+    if (marks[i] && (c === '\n' || c === '\r')) out += c;
+    else if (!out.endsWith(' ')) out += ' ';
+  }
+  return out;
+}
+
 export function flatWords(s: string): string {
   // The links are judged on the written whitespace — a blank line the
   // collapse would hide can be the very thing that breaks one — then
-  // the words collapse for the row.
-  return linkLabels(s, s).replace(/\s+/g, ' ');
+  // the words collapse for the row, the collapse itself careful not to
+  // draw one back.
+  return squashWords(linkLabels(s, s));
 }
 
 // The excerpt a split note carries: the words, links flattened on the
@@ -788,14 +858,14 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   // A bound that cut to nothing — a first unbroken run past 64K — or a
   // flatten that left only blanks keeps the written words as the
   // preview, not a "Picture".
-  const source = flattened.trim() ? flattened : words;
-  const row = cutSafely(source.replace(/\s+/g, ' ').trim(), limit, '…');
+  const source = flattened.trim() ? flattened : words.slice(0, 64 * 1024);
+  const row = cutSafely(squashWords(source).trim(), limit, '…');
   // A link the bounds or the cut left half-written ends the excerpt as
   // `[label](` plus its mark: drop the stub — but only where something
   // was really cut (the cut's own mark doesn't count), and only where
   // cutting there wouldn't split a secret, which the plain cut never
   // did.
-  const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > limit;
+  const cut = bounded.length < words.length || squashWords(source).trim().length > limit;
   // Code spans and escapes are judged on the uncut row while its
   // positions still line up — a span's closer can sit past the cut, and
   // a blank label can leave the flattened line starting with a blank
@@ -858,4 +928,19 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
   const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
   return { excerpt };
+}
+
+// The two notes a split emits, built and judged once for the runner and
+// the mock alike — a limit or a shape that changes there must not drift
+// here. `flat` marks a note whose words are the flatten's fixed point
+// already (or the written form a blank-label flatten deliberately kept),
+// so sync takes them without another pass; a note a refused mask check
+// left link-shaped goes without it.
+export function splitNotes(text: string, title: string, limit: number): { excerpt: string; noteTo: string; noteFrom: string; flatTo: boolean; flatFrom: boolean } {
+  const { excerpt } = splitExcerpt(text, limit);
+  const shaped = safeTransform(title, flatWords);
+  const t = safeTransform(shaped, squashWords).trim() || 'the other thread';
+  const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
+  const noteFrom = `Split from ${t}: this message was queued behind another turn there.`;
+  return { excerpt, noteTo, noteFrom, flatTo: linkLabels(noteTo) === noteTo, flatFrom: linkLabels(noteFrom) === noteFrom };
 }

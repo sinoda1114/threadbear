@@ -28,8 +28,8 @@ import { fileURLToPath } from 'node:url';
 import { reviewDraft, reviewReply, sameDraft } from '../runner/src/reviews.ts';
 import { authProof, isNonce, newNonce } from '../runner/src/rpc-auth.ts';
 import { wellFormedJson } from '../runner/src/well-formed-json.ts';
-import { flatWords, linkLabels, splitExcerpt } from '../runner/src/linear-text.ts';
-import { safeTransform } from '../runner/src/safe-cut.ts';
+import { splitNotes } from '../runner/src/linear-text.ts';
+import { LIMITS } from '../runner/src/protocol.ts';
 import { coordinatorDemo } from './coordinators.mjs';
 
 // Outgoing JSON must have no lone UTF-16 surrogates (serde_json drops the
@@ -1414,18 +1414,14 @@ async function dispatch(client, method, p) {
         effort: t.summary.effort,
         permissionMode: t.summary.permissionMode,
       });
-      // The notes go out as plain words like the real runner's — the
-      // excerpt comes from the same splitExcerpt it uses (a link the
-      // cut left half-written drops its stub, a cut-open code span
-      // closes), and a message that was all a blank-labelled link keeps
-      // its written words rather than fall to "Picture".
-      const { excerpt } = splitExcerpt(queued.text, 140);
-      const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true } : {}) });
-      const shapedTitle = safeTransform(t.summary.title, flatWords);
-      const sourceTitle = safeTransform(shapedTitle, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
-      const noteFrom = `Split from ${sourceTitle}: this message was queued behind another turn there.`;
-      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true } : {}) }, made.turnId), 30);
+      // The notes go out worded exactly as the real runner's — splitNotes
+      // is the same code it uses (a link the cut left half-written drops
+      // its stub, a cut-open code span closes, a message that was all a
+      // blank-labelled link keeps its written words rather than fall to
+      // "Picture"), and `flat` rides along on the same judgment.
+      const { noteTo, noteFrom, flatTo, flatFrom } = splitNotes(queued.text, t.summary.title, LIMITS.previewChars);
+      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(flatTo ? { flat: true } : {}) });
+      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: noteFrom, split: true, ...(flatFrom ? { flat: true } : {}) }, made.turnId), 30);
       return made;
     }
     case 'threads.edit': {
