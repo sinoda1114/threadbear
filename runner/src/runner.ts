@@ -6417,7 +6417,7 @@ export class Runner {
     // was really cut (oneLine's own trim doesn't count), and only where
     // cutting there wouldn't split a secret, which the plain cut never
     // did.
-    const cut = bounded.length < words.length || bounded.replace(/\s+/g, ' ').length > 4 * 1024 || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
+    const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
     // Code spans and escapes are judged on the uncut row while its
     // positions still line up — a span's closer can sit past the cut.
     const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
@@ -6550,12 +6550,15 @@ export class Runner {
     // Both notes are plain words: every app's note row is plain text, so a
     // markdown link would show its markup rather than open anywhere — the
     // title and the excerpt go in with their links flattened to the label.
-    // `flat` tells sync the words are the fixed point already — a note a
-    // refused mask check left link-shaped goes without it, so sync still
-    // flattens it the way it always has.
+    // `flat` tells sync the words are the fixed point already — or the
+    // ones a blank-label flatten deliberately gave back as written (an
+    // empty excerpt there would leave the quote blank everywhere else
+    // too). A note a refused mask check left link-shaped goes without
+    // it, so sync still flattens it the way it always has.
     const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
     const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
-    this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true as const } : {}) });
+    const flatTo = linkLabels(noteTo) === noteTo || (!flatClosed.trim() && excerpt === closed);
+    this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(flatTo ? { flat: true as const } : {}) });
     this.kickQueue(split);
     this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true as const } : {}) }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };

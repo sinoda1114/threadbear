@@ -120,6 +120,13 @@ test('splitQueued names the source thread in its note as plain words', () => {
   const noteSpaced = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteSpaced?.text, 'Split a queued message into its own thread: “a…”');
 
+  // A long URL that flattens to a label the excerpt holds whole doesn't
+  // earn a cut mark — nothing of the words is missing.
+  const queuedWhole = h.runner.send(thread.id, `See [Guide](https://example.com/${'u'.repeat(4300)}) next.`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedWhole.turnId);
+  const noteWhole = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteWhole?.text, 'Split a queued message into its own thread: “See Guide next.”');
+
   // A message that's all a blank-labelled link keeps its written words
   // in the excerpt instead of falling to "Picture".
   const queuedBlank = h.runner.send(thread.id, '[ ](https://x)', [], { queue: true });

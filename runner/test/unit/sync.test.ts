@@ -2108,8 +2108,10 @@ test("a queued message's split notes go up as note rows", () => {
   // the row keeps it, flattened; before "(prod)" it stays words (seq 26).
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 51, ts: at, threadId: 't', text: 'token=[REDACTED](https://z) now', login: true } as never), { threadId: 't', seq: 51, role: 'note', text: 'token=REDACTED now', at });
   // A path whose last leg carries a file's `.ext` is plainly a link's,
-  // even glued — while a bare word still isn't (seq 22).
+  // even glued — while a bare word still isn't (seq 22), and a sum's
+  // `arr[i](n/2.0)` isn't either.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 52, ts: at, threadId: 't', text: 'See[guide](docs/guide.md) here', login: true } as never), { threadId: 't', seq: 52, role: 'note', text: 'See guide here', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 55, ts: at, threadId: 't', text: 'Fix arr[i](n/2.0) now', login: true } as never), { threadId: 't', seq: 55, role: 'note', text: 'Fix arr[i](n/2.0) now', at });
   // A link that opens inside the bound but closes inside `inside` still
   // gives its label — the URL doesn't eat the row as a stub would (the
   // words after its ")" sit past the bound, so the mark says so).

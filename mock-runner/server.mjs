@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewDraft, reviewReply, sameDraft } from '../runner/src/reviews.ts';
 import { authProof, isNonce, newNonce } from '../runner/src/rpc-auth.ts';
 import { wellFormedJson } from '../runner/src/well-formed-json.ts';
-import { linkLabels, linkStubEnd } from '../runner/src/linear-text.ts';
+import { codeSpans, linkLabels, linkStubEnd } from '../runner/src/linear-text.ts';
 import { coordinatorDemo } from './coordinators.mjs';
 
 // Outgoing JSON must have no lone UTF-16 surrogates (serde_json drops the
@@ -1431,10 +1431,32 @@ async function dispatch(client, method, p) {
       const cut = bounded.length < queued.text.trimStart().length || row.length < src.length;
       const stubAt = cut ? linkStubEnd(row, src) : -1;
       const withMark = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
-      const flatRow = linkLabels(withMark, src);
-      const excerpt = (flatRow.trim() ? flatRow : withMark) || 'Picture';
+      // A cut through a code span closes it, like the real runner's.
+      const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
+      const inside = src.startsWith(rowBase) ? src : undefined;
+      const spanAtCut = cut && inside ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b) : undefined;
+      let run = 0;
+      if (spanAtCut !== undefined) while (inside[spanAtCut[0] + run] === '`') run++;
+      const closed = run
+        ? (() => {
+            const head = withMark.endsWith('…') ? withMark.slice(0, -1) : withMark;
+            const a = spanAtCut[0];
+            const room = 140 - run - 1;
+            if (a + run > head.length || a + run > room) return head.slice(0, Math.min(head.length, 139)).trimEnd() + '…';
+            let out = head.slice(0, Math.max(a + run, Math.min(head.length, room))).trimEnd();
+            if (out.length <= a + run) return head.slice(0, a).trimEnd() + '…';
+            if (out.endsWith('`')) {
+              let r = out.length;
+              while (r > 0 && out[r - 1] === '`') r--;
+              out = out.slice(0, r);
+            }
+            return out + '`'.repeat(run) + '…';
+          })()
+        : withMark;
+      const flatRow = linkLabels(closed, src);
+      const excerpt = (flatRow.trim() ? flatRow : closed) || 'Picture';
       const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true } : {}) });
+      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo || (!flatRow.trim() && excerpt === closed) ? { flat: true } : {}) });
       const oneTitle = t.summary.title.replace(/\s+/g, ' ');
       const sourceTitle = linkLabels(safeSlice(oneTitle, 0, 4 * 1024), oneTitle).trim() || 'the other thread';
       const noteFrom = `Split from ${sourceTitle}: this message was queued behind another turn there.`;

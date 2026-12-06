@@ -128,6 +128,10 @@ export type LinkShape = {
   // A `[` behind an odd run of backslashes is escaped, not a mark. Off
   // for callers that match what their regex found, escapes or not.
   honorEscapes?: boolean;
+  // Shared scan budget: every target-end parse spends from it, so a
+  // line built of failing candidates can't make every pass re-read its
+  // whole share. Empty means later candidates just don't parse.
+  fuel?: { left: number };
 };
 
 // Positions behind an odd run of backslashes — a mark there is escaped,
@@ -302,8 +306,14 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         pc: seeker(text, (c) => c === ')'),
       }
     : undefined;
-  const linkEnd = (from: number): number =>
-    linkSeek ? linkTargetEnd(text, from, skip, linkSeek) : -1;
+  const linkEnd = (from: number): number => {
+    if (!linkSeek || (shape.fuel !== undefined && shape.fuel.left <= 0)) return -1;
+    const r = linkTargetEnd(text, from, skip, linkSeek);
+    // A parse that fails has spent up to its own scan bound on the way
+    // out — charge it so a page of dead ends can't run the loop dry.
+    if (shape.fuel !== undefined) shape.fuel.left -= r < 0 ? 4 * 1024 : Math.max(1, r - from);
+    return r;
+  };
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
@@ -564,7 +574,12 @@ export function linkLabels(text: string, inside?: string): string {
     if (ok) work = chars.join('');
   }
   const unCode = (s: string): string => (codeSent.size ? s.replace(/[\uE100-\uF8FF]/g, (c) => (codeSent.has(c) ? codeBack[c.charCodeAt(0) - 0xe100]! : c)) : s);
-  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true };
+  // One purse for every pass the whole call runs: a candidate costs up
+  // to its own bound to rule out, and the passes multiply, so the
+  // failing ones drain a shared allowance rather than re-read the text
+  // a thousand times over. Out of fuel, a candidate just isn't a link.
+  const fuel = { left: 512 * 1024 };
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true, fuel };
   const once = (s: string, judge?: string): string => {
     let cur = s;
     for (let passes = 0; ; ) {
@@ -585,9 +600,9 @@ export function linkLabels(text: string, inside?: string): string {
         const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
         const own = /^(?:work|thread|review):/i.test(t2);
         // A path's last leg carrying a file's `.ext` (`docs/guide.md`)
-        // is plainly a link's too — `arr[i](n/2)` and `fns[0](x)` still
-        // aren't.
-        const strong = LINK_STRONG.test(tgt) || /\/[^\s/]+\.[^\s/.]{1,8}$/.test(tgt);
+        // is plainly a link's too — the leg starts with a letter, so a
+        // sum's `arr[i](n/2.0)` still isn't, nor `fns[0](x)`.
+        const strong = LINK_STRONG.test(tgt) || /\/[A-Za-z_][^\s/]*\.[^\s/.]{1,8}$/.test(tgt);
         // A scrub mask like [REDACTED] before "(prod)" is words — but
         // before an unmistakable target the label is the mask's own and
         // the row still gets it.
