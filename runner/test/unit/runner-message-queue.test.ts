@@ -49,7 +49,7 @@ test('splitQueued moves one ordinary queued message into a new thread with its p
   assert.ok(h.events(made.thread.id).some((e) => e.type === 'system.note' && e.split === true && e.text.includes('queued behind another turn')));
 });
 
-test("splitQueued names the source thread in its note as plain words", () => {
+test('splitQueued names the source thread in its note as plain words', () => {
   const { h, thread } = running();
   h.runner.mustGet(thread.id).rec.title = 'Deploy [prod] now](oops';
   const queued = h.runner.send(thread.id, 'Split this into its own thread', [], { queue: true });

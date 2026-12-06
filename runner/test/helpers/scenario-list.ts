@@ -321,10 +321,10 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    // The split leaves a note linking the new thread; the phone and website
-    // read it as the label, the runner's own events keep the markdown.
+    // The split leaves a note in each thread as plain words; note rows are
+    // plain text on every surface, so all three routes read the same text.
     name: 'a queued message split out into its own thread',
-    shows: ['Split a queued message into', 'its own thread'],
+    shows: ['Split a queued message into its own thread'],
     play: (p) => {
       p.say('Busy on this for a while.');
       p.splitQueued('Look at the deploy next.');

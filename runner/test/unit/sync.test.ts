@@ -1997,6 +1997,8 @@ test("a queued message's split notes go up as note rows", () => {
   const target = "Split from first: this message was queued behind another turn there.";
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text: source, split: true } as never), { threadId: 't', seq: 4, role: 'note', text: source, at });
   assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
+  // A note logged before they were plain words still flattens on the way up.
+  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 2, ts: at, threadId: 't2', text: 'Split from [first](thread:t): this message was queued behind another turn there.', split: true } as never), { threadId: 't2', seq: 2, role: 'note', text: target, at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

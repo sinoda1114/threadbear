@@ -1690,7 +1690,10 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
-    const text = want.trim().slice(0, NOTE_CHARS);
+    // Split notes written before they went out as plain words still carry
+    // their markdown link in the log; a history backfill would send the
+    // markup, so old rows keep flattening to the link's label.
+    const text = (e.split ? want.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') : want).trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {
