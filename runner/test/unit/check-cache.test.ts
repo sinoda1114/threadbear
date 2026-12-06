@@ -382,7 +382,6 @@ function checkout() {
   const put = writer(root);
   const copy = (rel: string, mode?: number) => put(rel, fs.readFileSync(path.join(repo, rel), 'utf8'), mode);
   copy('check.sh', 0o755);
-  copy('scripts/swift-freeze.sh', 0o755);
   copy('scripts/check-cache.mjs');
   copyCheckGitFiles(root);
   copy('runner/scripts/find-node.sh');
