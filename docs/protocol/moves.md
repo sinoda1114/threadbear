@@ -431,8 +431,9 @@ the mirror back as state. The Mac app doesn't use it.
   or that is a move to or from Hibernating or the archive (`isPlaceNote` in
   runner/src/place-notes.ts, the Mac's `is_place_note` list)
   (`role: "note"`, since backend API 78: a thread on another runner changed
-  login and nothing on the Mac said so, 13 Nov 2026). Note rows are plain
-  text on every surface, so a markdown link in one goes up flattened to
+  login and nothing on the Mac said so, 13 Nov 2026). Note rows read as
+  plain text on every surface — any marks they keep are letters, not
+  links — so a markdown link in one goes up flattened to
   its label (runner/src/linear-text.ts). A few shapes stay written on
   purpose — a label that is all blanks, a bare target holding a space (a `<…>` run and the apps' own schemes keep theirs), marks
   glued to a word unless the target is plainly a link's or the label

@@ -11,7 +11,7 @@
 
 // Changing a rule changes what's stored, so bump this. Nothing re-sends for
 // it: `runner/scripts/scrub-stored.mjs` rewrites what's already stored.
-export const SCRUB_RULES_VERSION = 3;
+export const SCRUB_RULES_VERSION = 4;
 
 const REDACTED = "[REDACTED]";
 
@@ -142,16 +142,14 @@ function redactPemBlocks(text: string): string {
 }
 
 // A bare value's tail can match the assignment rule again (`a:a:a:...`),
-// so its rescans are counted: each level is one full pass over the rest,
-// and an unbounded chain ran quadratic (4 Dec rules all stay linear).
-let bareValueDepth = 0;
+// so its rescans draw on a purse: each level spends its length, and an
+// unbounded chain stops instead of running quadratic. Real chains are
+// short — a value's rescan costs one pass over it — so they always finish.
+const BARE_VALUE_FUEL = 1 << 18;
+let bareValueFuel = BARE_VALUE_FUEL;
 function rescanBare(value: string): string {
-  bareValueDepth++;
-  try {
-    return redactSecrets(value, true).text;
-  } finally {
-    bareValueDepth--;
-  }
+  bareValueFuel -= value.length;
+  return redactSecrets(value, true).text;
 }
 
 const secretRules: SecretRule[] = [
@@ -289,12 +287,23 @@ const secretRules: SecretRule[] = [
         // taking the whole match left it unread. Each quoted level down
         // needs a different kind of quote, so it goes a few levels at
         // most; a bare value's tail keeps matching this same rule
-        // (`a:a:a:...`), so its rescans get their own bound or a long
-        // chain went quadratic.
-        if (bare !== undefined && bareValueDepth >= 4) return match;
-        const inner = bare === undefined ? redactSecrets(value, true).text : rescanBare(value);
+        // (`a:a:a:...`), so its rescans spend fuel or a long chain
+        // went quadratic.
+        if (bare !== undefined) {
+          // A trailing close-quote is the sentence's own — the class
+          // takes it as part of the value — so scan the value without
+          // it and hand it back rather than drop it.
+          let end = bare.length;
+          while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
+          const core = bare.slice(0, end);
+          if (bareValueFuel < core.length) return match;
+          const inner = rescanBare(core);
+          if (inner === core) return match;
+          return match.slice(0, match.length - bare.length) + inner + bare.slice(end);
+        }
+        const inner = redactSecrets(value, true).text;
         if (inner === value) return match;
-        const close = bare === undefined ? (escapedQuoted !== undefined ? 2 : 1) : 0;
+        const close = escapedQuoted !== undefined ? 2 : 1;
         return match.slice(0, match.length - close - value.length) + inner + match.slice(match.length - close);
       }
       const redactedValue =
@@ -365,6 +374,7 @@ export function redactSecrets(
   text: string;
   redacted: boolean;
 } {
+  if (!inside) bareValueFuel = BARE_VALUE_FUEL;
   let text = value;
   for (const rule of secretRules) {
     if (inside && rule === cutShort) continue;

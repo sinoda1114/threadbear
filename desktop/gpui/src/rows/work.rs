@@ -404,7 +404,8 @@ impl ThreadPane {
         row_wrap(row, div().child(line))
     }
 
-    /// A system note folded into an open group reads as one of its lines.
+    /// A system note folded into an open group reads as one of its
+    /// lines — its own line breaks collapse to spaces there.
     pub(crate) fn grouped_note_row(
         &mut self,
         ix: usize,
