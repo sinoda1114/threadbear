@@ -320,4 +320,16 @@ export const SCENARIOS: Scenario[] = [
       p.endTurn({ needs: 'nothing' });
     },
   },
+  {
+    // The split leaves a note linking the new thread; the phone and website
+    // read it as the label, the runner's own events keep the markdown.
+    name: 'a queued message split out into its own thread',
+    shows: ['Split a queued message into', 'its own thread'],
+    play: (p) => {
+      p.say('Busy on this for a while.');
+      p.splitQueued('Look at the deploy next.');
+      p.say('Still on the first turn.');
+      p.endTurn({ needs: 'nothing' });
+    },
+  },
 ];

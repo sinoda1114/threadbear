@@ -1657,6 +1657,15 @@ function rawChars(b: RawBody): number {
   return (b.text?.length ?? 0) + (b.reasoning?.length ?? 0) + (b.input ? JSON.stringify(b.input).length : 0) + (b.diffs ? JSON.stringify(b.diffs).length : 0);
 }
 
+// The notes that go up to the backend: a login's, a saved message's, a
+// move to or from Hibernating or the archive (a place note), a deleted
+// folder's move, a recreated box thread's loss warning, careful mode's
+// start and end after an email, and a queued message's split into its own
+// thread. The route test's notes view shares this list so a new flag
+// can't sync without the parity check seeing it.
+export const isNoteForBackend = (e: { login?: unknown; folder?: unknown; savedMessage?: unknown; boxLost?: unknown; outside?: unknown; split?: unknown; text?: unknown }): boolean =>
+  Boolean(e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split) || isPlaceNote(String(e.text ?? ''));
+
 // A persisted user.message or assistant.text as a message row; anything
 // else is undefined.
 // Scrubbed before it's cut, the one place a value could be split in two and
@@ -1679,10 +1688,11 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // email (outside, runner/outside.ts), and a queued message's split into
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
-    const want = e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split || isPlaceNote(e.text) ? scrub(e.text) : '';
+    const want = isNoteForBackend(e) ? scrub(e.text) : '';
     // Note views on the phone, Android and the website are plain text (an
-    // iPhone parses the markup into a link nowhere can open): send a
-    // markdown link's label, the way the Mac reads it.
+    // iPhone parses the markup into a link nowhere can open), so every
+    // note row sends a markdown link's label, the way the Mac reads it;
+    // split notes are the only ones that carry links today.
     const text = want.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }

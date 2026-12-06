@@ -16,10 +16,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeHarness, tmpDir } from './fakes.ts';
 import { call, load, memoryBackend } from './convex-memory.ts';
-import { ConvexSync } from '../../src/sync.ts';
+import { ConvexSync, isNoteForBackend } from '../../src/sync.ts';
 import { Relay } from '../../src/relay.ts';
 import { nullLogger } from '../../src/log.ts';
-import { isPlaceNote } from '../../src/place-notes.ts';
 import type { Ask, ImageRef, LabReviewLedger } from '../../src/protocol.ts';
 import type { Post, Upload } from '../../src/sync.ts';
 
@@ -74,6 +73,8 @@ export type Play = {
   sendFromPhone(text: string): void;
   /** A reminder left in a busy thread's queue by an older runner. */
   queuedReminder(text: string, scheduleId: string): void;
+  /** Alex splits this queued message out into its own thread (runner.ts splitQueued). */
+  splitQueued(text: string): void;
   /** A schedule runs and sends this (its `[Scheduled: "<title>", <when>]` line and words) to the idle thread. */
   fromSchedule(text: string, scheduleId: string): void;
   /** Alex presses Go ahead on the last plan (plans.approve). */
@@ -309,6 +310,10 @@ export async function playInto(post: Post, runner: { key: string; runnerId: stri
       queuedReminder: (text, scheduleId) => {
         h.runner.send(thread.id, text, [], { origin: 'schedule', scheduleId, queue: true });
       },
+      splitQueued: (text) => {
+        const queued = h.runner.send(thread.id, text, [], { queue: true });
+        h.runner.splitQueued(thread.id, queued.turnId);
+      },
       fromSchedule: (text, scheduleId) => {
         h.runner.send(thread.id, text, [], { origin: 'schedule', scheduleId });
         h.adapter.last.init();
@@ -351,10 +356,10 @@ function plansOf(events: Record<string, any>[]): string[] {
     });
 }
 
-// The notes that go up to the backend (a login's, a saved message's, a move
-// to or from Hibernating or the archive, and a deleted folder's move), as words.
+// The notes that go up to the backend, as words: the same list sync.ts
+// syncs (isNoteForBackend keeps them from drifting apart).
 function loginNotes(events: Record<string, any>[]): string[] {
-  return events.filter((e) => e.type === 'system.note' && (e.login === true || e.folder === true || e.savedMessage === true || e.boxLost === true || e.outside === true || isPlaceNote(String(e.text)))).map((e) => String(e.text));
+  return events.filter((e) => e.type === 'system.note' && isNoteForBackend(e)).map((e) => String(e.text));
 }
 
 function lastFailed(events: Record<string, any>[]): boolean {

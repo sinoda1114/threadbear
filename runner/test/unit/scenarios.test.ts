@@ -28,6 +28,8 @@ type Field = 'needs' | 'asks' | 'next' | 'nextPick' | 'nextSuggested' | 'looseEn
 // of these stops being a difference, so the list can't outlive its reason.
 const KNOWN: { route: Route; field: Field; why: string }[] = [
   { route: 'phone', field: 'pictures', why: "phone:thread carries words only; the phone gets a message's pictures from phone:images." },
+  { route: 'relay', field: 'notes', why: "another Mac rebuilds notes from the backend's rows, which send a link's label where this runner's own events keep the markdown." },
+  { route: 'phone', field: 'notes', why: "the phone reads the backend's note rows, which send a link's label where the runner's own events keep the markdown." },
 ];
 
 
