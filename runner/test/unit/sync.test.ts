@@ -2176,6 +2176,32 @@ test("a queued message's split notes go up as note rows", () => {
     assert.equal(doc?.text.includes('[npm]'), true);
     assert.equal(doc?.text.includes('npm_A'), false);
   }
+  // A link-shaped run whose marks complete a secret's anchor flattens
+  // in the masked context, never to plain words that lose the mask —
+  // splitNotes emits the note flat only when its own mask check took
+  // the same rewrite, so a note like this one comes unflagged and sync
+  // does the flatten where the secret is already `[REDACTED]`.
+  {
+    const mask = (t: string) => t.replace(/alice:[a-z0-9]+\]\(@/g, 'alice:[REDACTED]](@');
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 69, ts: at, threadId: 't', text: 'Split from [postgres://alice:hunter2xx](@host): this message was queued behind another turn there.', login: true } as never, mask);
+    assert.equal(doc?.text.includes('hunter2xx'), false);
+  }
+  // An optional call's index isn't a link's bracket — the same "glued"
+  // rule the whole-link judge uses.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 70, ts: at, threadId: 't', text: 'call handlers?.[lookup](event) now', login: true } as never), { threadId: 't', seq: 70, role: 'note', text: 'call handlers?.[lookup](event) now', at });
+  // …and a cut inside one isn't a half-written link's stub either.
+  {
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 71, ts: at, threadId: 't', text: 'call handlers?.[lookup](argument' + 'x'.repeat(600), login: true } as never);
+    assert.equal(doc?.text.startsWith('call handlers?.[lookup](argument'), true);
+    assert.equal(doc?.text.endsWith('x…'), true);
+  }
+  // A stub the inside can disprove — a ')' the row hides that still
+  // isn't a link — keeps its words rather than drop to the mark.
+  {
+    const long = 'Read [label](https://x y) ' + 'z'.repeat(600);
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 72, ts: at, threadId: 't', text: long, login: true } as never);
+    assert.equal(doc?.text.startsWith('Read [label](https://x'), true);
+  }
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

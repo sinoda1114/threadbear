@@ -262,11 +262,6 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
   // blank line (a link between two such runs is a link, not code).
   const blanks: number[] = [];
   for (const m of text.matchAll(/\r?\n[ \t]*\r?\n|[\u2028\u2029]/g)) blanks.push(m.index);
-  const crossesBlank = (a: number, b: number): boolean => {
-    let lo = 0, hi = blanks.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (blanks[mid]! <= a) lo = mid + 1; else hi = mid; }
-    return lo < blanks.length && blanks[lo]! < b;
-  };
   // Fenced blocks: a line of three or more backticks or tildes opens
   // one (a backtick fence's info line holds no other backtick), a bare
   // same-char line at least as long closes it, and one left open runs
@@ -276,7 +271,7 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
   const fences: Array<[number, number]> = [];
   if (text.includes('\n')) {
     let fStart = -1, fLen = 0, fCh = '';
-    for (const m of text.matchAll(/^[^\S\n]*(`{3,}|~{3,})[^\n]*/gm)) {
+    for (const m of text.matchAll(/^[ \t]*(`{3,}|~{3,})[^\n]*/gm)) {
       const run = m[1]!;
       const at = m.index + m[0].indexOf(run);
       if (fStart < 0) {
@@ -294,6 +289,15 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
       fenced.fill(1, fStart);
     }
   }
+  // An inline span crosses neither a paragraph's blank line nor a
+  // fenced block — a fence between two runs keeps them two paragraphs'
+  // marks, not one span's marks.
+  const barriers = [...blanks, ...fences.map(([a]) => a)].sort((x, y) => x - y);
+  const crossesBlank = (a: number, b: number): boolean => {
+    let lo = 0, hi = barriers.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (barriers[mid]! <= a) lo = mid + 1; else hi = mid; }
+    return lo < barriers.length && barriers[lo]! < b;
+  };
   const starts: number[] = [];
   const ends: number[] = [];
   for (let i = 0; i < text.length; ) {
@@ -553,11 +557,30 @@ export function linkStubEnd(text: string, inside?: string): number {
       if (!code[m.index]) { code.fill(1, m.index); break; }
     }
   }
+  const stubSeek = { gt: seeker(full, (c) => c === '>'), dq: seeker(full, (c) => c === '"'), sq: seeker(full, (c) => c === "'"), pc: seeker(full, (c) => c === ')') };
+  const stubSkip = (q: number): boolean => esc[q] === 1 || code[q] === 1;
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
     // An escaped or in-code "[" is text, not a stub's start.
     if (esc[p] || code[p]) continue;
     const m = LINK_STUB.exec(text.slice(p)) ?? LINK_STUB_ROOMY.exec(text.slice(p));
     if (!m) continue;
+    // What the row hides can prove it was never a link — a ')' that
+    // still isn't one, or a blank at depth 0 ending a bare target.
+    // Still open at the window's edge stays a half-written link.
+    const frag = p + m[0].indexOf('](') + 2;
+    if (full.length > text.length) {
+      if (linkTargetEnd(full, frag, stubSkip, stubSeek) >= 0) return p;
+      let depth = 0, disproved = false;
+      const roomy = /^(?:<|(?:work|thread|review):)/i.test(full.slice(frag, frag + 8));
+      for (let q = frag; q < full.length && !disproved; q++) {
+        if (stubSkip(q)) continue;
+        const c = full[q]!;
+        if (c === '(') depth++;
+        else if (c === ')') { if (depth === 0) disproved = true; else depth--; }
+        else if (depth === 0 && !roomy && isSpace(c)) disproved = true;
+      }
+      if (disproved) continue;
+    }
     // A blank-labelled link is written to stay — cutting it would leave
     // the row just its mark. And a scrub mask's label before ordinary
     // parens is words, not a half-written link — the flatten keeps it
@@ -611,6 +634,9 @@ const parkedEscapes = (title: string): string => {
 // can sit next to a link: `詳しくは[x](y)`; a label that reads as prose
 // (`a[the guide](x)`) counts alone even glued.
 function judgeLink(src: string, title: string, target: string, at: number, parked: boolean): string | null {
+  // A label can't reach across a paragraph break — two paragraphs'
+  // words aren't one link's.
+  if (/\r?\n[ \t]*\r?\n|[\u2028\u2029]/.test(title)) return null;
   const t2 = target.trim();
   const wrapped = /^<((?:\\[\s\S]|[^>\n\\])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
   const raw = wrapped ? wrapped[1]! : t2;
@@ -860,13 +886,13 @@ export function squashWords(s: string): string {
   return out;
 }
 
-export function flatWords(s: string, inside?: string): string {
+export function flatWords(s: string, inside?: string, used?: { n: number }): string {
   // The links are judged on the written whitespace — a blank line the
   // collapse would hide can be the very thing that breaks one — then
   // the words collapse for the row, the collapse itself careful not to
   // draw one back. `inside` is the wider text `s` was cut from, so a
   // link's closer can still be reached past the bound.
-  return squashWords(linkLabels(s, inside ?? s));
+  return squashWords(linkLabels(s, inside ?? s, used));
 }
 
 // The excerpt a split note carries: the words, links flattened on the
@@ -877,7 +903,8 @@ export function flatWords(s: string, inside?: string): string {
 export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const words = text.trimStart();
   const bounded = words.slice(0, safeEnd(words, LINK_LABELS_MAX));
-  const flattened = safeTransform(bounded, (s) => flatWords(s, words));
+  const usage = { n: 0 };
+  const flattened = safeTransform(bounded, (s) => flatWords(s, words, usage));
   // A flatten that left only blanks keeps the written words as the
   // preview, not a "Picture" — the safe prefix of them, never a raw
   // slice that could end mid-secret. When nothing was safe to keep the
@@ -890,7 +917,7 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   // was really cut (the cut's own mark doesn't count), and only where
   // cutting there wouldn't split a secret, which the plain cut never
   // did.
-  const cut = bounded.length < words.length || squashed.length > limit;
+  const cut = (usage.n > 0 ? usage.n : bounded.length) < words.length || squashed.length > limit;
   // Code spans and escapes are judged on the uncut row while its
   // positions still line up — a span's closer can sit past the cut, and
   // a blank label can leave the flattened line starting with a blank
@@ -973,7 +1000,10 @@ export function splitNotes(text: string, title: string, limit: number): { excerp
   // Flatten the assembled note too: a fence that opened the excerpt
   // loses its line edge inside the quote, so the note is judged in the
   // context it ships in — the fixed point every other machine finds.
-  const noteTo = linkLabels(`Split a queued message into its own thread: “${excerpt}”`);
-  const noteFrom = linkLabels(`Split from ${t}: this message was queued behind another turn there.`);
+  // The same mask check guards it: a refused rewrite keeps the
+  // link-shaped words, `flat` stays off, and sync flattens them in the
+  // masked context like it always has.
+  const noteTo = safeTransform(`Split a queued message into its own thread: “${excerpt}”`, linkLabels);
+  const noteFrom = safeTransform(`Split from ${t}: this message was queued behind another turn there.`, linkLabels);
   return { excerpt, noteTo, noteFrom, flatTo: linkLabels(noteTo) === noteTo, flatFrom: linkLabels(noteFrom) === noteFrom };
 }
