@@ -2021,6 +2021,15 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 12, ts: at, threadId: 't', text: 'Fix handlers[0](event.target) crash.', login: true } as never), { threadId: 't', seq: 12, role: 'note', text: 'Fix handlers[0](event.target) crash.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 13, ts: at, threadId: 't', text: 'See [[prod] deploy](https://x) done.', login: true } as never), { threadId: 't', seq: 13, role: 'note', text: 'See [prod] deploy done.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 14, ts: at, threadId: 't', text: 'Run `handlers[0](https://x)` first.', login: true } as never), { threadId: 't', seq: 14, role: 'note', text: 'Run `handlers[0](https://x)` first.', at });
+  // An unmatched `[` or backtick, and a link nested in words that only
+  // hold the marks, don't stop the real links flattening.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 15, ts: at, threadId: 't', text: 'See [draft, then [the guide](https://x).', login: true } as never), { threadId: 't', seq: 15, role: 'note', text: 'See [draft, then the guide.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 16, ts: at, threadId: 't', text: "it's `x and [a](https://y) too", login: true } as never), { threadId: 't', seq: 16, role: 'note', text: "it's `x and a too", at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 17, ts: at, threadId: 't', text: 'Run handlers[[a](https://x)](event) now.', login: true } as never), { threadId: 't', seq: 17, role: 'note', text: 'Run handlers[a](event) now.', at });
+  // Words an unclosed `( ends aren't a link's stub: nothing is trimmed
+  // when the row wasn't cut.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 18, ts: at, threadId: 't', text: 'why does f[0](x fail', login: true } as never), { threadId: 't', seq: 18, role: 'note', text: 'why does f[0](x fail', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 19, ts: at, threadId: 't', text: 'See [handovers](updates.md#handovers) too.', login: true } as never), { threadId: 't', seq: 19, role: 'note', text: 'See handovers too.', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

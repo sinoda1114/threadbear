@@ -6394,12 +6394,15 @@ export class Runner {
     // doesn't eat the bound; safeEnd keeps the bound out of a secret,
     // safeTransform keeps the whole rewrite from hiding one from the
     // scrub (a refused rewrite gives the old plain cut, which masks as
-    // it always did).
+    // it always did). The transform's own bound keeps long messages
+    // under its size gate.
     const squashed = (s: string): string => {
       const one = s.replace(/\s+/g, ' ');
       return one.slice(0, safeEnd(one, 4 * 1024));
     };
-    const excerpt = oneLine(safeTransform(q.text.trimStart(), (s) => linkLabels(squashed(s))) || q.text, LIMITS.previewChars) || 'Picture';
+    const words = q.text.trimStart();
+    const flattened = safeTransform(words.slice(0, safeEnd(words, 64 * 1024)), (s) => linkLabels(squashed(s)));
+    const excerpt = oneLine(flattened || q.text, LIMITS.previewChars) || 'Picture';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };

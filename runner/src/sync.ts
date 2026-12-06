@@ -1699,8 +1699,8 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // the row, so the stub drops with it.
     const flat = linkLabels(want.slice(0, safeEnd(want, NOTE_CHARS * 2))).trim();
     const cut = cutSafely(flat, NOTE_CHARS);
-    const stub = /\[[^\]]*\]\([^)]*$/.exec(cut);
-    const text = stub?.index === undefined ? cut : cut.slice(0, stub.index).trimEnd();
+    const stub = cut.length < flat.length ? /\[[^\]]*\]\([^\s)]*$/.exec(cut) : null;
+    const text = stub ? cut.slice(0, stub.index).trimEnd() : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

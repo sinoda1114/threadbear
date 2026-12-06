@@ -25,6 +25,7 @@ on:
     paths:
       - desktop/**
       - rust-toolchain.toml
+      - runner/src/linear-text.ts
       - runner/src/protocol.ts
       - runner/src/rpc-auth.ts
       - runner/src/reviews.ts
@@ -41,6 +42,7 @@ on:
     paths:
       - desktop/**
       - rust-toolchain.toml
+      - runner/src/linear-text.ts
       - runner/src/protocol.ts
       - runner/src/rpc-auth.ts
       - runner/src/reviews.ts
