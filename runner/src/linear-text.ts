@@ -141,8 +141,8 @@ function pairMatch(text: string, open: string, close: string): Int32Array {
 }
 
 // Positions inside `` ` `` runs, sorted and not overlapping: a run
-// opens a span the next run at least as long closes, and one left open
-// reaches the end.
+// opens a span only a run of the same length closes; one left open is
+// ordinary text, not code.
 function codeSpans(text: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   for (let i = 0; i < text.length; ) {
@@ -154,7 +154,7 @@ function codeSpans(text: string): Array<[number, number]> {
     for (let k = text.indexOf('`', j); k >= 0; ) {
       let e = k;
       while (e < text.length && text[e] === '`') e++;
-      if (e - k >= need) { spans.push([i, e]); i = e; closed = true; break; }
+      if (e - k === need) { spans.push([i, e]); i = e; closed = true; break; }
       k = text.indexOf('`', e);
     }
     if (!closed) i = j; // an unclosed run is ordinary text
@@ -162,7 +162,7 @@ function codeSpans(text: string): Array<[number, number]> {
   return spans;
 }
 
-export function replaceLinks(text: string, shape: LinkShape, replace: (title: string, target: string) => string): string {
+export function replaceLinks(text: string, shape: LinkShape, replace: (title: string, target: string, at: number) => string | null): string {
   const titleStops = seeker(text, (c) => c === ']' || (shape.titleStopsAtNewline && c === '\n'));
   const targetStops = seeker(text, (c) => c === ')' || (shape.targetStopsAtSpace && isSpace(c)));
   // With nesting asked for, a part ends at the close mark paired with
@@ -193,9 +193,22 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
       continue;
     }
     const titleLen = q - p - 1;
-    const r = text[q] === ']' && text[q + 1] === '(' && titleLen >= shape.titleMin && titleLen <= shape.titleMax ? targetEnd(q + 2) : -1;
+    // A target in <…> runs to its '>' then ')': parens inside it aren't
+    // the pair table's business (`<docs/Draft (old.md>` holds an open
+    // one).
+    let r = -1;
+    if (text[q] === ']' && text[q + 1] === '(' && titleLen >= shape.titleMin && titleLen <= shape.titleMax) {
+      if (text[q + 2] === '<') {
+        const gt = text.indexOf('>', q + 3);
+        if (gt > 0 && text[gt + 1] === ')') r = gt + 1;
+      } else r = targetEnd(q + 2);
+    }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
-      out += text.slice(copied, p) + replace(text.slice(p + 1, q), text.slice(q + 2, r));
+      const rep = replace(text.slice(p + 1, q), text.slice(q + 2, r), p);
+      // Null: not a link, so the marks stay written — and the scan goes
+      // on inside them, where a real link can still sit.
+      if (rep === null) { p = text.indexOf('[', p + 1); continue; }
+      out += text.slice(copied, p) + rep;
       copied = r + 1;
       p = text.indexOf('[', r + 1);
     } else p = text.indexOf('[', p + 1);
@@ -285,28 +298,36 @@ export function cssUrlCaptures(text: string): string[] {
 }
 
 // A link target that means one: a scheme (`thread:`, `https:`) with no
-// space after its colon, a path, an anchor, `www.`, a name ending in a
-// known extension (`#fragment` or `?query` may follow it). Without one,
-// `[x](y)` is words that happen to hold the marks — `handlers[0](event)`,
-// `arr[i](see: bug)`, `a[0](event.target)` — and stays as written. An
-// empty target still counts.
-const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\.{1,2}\/|www\.|[^.\s]\S*\.(?:md|markdown|txt|html?|json|ya?ml|toml|xml|csv|pdf|png|jpe?g|gif|svg|webp|zip|gz|log|sh|py|js|ts|tsx|jsx|mjs|rs|go|rb|java|kt|swift|c|h|cpp|hpp|cs|sql|ini|cfg|conf|lock|env)(?:[?#]\S*)?$|\S*\/)/i;
+// space after its colon, a path, an anchor, a bare `?` query, `www.`, a
+// name ending in a known extension (`#fragment` or `?query` may follow
+// it). Without one, `[x](y)` is words that happen to hold the marks —
+// `handlers[0](event)`, `arr[i](see: bug)`, `a[0](event.target)` — and
+// stays as written. An empty target still counts.
+const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\?|\.{1,2}\/|www\.|[^.\s]\S*\.(?:md|markdown|txt|html?|json|ya?ml|toml|xml|csv|pdf|png|jpe?g|gif|svg|webp|zip|gz|log|sh|py|js|ts|tsx|jsx|mjs|rs|go|rb|java|kt|swift|c|h|cpp|hpp|cs|sql|ini|cfg|conf|lock|env)(?:[?#]\S*)?$|\S*\/)/i;
+
+// A bare word (`LICENSE`, `release-2026`) is a target too — but only
+// where the "[" doesn't follow a word character, so `foo [x](LICENSE)`
+// flattens and `handlers[0](event)` stays a call, written as it was.
+const LINK_WORD = /^[\p{L}\p{N}_.~-]+$/u;
 
 // Every `[label](target)` link flattened to its label until none are
-// left, nested ones included. For text that must hold no markdown links
-// at all, like a note's plain words. Each nesting level is another
-// pass, so callers keep the input short (a title or an excerpt, a few
-// hundred characters) — this isn't for a whole document.
+// left, nested ones included — a link inside the marks of words kept as
+// written is found by the scan itself, not by recursing. For text that
+// must hold no markdown links at all, like a note's plain words. Each
+// pass is a linear scan over the input, so callers keep it short (a
+// title or an excerpt, a few hundred characters).
 export function linkLabels(text: string): string {
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true };
-  for (;;) {
-    const t = replaceLinks(text, shape, (title, target) => {
-      // Spaces and <> are marks around the real target. Words kept as
-      // written still get their label flattened: a link can nest inside.
+  for (let pass = 0; pass < 64; pass++) {
+    const t = replaceLinks(text, shape, (title, target, at) => {
+      // Spaces and <> are marks around the real target.
       const t2 = target.trim().replace(/^<([\s\S]*)>$/, '$1');
-      return t2 === '' || LINK_TARGET.test(t2) ? title : `[${linkLabels(title)}](${target})`;
+      if (t2 === '' || LINK_TARGET.test(t2)) return title;
+      if (LINK_WORD.test(t2) && (at === 0 || !/[\p{L}\p{N}_]/u.test(text[at - 1]!))) return title;
+      return null;
     });
     if (t === text) return text;
     text = t;
   }
+  return text;
 }

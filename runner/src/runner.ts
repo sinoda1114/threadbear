@@ -6401,8 +6401,18 @@ export class Runner {
       return one.slice(0, safeEnd(one, 4 * 1024));
     };
     const words = q.text.trimStart();
-    const flattened = safeTransform(words.slice(0, safeEnd(words, 64 * 1024)), (s) => linkLabels(squashed(s)));
-    const excerpt = oneLine(flattened || q.text, LIMITS.previewChars) || 'Picture';
+    const bounded = words.slice(0, safeEnd(words, 64 * 1024));
+    const flattened = safeTransform(bounded, (s) => linkLabels(squashed(s)));
+    const source = flattened || q.text;
+    const row = oneLine(source, LIMITS.previewChars);
+    // A link the bounds or the cut left half-written ends the excerpt as
+    // `[label](` plus its mark: drop the stub when something was cut —
+    // `f[0](x` words left unclosed aren't one.
+    const stub = (bounded.length < words.length || source.length > row.length) ? /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/.exec(row) : null;
+    const excerpt = (stub ? row.slice(0, stub.index).trimEnd() + '…' : row) || 'Picture';
+    // The title's flattening too, worked out before any record changes:
+    // a failure there shouldn't leave the split half-made.
+    const title = safeTransform(st.rec.title, (s) => linkLabels(s.replace(/\s+/g, ' '))).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };
@@ -6477,7 +6487,6 @@ export class Runner {
     // title and the excerpt go in with their links flattened to the label.
     this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
     this.kickQueue(split);
-    const title = safeTransform(st.rec.title, (s) => linkLabels(s.replace(/\s+/g, ' '))).trim() || 'the other thread';
     this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }

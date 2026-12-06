@@ -1693,13 +1693,17 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
-    // still carried theirs — goes up as its label. The flatten works on
-    // a bounded slice: it re-reads for each level a link nests. A link
-    // the bound cut short would leave `[label](` markup at the end of
-    // the row, so the stub drops with it.
-    const flat = linkLabels(want.slice(0, safeEnd(want, NOTE_CHARS * 2))).trim();
+    // still carried theirs — goes up as its label. The flatten's bound
+    // is wide enough that a link's URL doesn't spend
+    // the note's room: what only the labels would keep stays readable.
+    // A link a bound or the cut left half-written ends the row as
+    // `[label](` plus its mark — drop the stub when something was cut;
+    // `f[0](x` words left unclosed aren't one, so an uncut row keeps its
+    // ending.
+    const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
+    const flat = linkLabels(bounded).trim();
     const cut = cutSafely(flat, NOTE_CHARS);
-    const stub = cut.length < flat.length ? /\[[^\]]*\]\([^\s)]*$/.exec(cut) : null;
+    const stub = cut.length < flat.length || bounded.length < want.length ? /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/.exec(cut) : null;
     const text = stub ? cut.slice(0, stub.index).trimEnd() : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }

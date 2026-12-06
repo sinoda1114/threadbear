@@ -2030,6 +2030,14 @@ test("a queued message's split notes go up as note rows", () => {
   // when the row wasn't cut.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 18, ts: at, threadId: 't', text: 'why does f[0](x fail', login: true } as never), { threadId: 't', seq: 18, role: 'note', text: 'why does f[0](x fail', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 19, ts: at, threadId: 't', text: 'See [handovers](updates.md#handovers) too.', login: true } as never), { threadId: 't', seq: 19, role: 'note', text: 'See handovers too.', at });
+  // A bare-word or query target is a link when the "[" stands alone —
+  // glued to a word it's a call's marks and stays as written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 20, ts: at, threadId: 't', text: 'Read [the license](LICENSE) first.', login: true } as never), { threadId: 't', seq: 20, role: 'note', text: 'Read the license first.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: 'Open [help](?tab=help) now.', login: true } as never), { threadId: 't', seq: 21, role: 'note', text: 'Open help now.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: 'Call handlers[0](event) now.', login: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'Call handlers[0](event) now.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 23, ts: at, threadId: 't', text: 'See [draft](<docs/Draft (old.md>) here.', login: true } as never), { threadId: 't', seq: 23, role: 'note', text: 'See draft here.', at });
+  // A longer code run doesn't close a shorter one.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 24, ts: at, threadId: 't', text: 'try `a``b` then [x](https://z)', login: true } as never), { threadId: 't', seq: 24, role: 'note', text: 'try `a``b` then x', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
