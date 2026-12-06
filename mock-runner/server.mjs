@@ -1427,9 +1427,9 @@ async function dispatch(client, method, p) {
       const cut = bounded.length < queued.text.length || squashed.length < bounded.replace(/\s+/g, ' ').length || row.length < flat.length;
       const stubAt = cut ? linkStubEnd(row, flat) : -1;
       const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? row + '…' : row;
-      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
+      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true, flat: true });
       const sourceTitle = linkLabels(t.summary.title.replace(/\s+/g, ' ')).trim() || 'the other thread';
-      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true }, made.turnId), 30);
+      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true, flat: true }, made.turnId), 30);
       return made;
     }
     case 'threads.edit': {

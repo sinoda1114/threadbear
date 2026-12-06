@@ -6423,7 +6423,9 @@ export class Runner {
     const trimmed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() : row;
     // Something was cut, so the row says so — a bound the flatten made
     // cheap to keep under 140 still reads as a part, not the whole.
-    const stubbed = cut && !trimmed.endsWith('…') ? trimmed + '…' : trimmed;
+    const stubbed = cut && !trimmed.endsWith('…')
+      ? trimmed.length >= LIMITS.previewChars ? trimmed.slice(0, safeEnd(trimmed, LIMITS.previewChars - 1)).trimEnd() + '…' : trimmed + '…'
+      : trimmed;
     // A cut through a code span closes it, so the same backticks guard
     // the same words on every surface — but only where something was
     // cut, and only when the run really opens a span: one that starts at
@@ -6431,7 +6433,7 @@ export class Runner {
     // mask check like every other.
     const tail = cut ? openCodeRun(stubbed) : undefined;
     const closed = tail !== undefined && inside !== undefined && codeSpans(inside).some(([a]) => a === tail[0])
-      ? safeTransform(stubbed, (s) => s.slice(0, -1) + '`'.repeat(tail[1]) + '…')
+      ? safeTransform(stubbed, (s) => s.slice(0, Math.max(0, LIMITS.previewChars - tail[1] - 1)).trimEnd() + '`'.repeat(tail[1]) + '…')
       : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
@@ -6441,11 +6443,12 @@ export class Runner {
     const flatClosed = safeTransform(closed, (s) => linkLabels(s));
     const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
     // The title's flattening too, worked out before any record changes:
-    // a failure there shouldn't leave the split half-made. A title that
-    // can't take the rewrite still gets its whitespace collapsed when
-    // that's safe; only then does it go in as written.
+    // a failure there shouldn't leave the split half-made. linkLabels
+    // already settles to a fixed point, so the second stage only
+    // collapses the whitespace a title that couldn't take the rewrite
+    // still holds; only then does it go in as written.
     const shaped = safeTransform(st.rec.title, (s) => flatSquashed(s));
-    const title = safeTransform(shaped, (s) => flatSquashed(s)).trim() || 'the other thread';
+    const title = safeTransform(shaped, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };
@@ -6518,9 +6521,9 @@ export class Runner {
     // Both notes are plain words: every app's note row is plain text, so a
     // markdown link would show its markup rather than open anywhere — the
     // title and the excerpt go in with their links flattened to the label.
-    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
+    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true, flat: true });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true }, made.turnId);
+    this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true, flat: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

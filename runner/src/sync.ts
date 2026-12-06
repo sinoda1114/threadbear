@@ -1693,21 +1693,24 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const want = isNoteForBackend(e) ? e.text : '';
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
-    // still carried theirs — goes up as its label. The runner's own
-    // shaped notes are already flat, so the same pass leaves them as
-    // they stand. The flatten's bound is wide enough that a link's URL
-    // doesn't spend the note's room: what only the labels would keep
-    // stays readable. The flatten comes before the scrub: taking the
-    // marks out can join pieces that only then read as a secret, and
-    // the scrub after still masks those — flattening after it could not.
+    // still carried theirs — goes up as its label. A `flat` note's words
+    // are already plain (the runner flattened them), so it only gets the
+    // mask and the limit. The flatten's bound is wide enough that a
+    // link's URL doesn't spend the note's room: what only the labels
+    // would keep stays readable. The scrub runs on both sides of it:
+    // before, so a secret the flatten would move still meets the mask,
+    // and after, for the pieces a rewrite joined that only then read as
+    // one.
     // A link a bound or the cut left half-written ends the row as
     // `[label](` plus its mark — drop the stub when something was cut;
     // `f[0](x` words left unclosed aren't one, so an uncut row keeps
     // its ending.
-    const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
-    const flat = scrub(linkLabels(bounded, want)).trim();
+    const bound = safeEnd(want, NOTE_CHARS * 8);
+    const masked = scrub(want.slice(0, bound + 8 * 1024));
+    const bounded = masked.slice(0, bound);
+    const flat = (e.flat ? bounded : scrub(linkLabels(bounded, masked))).trim();
     const cut = cutSafely(flat, NOTE_CHARS, '…');
-    const wasCut = cut.length < flat.length || bounded.length < want.length;
+    const wasCut = cut.length < flat.length || bounded.length < masked.length || bound < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
     // the row's positions — the cut mark isn't `flat`'s, so compare
     // without it, and a scrub fallback that rewrites them doesn't match.

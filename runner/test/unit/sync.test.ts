@@ -2080,9 +2080,13 @@ test("a queued message's split notes go up as note rows", () => {
   // A paren inside a quoted title is the title's: the link still ends
   // at its own ")".
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 43, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part (draft") now', login: true } as never), { threadId: 't', seq: 43, role: 'note', text: 'See guide now', at });
-  // A chip's escaped brackets are the title's letters, not a new link's
-  // marks: the whole label survives flattening.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 44, ts: at, threadId: 't', text: 'See [\\[b\\](https://x)](thread:a) ok', login: true } as never), { threadId: 't', seq: 44, role: 'note', text: 'See [b](https://x) ok', at });
+  // A chip's escaped brackets read as the label's letters — but the
+  // label they make is itself link-shaped, so the flat pass flattens it
+  // in turn: what's left is a fixed point, the same on every surface.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 44, ts: at, threadId: 't', text: 'See [\\[b\\](https://x)](thread:a) ok', login: true } as never), { threadId: 't', seq: 44, role: 'note', text: 'See b ok', at });
+  // A note already flattened keeps its words: `flat` says the pass ran
+  // at the source, so link-shaped letters in it stay as they stand.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 49, ts: at, threadId: 't', text: 'See [b](https://x) ok', login: true, flat: true } as never), { threadId: 't', seq: 49, role: 'note', text: 'See [b](https://x) ok', at });
   // A glued "[" with a strong fragment is still a stub — the cut link
   // would have flattened, so its half-written marks drop too.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 45, ts: at, threadId: 't', text: 'See[guide](https://' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 45, role: 'note', text: 'See…', at });
