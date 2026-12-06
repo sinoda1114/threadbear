@@ -434,7 +434,7 @@ the mirror back as state. The Mac app doesn't use it.
   login and nothing on the Mac said so, 13 Nov 2026). Note rows are plain
   text on every surface, so a markdown link in one goes up flattened to
   its label (runner/src/linear-text.ts). A few shapes stay written on
-  purpose — a label that is all blanks, a target holding a space, marks
+  purpose — a label that is all blanks, a bare target holding a space (a `<…>` run and the apps' own schemes keep theirs), marks
   glued to a word, a mask run like `[REDACTED](prod)`, and a note sent
   with `flat` already settled.
   `relay:remoteTail` and `relay:remoteMessages` give note rows to a runner

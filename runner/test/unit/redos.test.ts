@@ -603,7 +603,7 @@ test("a pinned page near the 4 MiB it reads is checked in linear time", () => {
 
 test('linkLabels stays quick on candidates that keep failing', () => {
   // Every `[a](` candidate scans its own span of the text, so a row of
-  // them can't read the whole input each (the 8K target bound keeps one
+  // them can't read the whole input each (the shared fuel budget keeps one
   // candidate's read small; the pass count stays low since nothing
   // flattens).
   const inputs = [

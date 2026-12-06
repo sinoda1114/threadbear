@@ -215,6 +215,9 @@ function linkTargetEnd(
     while (isSpace(text[j])) j++;
     // "(target )" — a title-less link can leave blanks before its ")".
     if (text[j] === ')') return j;
+    // A blank line between the target and what follows isn't a title's
+    // gap — the link ended at the blank.
+    if (/\r?\n[ \t]*\r?\n|[\u2028\u2029]/.test(text.slice(i, j))) return -1;
     const q = text[j];
     const close = q === '"' ? live(seek.dq, j + 1) : q === "'" ? live(seek.sq, j + 1) : q === '(' ? live(seek.pc, j + 1) : -1;
     // A title can reach across a line break — a blank line can't.
@@ -602,7 +605,9 @@ function judgeLink(src: string, title: string, target: string, at: number, parke
   const wrapped = /^<((?:\\[\s\S]|[^>\n\\])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
   const raw = wrapped ? wrapped[1]! : t2;
   const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
-  const glued = at > 0 && /[A-Za-z0-9_$]/.test(src[at - 1]!);
+  const glued = at > 0 && (/[A-Za-z0-9_$]/.test(src[at - 1]!)
+    // `handlers?.[name](event)` — an optional call's index, not marks.
+    || (src[at - 1] === '.' && src[at - 2] === '?'));
   const lone = !glued || loneLabel(title);
   const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
   const own = /^(?:work|thread|review):/i.test(t2);
@@ -828,6 +833,13 @@ export function squashWords(s: string): string {
     if (end < 0) end = parens[i + 1];
     if (end >= 0) marks.fill(1, open, end + 1);
   }
+  // A fence is a fence only on a line of its own — the break that puts
+  // one at a line's edge goes with it, or the collapse would un-fence
+  // the code and the next pass would take the "link" inside.
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if ((c === '\n' || c === '\r') && (marks[i - 1] === 1 || marks[i + 1] === 1)) marks[i] = 1;
+  }
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
@@ -855,17 +867,19 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const words = text.trimStart();
   const bounded = words.slice(0, safeEnd(words, 64 * 1024));
   const flattened = safeTransform(bounded, flatWords);
-  // A bound that cut to nothing — a first unbroken run past 64K — or a
-  // flatten that left only blanks keeps the written words as the
-  // preview, not a "Picture".
-  const source = flattened.trim() ? flattened : words.slice(0, 64 * 1024);
-  const row = cutSafely(squashWords(source).trim(), limit, '…');
+  // A flatten that left only blanks keeps the written words as the
+  // preview, not a "Picture" — the safe prefix of them, never a raw
+  // slice that could end mid-secret. When nothing was safe to keep the
+  // row comes out as the cut's mark alone.
+  const source = flattened.trim() ? flattened : bounded;
+  const squashed = squashWords(source).trim();
+  const row = cutSafely(squashed, limit, '…');
   // A link the bounds or the cut left half-written ends the excerpt as
   // `[label](` plus its mark: drop the stub — but only where something
   // was really cut (the cut's own mark doesn't count), and only where
   // cutting there wouldn't split a secret, which the plain cut never
   // did.
-  const cut = bounded.length < words.length || squashWords(source).trim().length > limit;
+  const cut = bounded.length < words.length || squashed.length > limit;
   // Code spans and escapes are judged on the uncut row while its
   // positions still line up — a span's closer can sit past the cut, and
   // a blank label can leave the flattened line starting with a blank
@@ -902,7 +916,12 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
         // take the plain cut, which holds no half-shown run a trailing
         // mark would only read as opening.
         if (a + run > head.length || a + run > room) return head.slice(0, safeEnd(head, Math.min(head.length, limit - 1))).trimEnd() + '…';
-        let end = Math.max(a + run, safeEnd(head, Math.min(head.length, room)));
+        // The open run must fit inside a safe cut — where the mask
+        // can't reach past it, take the plain cut rather than split a
+        // secret at the run's own edge.
+        const cap = safeEnd(head, Math.min(head.length, room));
+        if (cap < a + run) return head.slice(0, safeEnd(head, Math.min(head.length, limit - 1))).trimEnd() + '…';
+        let end = cap;
         if (end > 0 && end < head.length && (head.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
         let out = head.slice(0, end).trimEnd();
         // Nothing shown past the open run drops the run itself — closing
