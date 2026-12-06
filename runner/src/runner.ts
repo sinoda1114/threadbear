@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { linkLabels, linkStubEnd } from './linear-text.ts';
+import { linkLabels, linkStubEnd, openCodeTail } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6412,16 +6412,23 @@ export class Runner {
     // did.
     const cut = bounded.length < words.length || bounded.replace(/\s+/g, ' ').length > 4 * 1024 || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
     const stubAt = cut ? linkStubEnd(row) : -1;
-    const stubbed = stubAt > 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() + '…' : row;
+    const stubbed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() + '…' : row;
+    // A cut through a code span closes it, so the same backticks guard
+    // the same words on every surface.
+    const openRun = openCodeTail(stubbed);
+    const closed = openRun > 0 && stubbed.endsWith('…') ? stubbed.slice(0, -1) + '`'.repeat(openRun) + '…' : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
     // Mac's and the phone's note then match this one's. A rewrite the
     // mask check refuses keeps the plain cut instead, and there the two
     // can differ (the scrubbed version is what the others see).
-    const excerpt = safeTransform(stubbed, (s) => linkLabels(s)) || 'Picture';
+    const excerpt = safeTransform(closed, (s) => linkLabels(s)) || 'Picture';
     // The title's flattening too, worked out before any record changes:
-    // a failure there shouldn't leave the split half-made.
-    const title = safeTransform(st.rec.title, (s) => linkLabels(squashed(s))).trim() || 'the other thread';
+    // a failure there shouldn't leave the split half-made. A title that
+    // can't take the rewrite still gets its whitespace collapsed when
+    // that's safe; only then does it go in as written.
+    const shaped = safeTransform(st.rec.title, (s) => linkLabels(squashed(s)));
+    const title = safeTransform(shaped, (s) => squashed(s)).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };

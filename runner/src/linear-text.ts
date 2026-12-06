@@ -180,15 +180,21 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
     for (const [a, b] of codeSpans(text)) mask.fill(1, a, b);
     inCode = (p) => mask[p] === 1;
   }
+  // A mark behind an odd run of backslashes is escaped, not a mark.
+  const escaped = (i: number): boolean => {
+    let k = i;
+    while (k > 0 && text[k - 1] === '\\') k--;
+    return (i - k) % 2 === 1;
+  };
+  const skip = (i: number): boolean => escaped(i) || (inCode?.(i) ?? false);
   let brackets: Int32Array | undefined;
   let parens: Int32Array | undefined;
-  const titleEnd = shape.titleNestsBrackets ? (from: number) => (brackets ??= pairMatch(text, '[', ']', inCode))[from - 1]! : titleStops;
-  const targetEnd = shape.targetNestsParens ? (from: number) => (parens ??= pairMatch(text, '(', ')', inCode))[from - 1]! : targetStops;
-  const gtStops = shape.targetAngleBrackets ? seeker(text, (c) => c === '>') : () => -1;
+  const titleEnd = shape.titleNestsBrackets ? (from: number) => (brackets ??= pairMatch(text, '[', ']', skip))[from - 1]! : titleStops;
+  const targetEnd = shape.targetNestsParens ? (from: number) => (parens ??= pairMatch(text, '(', ')', skip))[from - 1]! : targetStops;
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
-    if (inCode?.(p)) { p = text.indexOf('[', p + 1); continue; }
+    if (skip(p)) { p = text.indexOf('[', p + 1); continue; }
     const q = titleEnd(p + 1);
     if (q < 0) {
       if (!shape.titleNestsBrackets) break; // no "]" after this "[", nor after any later one
@@ -196,23 +202,15 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
       continue;
     }
     const titleLen = q - p - 1;
-    // A target in <…> runs to its '>' then ')': parens inside it aren't
-    // the pair table's business (`<docs/Draft (old.md>` holds an open
-    // one).
     let r = -1;
-    if (text[q] === ']' && text[q + 1] === '(' && titleLen >= shape.titleMin && titleLen <= shape.titleMax) {
-      if (shape.targetAngleBrackets && text[q + 2] === '<') {
-        const gt = gtStops(q + 3);
-        if (gt > 0 && text[gt + 1] === ')') r = gt + 1;
-      } else {
-        r = targetEnd(q + 2);
-        if (r < 0 && shape.targetNestsParens) {
-          // An unmatched paren can sit inside the link's quoted title —
-          // `[g](x.md "see ( here")` ends at the `)` after the quote.
-          const tm = /^[^\s()'"\\]+[ \t]+["'][^"'\n]*["']\)/.exec(text.slice(q + 2, q + 2 + 4096));
-          if (tm) r = q + 2 + tm[0].length - 1;
-        }
-      }
+    if (text[q] === ']' && text[q + 1] === '(' && !escaped(q + 1) && titleLen >= shape.titleMin && titleLen <= shape.titleMax) {
+      if (shape.targetAngleBrackets) {
+        // The target — a <…> run can hold spaces and lone parens — then
+        // an optional quoted title, then the closing ")". Quotes hide
+        // parens a pair table would take for the link's own.
+        const tm = /^(?:<[^>\n]*>|[^\s()'"\\]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)/.exec(text.slice(q + 2, q + 2 + 4096));
+        r = tm ? q + 2 + tm[0].length - 1 : targetEnd(q + 2);
+      } else r = targetEnd(q + 2);
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
       const rep = replace(text.slice(p + 1, q), text.slice(q + 2, r), p);
@@ -325,10 +323,31 @@ const LINK_STRONG = /^([a-z][a-z0-9+.-]*:\/\/|\/|#|\?|\.{1,2}\/|www\.)/i;
 const LINK_STUB = /^\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/;
 export function linkStubEnd(text: string): number {
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
-    if (p > 0 && /[A-Za-z0-9_$]/.test(text[p - 1]!)) continue;
+    if (p > 0 && /[A-Za-z0-9_$\\]/.test(text[p - 1]!)) continue;
     if (LINK_STUB.test(text.slice(p))) return p;
   }
   return -1;
+}
+
+// The length of a backtick run that opens a code span nothing closes —
+// a cut that ended inside one — or 0. Anything after such a run is
+// inside it by definition, so it's always the tail.
+export function openCodeTail(text: string): number {
+  for (let i = 0; i < text.length; ) {
+    if (text[i] !== '`') { i++; continue; }
+    let j = i;
+    while (j < text.length && text[j] === '`') j++;
+    const need = j - i;
+    let closed = false;
+    for (let k = text.indexOf('`', j); k >= 0; ) {
+      let e = k;
+      while (e < text.length && text[e] === '`') e++;
+      if (e - k === need) { i = e; closed = true; break; }
+      k = text.indexOf('`', e);
+    }
+    if (!closed) return need;
+  }
+  return 0;
 }
 
 // Every `[label](target)` link flattened to its label until none are
@@ -339,22 +358,25 @@ export function linkStubEnd(text: string): number {
 // title or an excerpt, a few hundred characters).
 export function linkLabels(text: string): string {
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true };
-  for (let pass = 0; pass < 64; pass++) {
+  for (;;) {
     const t = replaceLinks(text, shape, (title, target, at) => {
       // Spaces and <> are marks around the real target — a wrapped one
       // can hold spaces — and an optional title (`guide.md "Guide"`)
       // isn't part of it either. "Lone" asks for an ASCII word
-      // character, so CJK prose can sit next to a link: `詳しくは[x](y)`.
+      // character, so CJK prose can sit next to a link: `詳しくは[x](y)`;
+      // a label holding a space reads as one even glued, `a[the g](x)`.
       const t2 = target.trim();
       const wrapped = /^<([\s\S]*)>$/.exec(t2);
       const raw = wrapped ? wrapped[1]! : t2;
       const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
-      const lone = at === 0 || !/[A-Za-z0-9_$]/.test(text[at - 1]!);
+      const lone = at === 0 || !/[A-Za-z0-9_$]/.test(text[at - 1]!) || /\s/.test(title);
       const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
+      // A scrub mask like [REDACTED] before a "(…)" is words, not a link.
+      if (/^REDACTED/.test(title.trim())) return null;
       return LINK_STRONG.test(tgt) || (lone && any) ? title : null;
     });
+    // Each pass either stops or shortens the text, so this always ends.
     if (t === text) return text;
     text = t;
   }
-  return text;
 }

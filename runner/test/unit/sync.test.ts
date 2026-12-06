@@ -2038,6 +2038,12 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 23, ts: at, threadId: 't', text: 'See [draft](<docs/Draft (old.md>) here.', login: true } as never), { threadId: 't', seq: 23, role: 'note', text: 'See draft here.', at });
   // A longer code run doesn't close a shorter one.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 24, ts: at, threadId: 't', text: 'try `a``b` then [x](https://z)', login: true } as never), { threadId: 't', seq: 24, role: 'note', text: 'try `a``b` then x', at });
+  // An escaped mark, a scrub mask, a quoted title with a paren, a glued
+  // label with a space: literal, words, a link, a link.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 25, ts: at, threadId: 't', text: 'like \\[label](docs/guide.md) written', login: true } as never), { threadId: 't', seq: 25, role: 'note', text: 'like \\[label](docs/guide.md) written', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 26, ts: at, threadId: 't', text: 'token=[REDACTED](prod) now', login: true } as never), { threadId: 't', seq: 26, role: 'note', text: 'token=[REDACTED](prod) now', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 27, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part 1 ) notes") end.', login: true } as never), { threadId: 't', seq: 27, role: 'note', text: 'See guide end.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 28, ts: at, threadId: 't', text: 'Read[the guide](docs/guide.md) next.', login: true } as never), { threadId: 't', seq: 28, role: 'note', text: 'Readthe guide next.', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
