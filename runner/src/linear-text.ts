@@ -114,28 +114,95 @@ export type LinkShape = {
   // Besides ")": whitespace, or nothing.
   targetStopsAtSpace: boolean;
   targetMin: number;
+  // The title holds balanced brackets of its own (`[prod]` inside a
+  // label): read to the `]` at depth 0, not the first `]`.
+  titleNestsBrackets?: boolean;
   // The target holds balanced parens of its own, as a Wikipedia link's
   // `(planet)` does: read to the `)` at depth 0, not the first `)`.
   targetNestsParens?: boolean;
+  // A `[…](…)` inside a `` `…` `` run is code, not a link: skip it.
+  skipCodeSpans?: boolean;
 };
 
+// For each '(' its ')' and each ')' its '(' — one stack pass, so a
+// question after it is a lookup. -1 where unmatched.
+function pairMatch(text: string, open: string, close: string): Int32Array {
+  const match = new Int32Array(text.length).fill(-1);
+  const stack: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === open) stack.push(i);
+    else if (text[i] === close && stack.length) {
+      const o = stack.pop()!;
+      match[o] = i;
+      match[i] = o;
+    }
+  }
+  return match;
+}
+
+// Positions inside `` ` `` runs, sorted and not overlapping: a run
+// opens a span the next run at least as long closes, and one left open
+// reaches the end.
+function codeSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  for (let i = 0; i < text.length; ) {
+    if (text[i] !== '`') { i++; continue; }
+    let j = i;
+    while (j < text.length && text[j] === '`') j++;
+    const need = j - i;
+    for (let k = text.indexOf('`', j); ; ) {
+      if (k < 0) { spans.push([i, text.length]); return spans; }
+      let e = k;
+      while (e < text.length && text[e] === '`') e++;
+      if (e - k >= need) { spans.push([i, e]); i = e; break; }
+      k = text.indexOf('`', e);
+    }
+  }
+  return spans;
+}
+
 export function replaceLinks(text: string, shape: LinkShape, replace: (title: string, target: string) => string): string {
-  const titleEnd = seeker(text, (c) => c === ']' || (shape.titleStopsAtNewline && c === '\n'));
-  const targetEnd = shape.targetNestsParens
+  const titleStops = seeker(text, (c) => c === ']' || (shape.titleStopsAtNewline && c === '\n'));
+  const targetStops = seeker(text, (c) => c === ')' || (shape.targetStopsAtSpace && isSpace(c)));
+  // A close mark the part's own opens balance doesn't end it: walk the
+  // stops, ask each its match (one pass builds the table, shared by
+  // every walk), and end at the first whose open lies outside — or that
+  // has none. Another stop kind (a newline, a space) ends it too.
+  let brackets: Int32Array | undefined;
+  let parens: Int32Array | undefined;
+  const titleEnd = shape.titleNestsBrackets
     ? (from: number): number => {
-        let depth = 0;
-        for (let i = from; i < text.length; i++) {
-          const c = text[i]!;
-          if (c === '(') depth++;
-          else if (c === ')') { if (depth === 0) return i; depth--; }
-          else if (shape.targetStopsAtSpace && isSpace(c)) return i;
+        for (let i = titleStops(from); i >= 0; i = titleStops(i + 1)) {
+          if (text[i] !== ']') return i;
+          const m = (brackets ??= pairMatch(text, '[', ']'))[i]!;
+          if (m < 0 || m < from) return i;
         }
         return -1;
       }
-    : seeker(text, (c) => c === ')' || (shape.targetStopsAtSpace && isSpace(c)));
+    : titleStops;
+  const targetEnd = shape.targetNestsParens
+    ? (from: number): number => {
+        for (let i = targetStops(from); i >= 0; i = targetStops(i + 1)) {
+          if (text[i] !== ')') return i;
+          const m = (parens ??= pairMatch(text, '(', ')'))[i]!;
+          if (m < 0 || m < from) return i;
+        }
+        return -1;
+      }
+    : targetStops;
+  let inCode: ((p: number) => boolean) | undefined;
+  if (shape.skipCodeSpans) {
+    const spans = codeSpans(text);
+    let s = 0;
+    inCode = (p) => {
+      while (s < spans.length && spans[s]![1] <= p) s++;
+      return s < spans.length && spans[s]![0] <= p;
+    };
+  }
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
+    if (inCode?.(p)) { p = text.indexOf('[', p + 1); continue; }
     const q = titleEnd(p + 1);
     if (q < 0) break; // no "]" after this "[", nor after any later one
     const titleLen = q - p - 1;
@@ -231,11 +298,12 @@ export function cssUrlCaptures(text: string): string[] {
 }
 
 // A link target that means one: a scheme (`thread:`, `https:`) with no
-// space after its colon, a path, an anchor, `www.`, a name with an
-// extension. Without one, `[x](y)` is words that happen to hold the
-// marks — `handlers[0](event)`, `arr[i](see: bug)` — and stays as
-// written. An empty target counts: `[]()` is a link.
-const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\.{1,2}\/|www\.|[^.\s]\S*\.\w{1,6}$|\S*\/)/i;
+// space after its colon, a path, an anchor, `www.`, a name ending in a
+// known extension. Without one, `[x](y)` is words that happen to hold
+// the marks — `handlers[0](event)`, `arr[i](see: bug)`,
+// `a[0](event.target)` — and stays as written. An empty target counts:
+// `[]()` is a link.
+const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\.{1,2}\/|www\.|[^.\s]\S*\.(?:md|markdown|txt|html?|json|ya?ml|toml|xml|csv|pdf|png|jpe?g|gif|svg|webp|zip|gz|log|sh|py|js|ts|tsx|jsx|mjs|rs|go|rb|java|kt|swift|c|h|cpp|hpp|cs|sql|ini|cfg|conf|lock|env)$|\S*\/)/i;
 
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included. For text that must hold no markdown links
@@ -243,7 +311,7 @@ const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\.{1,2}\/|www\.|[^.\s]\S*\.\w{1
 // pass, so callers keep the input short (a title or an excerpt, a few
 // hundred characters) — this isn't for a whole document.
 export function linkLabels(text: string): string {
-  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true };
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true };
   for (;;) {
     const t = replaceLinks(text, shape, (title, target) => {
       // Spaces and <> are marks around the real target.

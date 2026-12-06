@@ -1694,8 +1694,13 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
     // still carried theirs — goes up as its label. The flatten works on
-    // a bounded slice: it re-reads for each level a link nests.
-    const text = cutSafely(linkLabels(want.slice(0, safeEnd(want, NOTE_CHARS * 2))).trim(), NOTE_CHARS);
+    // a bounded slice: it re-reads for each level a link nests. A link
+    // the bound cut short would leave `[label](` markup at the end of
+    // the row, so the stub drops with it.
+    const flat = linkLabels(want.slice(0, safeEnd(want, NOTE_CHARS * 2))).trim();
+    const cut = cutSafely(flat, NOTE_CHARS);
+    const stub = /\[[^\]]*\]\([^)]*$/.exec(cut);
+    const text = stub?.index === undefined ? cut : cut.slice(0, stub.index).trimEnd();
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

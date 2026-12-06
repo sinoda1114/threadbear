@@ -432,8 +432,9 @@ the mirror back as state. The Mac app doesn't use it.
   runner/src/place-notes.ts, the Mac's `is_place_note` list)
   (`role: "note"`, since backend API 78: a thread on another runner changed
   login and nothing on the Mac said so, 13 Nov 2026). Note rows are plain
-  text on every surface, so a note never carries a markdown link (the
-  split notes logged when they did still go up flattened to the label).
+  text on every surface, so the row that reaches another machine never
+  carries a markdown link (the split notes logged when they did still go
+  up flattened to the label).
   `relay:remoteTail` and `relay:remoteMessages` give note rows to a runner
   that asks with `notes: true` (one from before API 78 would draw a note
   as a tool call), which plays them as `system.note` again.

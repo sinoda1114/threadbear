@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewDraft, reviewReply, sameDraft } from '../runner/src/reviews.ts';
 import { authProof, isNonce, newNonce } from '../runner/src/rpc-auth.ts';
 import { wellFormedJson } from '../runner/src/well-formed-json.ts';
+import { linkLabels } from '../runner/src/linear-text.ts';
 import { coordinatorDemo } from './coordinators.mjs';
 
 // Outgoing JSON must have no lone UTF-16 surrogates (serde_json drops the
@@ -1413,16 +1414,10 @@ async function dispatch(client, method, p) {
         permissionMode: t.summary.permissionMode,
       });
       // The notes go out as plain words like the real runner's: any link
-      // in the excerpt or the title shows as its label.
-      const linkLabel = (s) => {
-        for (;;) {
-          const t = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-          if (t === s) return s;
-          s = t;
-        }
-      };
-      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${linkLabel(safeSlice(queued.text, 0, 80))}”`, split: true });
-      const sourceTitle = linkLabel(t.summary.title);
+      // in the excerpt or the title shows as its label, flattened the
+      // same way before the excerpt's cut.
+      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${safeSlice(linkLabels(queued.text.slice(0, 200)), 0, 80)}”`, split: true });
+      const sourceTitle = linkLabels(t.summary.title);
       setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true }, made.turnId), 30);
       return made;
     }

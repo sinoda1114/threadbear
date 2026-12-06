@@ -2016,6 +2016,11 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 9, ts: at, threadId: 't', text: 'See [the guide](docs/guide.md) and [it](www.example.com).', login: true } as never), { threadId: 't', seq: 9, role: 'note', text: 'See the guide and it.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 10, ts: at, threadId: 't', text: 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.', login: true } as never), { threadId: 't', seq: 10, role: 'note', text: 'See Mercury now.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 11, ts: at, threadId: 't', text: 'As [1](note: see above) says, handlers[0](...args) does it.', login: true } as never), { threadId: 't', seq: 11, role: 'note', text: 'As [1](note: see above) says, handlers[0](...args) does it.', at });
+  // A name with an unknown extension, a bracket inside a label, a link
+  // inside code: a link shape, real words, and not a link.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 12, ts: at, threadId: 't', text: 'Fix handlers[0](event.target) crash.', login: true } as never), { threadId: 't', seq: 12, role: 'note', text: 'Fix handlers[0](event.target) crash.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 13, ts: at, threadId: 't', text: 'See [[prod] deploy](https://x) done.', login: true } as never), { threadId: 't', seq: 13, role: 'note', text: 'See [prod] deploy done.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 14, ts: at, threadId: 't', text: 'Run `handlers[0](https://x)` first.', login: true } as never), { threadId: 't', seq: 14, role: 'note', text: 'Run `handlers[0](https://x)` first.', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
