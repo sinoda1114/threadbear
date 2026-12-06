@@ -1432,8 +1432,10 @@ async function dispatch(client, method, p) {
       const cut = bounded.length < queued.text.trimStart().length || src.replace(/\s+/g, ' ').trim().length > 140;
       const stubAt = cut ? linkStubEnd(row, src.startsWith(row) ? src : undefined) : -1;
       const withMark = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
-      // A cut through a code span closes it, like the real runner's.
-      const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
+      // A cut through a code span closes it, like the real runner's —
+      // judged at the row's own cut position: the mark lives inside the
+      // bound, so the content ends a char sooner than the 140-char row.
+      const rowBase = cut ? safeSlice(src, 0, 139).trimEnd() : src;
       const inside = src.startsWith(rowBase) ? src : undefined;
       const spanAtCut = cut && inside ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b) : undefined;
       let run = 0;
@@ -1443,9 +1445,9 @@ async function dispatch(client, method, p) {
             const head = withMark.endsWith('…') ? withMark.slice(0, -1) : withMark;
             const a = spanAtCut[0];
             const room = 140 - run - 1;
-            if (a + run > head.length || a + run > room) return head.slice(0, Math.min(head.length, 139)).trimEnd() + '…';
-            let out = head.slice(0, Math.max(a + run, Math.min(head.length, room))).trimEnd();
-            if (out.length <= a + run) return head.slice(0, a).trimEnd() + '…';
+            if (a + run > head.length || a + run > room) return safeSlice(head, 0, 139).trimEnd() + '…';
+            let out = safeSlice(head, 0, Math.max(a + run, Math.min(head.length, room))).trimEnd();
+            if (out.length <= a + run) return safeSlice(head, 0, a).trimEnd() + '…';
             if (out.endsWith('`')) {
               let r = out.length;
               while (r > 0 && out[r - 1] === '`') r--;

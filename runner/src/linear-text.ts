@@ -199,6 +199,8 @@ function linkTargetEnd(
   if (text[i] === ' ' || text[i] === '\t') {
     let j = i;
     while (text[j] === ' ' || text[j] === '\t') j++;
+    // "(target )" — a title-less link can leave blanks before its ")".
+    if (text[j] === ')') return j;
     const q = text[j];
     const close = q === '"' ? live(seek.dq, j + 1) : q === "'" ? live(seek.sq, j + 1) : q === '(' ? live(seek.pc, j + 1) : -1;
     if (close > 0 && close - j < 4096 && !hasLineBreak(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
@@ -480,6 +482,10 @@ export function linkStubEnd(text: string, inside?: string): number {
     if (esc[p] || code[p]) continue;
     const m = LINK_STUB.exec(text.slice(p)) ?? LINK_STUB_ROOMY.exec(text.slice(p));
     if (!m) continue;
+    // A scrub mask's label before ordinary parens is words, not a
+    // half-written link — the flatten keeps it (sync.test seq 26), so
+    // the stub check does too; before a real target it's still a stub.
+    if (/^REDACTED/.test(m[1]!.trim()) && !STUB_STRONG.test(m[2]!)) continue;
     if (p > 0 && /[A-Za-z0-9_$\\]/.test(text[p - 1]!) && !STUB_STRONG.test(m[2]!) && !loneLabel(m[1]!)) continue;
     return p;
   }
@@ -549,7 +555,9 @@ export function linkLabels(text: string, inside?: string): string {
     for (let i = wide.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = wide.indexOf('](', i + 1)) {
       if (skip(i)) continue;
       const end = linkTargetEnd(wide, i + 2, skip, seek, fuel);
-      if (end > reach) reach = Math.min(end + 1, wide.length);
+      // `reach` is exclusive — a link whose ")" is the first char past
+      // the bound still needs the window grown by one.
+      if (end + 1 > reach) reach = Math.min(end + 1, wide.length);
     }
     if (reach > head.length) head = wide.slice(0, reach);
   }
@@ -597,6 +605,9 @@ export function linkLabels(text: string, inside?: string): string {
     let cur = s;
     for (let passes = 0; ; ) {
       const src = cur;
+      // Every pass re-reads the line — nesting peels a level a pass, so
+      // the linear work counts against the purse too.
+      fuel.left -= src.length;
       const t = replaceLinks(src, shape, (title, target, at) => {
         // Spaces and <> are marks around the real target — a wrapped
         // one can hold spaces and still carry a title (`<a b> "t"`) —

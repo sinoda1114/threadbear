@@ -6421,9 +6421,16 @@ export class Runner {
     // Code spans and escapes are judged on the uncut row while its
     // positions still line up — a span's closer can sit past the cut.
     const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
-    const inside = source.startsWith(rowBase) ? source : undefined;
+    // A blank label can leave the flattened line starting with a blank
+    // the row's own trim drops — judge against the same leading edge.
+    const srcT = source.trimStart();
+    const inside = srcT.startsWith(rowBase) ? srcT : undefined;
     const stubAt = cut ? linkStubEnd(row, inside) : -1;
-    const trimmed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() : row;
+    // A stub kept because cutting it would split a secret is the
+    // written words again — sync flattens and drops it on its masked
+    // row, so this note doesn't go out as `flat`.
+    const stubKept = stubAt >= 0 && safeEnd(row, stubAt) !== stubAt;
+    const trimmed = stubAt >= 0 && !stubKept ? row.slice(0, stubAt).trimEnd() : row;
     // Something was cut, so the row says so — a bound the flatten made
     // cheap to keep under 140 still reads as a part, not the whole.
     const stubbed = cut && !trimmed.endsWith('…')
@@ -6469,7 +6476,9 @@ export class Runner {
     // Mac's and the phone's note then match this one's. A rewrite the
     // mask check refuses keeps the plain cut instead, and there the two
     // can differ (the others get the same words flattened and masked).
-    const flatClosed = safeTransform(closed, (s) => linkLabels(s, inside));
+    // No `inside` means the code spans can't be judged — leave the row
+    // as written for sync to flatten with its wider window.
+    const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
     const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made. linkLabels
@@ -6557,7 +6566,7 @@ export class Runner {
     // it, so sync still flattens it the way it always has.
     const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
     const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
-    const flatTo = linkLabels(noteTo) === noteTo || (!flatClosed.trim() && excerpt === closed);
+    const flatTo = (linkLabels(noteTo) === noteTo || (!flatClosed.trim() && excerpt === closed)) && !stubKept;
     this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(flatTo ? { flat: true as const } : {}) });
     this.kickQueue(split);
     this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true as const } : {}) }, made.turnId);
