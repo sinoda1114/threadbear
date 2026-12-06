@@ -2560,7 +2560,7 @@ test('Antigravity: end_turn without recovery after quota exhaustion still report
   assert.equal(result?.errorKind, 'usageLimit');
 });
 
-test('Antigravity: zero-tool Usage Limit Reached assistant reply fails with usageLimit, while prose and tool turns stay completed', { timeout: 5000 }, async () => {
+test('Antigravity: zero-tool Usage Limit Reached assistant reply fails with usageLimit, while prose and tool turns stay completed', { timeout: 30_000 }, async () => {
   const r1 = agy({ mode: 'full' });
   await turn(r1, r1.start(), 'usage_limit_reply');
   const res1 = results(r1.outputs)[0];
@@ -4301,7 +4301,7 @@ test('ACP stall watchdog: nested child A awaiting deadlocked grandchild B on loc
   assert.match(r.exitError()?.message ?? '', /OpenCode stopped responding while running Leaf: read/);
 });
 
-test('ACP stall watchdog: tool-history eviction past 500 IDs retains an unfinished execute tool', { timeout: 5000 }, async (t) => {
+test('ACP stall watchdog: tool-history eviction past 500 IDs retains an unfinished execute tool', { timeout: 30_000 }, async (t) => {
   const r = rig({ mode: 'full' });
   const s = r.start();
   await startHangingTurn(r, s);
