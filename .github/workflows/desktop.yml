@@ -27,8 +27,10 @@ on:
       - rust-toolchain.toml
       - runner/src/linear-text.ts
       - runner/src/protocol.ts
+      - runner/src/redaction.ts
       - runner/src/rpc-auth.ts
       - runner/src/reviews.ts
+      - runner/src/safe-cut.ts
       - runner/src/samples.ts
       - runner/src/well-formed-json.ts
       - web/src/sections.ts
@@ -44,8 +46,10 @@ on:
       - rust-toolchain.toml
       - runner/src/linear-text.ts
       - runner/src/protocol.ts
+      - runner/src/redaction.ts
       - runner/src/rpc-auth.ts
       - runner/src/reviews.ts
+      - runner/src/safe-cut.ts
       - runner/src/samples.ts
       - runner/src/well-formed-json.ts
       - web/src/sections.ts

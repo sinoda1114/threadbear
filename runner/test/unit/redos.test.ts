@@ -615,6 +615,10 @@ test('linkLabels stays quick on candidates that keep failing', () => {
     // Nesting peels a level a pass while dead candidates keep scanning:
     // the shared scan fuel, not the pass count, is what stops it.
     '['.repeat(1500) + 'x' + '](u)'.repeat(1500) + ' [a](zz'.repeat(500),
+    // A <…> target of backslashes with no '>': the wrapped-target check
+    // must not walk the alternation back for every split.
+    '[a](<' + '\\'.repeat(60) + 'x)',
+    '[b](' + 'p '.repeat(30) + '<' + '\\'.repeat(60) + '> y)',
   ];
   for (const text of inputs) cheap(`linkLabels on ${JSON.stringify(text.slice(0, 14))}...`, () => linkLabels(text, text));
   // A link that opens in the input and only closes in `inside` still

@@ -484,9 +484,12 @@ export function linkStubEnd(text: string, inside?: string): number {
     if (esc[p] || code[p]) continue;
     const m = LINK_STUB.exec(text.slice(p)) ?? LINK_STUB_ROOMY.exec(text.slice(p));
     if (!m) continue;
-    // A scrub mask's label before ordinary parens is words, not a
-    // half-written link — the flatten keeps it (sync.test seq 26), so
-    // the stub check does too; before a real target it's still a stub.
+    // A blank-labelled link is written to stay — cutting it would leave
+    // the row just its mark. And a scrub mask's label before ordinary
+    // parens is words, not a half-written link — the flatten keeps it
+    // (sync.test seq 26), so the stub check does too; before a real
+    // target it's still a stub.
+    if (!m[1]!.trim()) continue;
     if (/^REDACTED/.test(m[1]!.trim()) && !STUB_STRONG.test(m[2]!)) continue;
     if (p > 0 && /[A-Za-z0-9_$\\]/.test(text[p - 1]!) && !STUB_STRONG.test(m[2]!) && !loneLabel(m[1]!)) continue;
     return p;
@@ -525,6 +528,45 @@ const parkedEscapes = (title: string): string => {
   return title.replace(/\\([[\]\\])/g, (m, ch: string, off: number) => (code[off] ? m : ch === '[' ? OPEN_MARK : ch === ']' ? CLOSE_MARK : BS_MARK));
 };
 
+// The flatten's own call on a candidate: the label it becomes, or null
+// when the marks stay as written. Spaces and <> are marks around the
+// real target — a wrapped one can hold spaces and still carry a title
+// (`<a b> "t"`) — and an optional title (`guide.md "Guide"`) isn't part
+// of it either. "Lone" asks for an ASCII word character, so CJK prose
+// can sit next to a link: `詳しくは[x](y)`; a label that reads as prose
+// (`a[the guide](x)`) counts alone even glued.
+function judgeLink(src: string, title: string, target: string, at: number, parked: boolean): string | null {
+  const t2 = target.trim();
+  const wrapped = /^<((?:\\[\s\S]|[^>\n\\])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
+  const raw = wrapped ? wrapped[1]! : t2;
+  const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
+  const glued = at > 0 && /[A-Za-z0-9_$]/.test(src[at - 1]!);
+  const lone = !glued || loneLabel(title);
+  const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
+  const own = /^(?:work|thread|review):/i.test(t2);
+  // A path's last leg carrying a file's `.ext` (`docs/guide.md`) is
+  // plainly a link's too — the leg starts with a letter, so a sum's
+  // `arr[i](n/2.0)` still isn't, nor `fns[0](x)`.
+  const strong = LINK_STRONG.test(tgt) || /\/[A-Za-z_][^\s/]*\.[^\s/.]{1,8}$/.test(tgt);
+  // A scrub mask like [REDACTED] before "(prod)" is words — but before
+  // an unmistakable target the label is the mask's own and the row
+  // still gets it.
+  if (/^REDACTED/.test(title.trim()) && wrapped === null && !own && !strong) return null;
+  // Any link needs a well-formed target — a bare one can't hold spaces
+  // (`[x](https://a/b c)` stays words). A <…> target or one of the
+  // app's own schemes (work:, thread:, review: — the apps take blanks
+  // inside those parens) is marked enough to flatten even glued; a bare
+  // one asks "lone".
+  if (!own && !(any && (wrapped !== null || strong || lone))) return null;
+  const label = parked ? parkedEscapes(title) : unescapeLabel(title);
+  // A label that's all blanks is a link written to stay — keep its
+  // words rather than leave the row a hole.
+  if (!label.trim()) return null;
+  // A label glued to a word reads as part of it — give it a space, so
+  // `Read[the guide](x)` doesn't come out `Readthe`.
+  return (glued && /^[\p{L}\p{N}]/u.test(label) ? ' ' : '') + label;
+}
+
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included — a link inside the marks of words kept as
 // written is found by the scan itself, not by recursing. For text that
@@ -544,7 +586,6 @@ export function linkLabels(text: string, inside?: string): string {
   // failing ones drain a shared allowance rather than re-read the text
   // a thousand times over. Out of fuel, a candidate just isn't a link.
   const fuel = { left: 512 * 1024 };
-  let appended = '';
   // A link that opens in the input but only closes in `inside` still
   // gives its label — the flatten's reach stretches to its ')' where the
   // window has it, so a bound that lands inside a URL doesn't read as an
@@ -557,18 +598,20 @@ export function linkLabels(text: string, inside?: string): string {
     for (const [a, b] of codeSpans(wide)) code.fill(1, a, b);
     const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
     const seek = { gt: seeker(wide, (c) => c === '>'), dq: seeker(wide, (c) => c === '"'), sq: seeker(wide, (c) => c === "'"), pc: seeker(wide, (c) => c === ')') };
+    const brackets = pairMatch(wide, '[', ']', skip);
     let reach = head.length;
     for (let i = wide.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = wide.indexOf('](', i + 1)) {
       if (skip(i)) continue;
       const end = linkTargetEnd(wide, i + 2, skip, seek, fuel);
+      const open = brackets[i];
       // `reach` is exclusive — a link whose ")" is the first char past
-      // the bound still needs the window grown by one.
-      if (end + 1 > reach) reach = Math.min(end + 1, wide.length);
+      // the bound still needs the window grown by one — and it only
+      // grows for a link that would actually flatten: borrowing chars
+      // for one the judge refuses would leave them in the output.
+      if (end >= 0 && open >= 0 && end + 1 > reach && judgeLink(wide, wide.slice(open + 1, i), wide.slice(i + 2, end), open, false) !== null)
+        reach = Math.min(end + 1, wide.length);
     }
-    // The reach only borrows the chars while the link it grew for
-    // actually flattens — one the callback refuses leaves them appended,
-    // so they're tracked to strip at the end.
-    if (reach > head.length) { appended = wide.slice(head.length, reach); head = wide.slice(0, reach); }
+    if (reach > head.length) head = wide.slice(0, reach);
   }
   // Text that already carries the escape sentinels can't park behind
   // them — rare custom-glyph input falls back to unescaping a label as
@@ -617,40 +660,7 @@ export function linkLabels(text: string, inside?: string): string {
       // Every pass re-reads the line — nesting peels a level a pass, so
       // the linear work counts against the purse too.
       fuel.left -= src.length;
-      const t = replaceLinks(src, shape, (title, target, at) => {
-        // Spaces and <> are marks around the real target — a wrapped
-        // one can hold spaces and still carry a title (`<a b> "t"`) —
-        // and an optional title (`guide.md "Guide"`) isn't part of it
-        // either. "Lone" asks for an ASCII word character, so CJK
-        // prose can sit next to a link: `詳しくは[x](y)`; a label that
-        // reads as prose (`a[the guide](x)`) counts alone even glued.
-        const t2 = target.trim();
-        const wrapped = /^<((?:\\[\s\S]|[^>\n])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
-        const raw = wrapped ? wrapped[1]! : t2;
-        const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
-        const glued = at > 0 && /[A-Za-z0-9_$]/.test(src[at - 1]!);
-        const lone = !glued || loneLabel(title);
-        const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
-        const own = /^(?:work|thread|review):/i.test(t2);
-        // A path's last leg carrying a file's `.ext` (`docs/guide.md`)
-        // is plainly a link's too — the leg starts with a letter, so a
-        // sum's `arr[i](n/2.0)` still isn't, nor `fns[0](x)`.
-        const strong = LINK_STRONG.test(tgt) || /\/[A-Za-z_][^\s/]*\.[^\s/.]{1,8}$/.test(tgt);
-        // A scrub mask like [REDACTED] before "(prod)" is words — but
-        // before an unmistakable target the label is the mask's own and
-        // the row still gets it.
-        if (/^REDACTED/.test(title.trim()) && wrapped === null && !own && !strong) return null;
-        // Any link needs a well-formed target — a bare one can't hold
-        // spaces (`[x](https://a/b c)` stays words). A <…> target or one
-        // of the app's own schemes (work:, thread:, review: — the apps
-        // take blanks inside those parens) is marked enough to flatten
-        // even glued; a bare one asks "lone".
-        if (!own && !(any && (wrapped !== null || strong || lone))) return null;
-        // A label glued to a word reads as part of it — give it a
-        // space, so `Read[the guide](x)` doesn't come out `Readthe`.
-        const label = parked ? parkedEscapes(title) : unescapeLabel(title);
-        return (glued && /^[\p{L}\p{N}]/u.test(label) ? ' ' : '') + label;
-      }, passes === 0 ? judge : undefined);
+      const t = replaceLinks(src, shape, (title, target, at) => judgeLink(src, title, target, at, parked), passes === 0 ? judge : undefined);
       if (t === src || ++passes === 64)
         return parked ? t.replaceAll(OPEN_MARK, '[').replaceAll(CLOSE_MARK, ']').replaceAll(BS_MARK, '\\') : t;
       cur = t;
@@ -666,12 +676,7 @@ export function linkLabels(text: string, inside?: string): string {
     // flattened next; the parked code letters come back only then.
     const judge = reps === 0 && inside ? inside.slice(0, cur.length + 8 * 1024) : undefined;
     const next = once(cur, judge);
-    if (next === cur || ++reps === 16) {
-      const out = unCode(next);
-      // Chars borrowed past the bound for a link that never flattened
-      // aren't the input's — give them back.
-      return (appended !== '' && out.endsWith(appended) ? out.slice(0, -appended.length) : out) + tail;
-    }
+    if (next === cur || ++reps === 16) return unCode(next) + tail;
     cur = next;
   }
 }
