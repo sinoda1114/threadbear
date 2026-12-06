@@ -202,7 +202,9 @@ function linkTargetEnd(
       if (skip?.(i)) continue;
       if (c === '(') depth++;
       else if (c === ')') { if (depth === 0) break; depth--; }
-      else if (depth === 0 && (c === '\\' || (!roomy && isSpace(c)))) break;
+      // An escaped mark is skipped, so a backslash here is the target's
+      // own character (`docs/Guide\[v2\].md`), never a stop.
+      else if (depth === 0 && !roomy && isSpace(c)) break;
     }
   }
   // An optional title: whitespace, a line break among it, then a
@@ -215,7 +217,8 @@ function linkTargetEnd(
     if (text[j] === ')') return j;
     const q = text[j];
     const close = q === '"' ? live(seek.dq, j + 1) : q === "'" ? live(seek.sq, j + 1) : q === '(' ? live(seek.pc, j + 1) : -1;
-    if (close > 0 && close - j < 4096 && !hasLineBreak(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
+    // A title can reach across a line break — a blank line can't.
+    if (close > 0 && close - j < 4096 && !/\r?\n[ \t]*\r?\n|[\u2028\u2029]/.test(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
       let k = close + 1;
       while (isSpace(text[k])) k++;
       if (text[k] === ')') return k;
@@ -487,9 +490,12 @@ export function linkStubEnd(text: string, inside?: string): number {
   const full = (inside ?? text).slice(0, text.length + 8 * 1024);
   const esc = escapedMask(full);
   const code = new Uint8Array(full.length);
-  // Runs pair off only in equal lengths; a run left open might close
-  // past what `full` shows, so its tail reads as code for this check —
-  // a `[…](…` inside it keeps its words rather than drop as a stub.
+  // Runs pair off only in equal lengths. A run left open might close
+  // past what `full` shows, so when `full` is a cut of a longer
+  // `inside` its tail reads as code for this check — a `[…](…` inside
+  // keeps its words rather than drop as a stub. When `full` is all of
+  // it there's no closer to wait for and the run is plain text, the
+  // same call the flatten makes.
   {
     let open = -1, openLen = 0;
     for (const m of full.matchAll(/`+/g)) {
@@ -497,7 +503,7 @@ export function linkStubEnd(text: string, inside?: string): number {
       if (openLen === 0) { if (!esc[a]) { open = a; openLen = len; } }
       else if (len === openLen) { code.fill(1, open, a + len); openLen = 0; }
     }
-    if (openLen > 0) code.fill(1, open);
+    if (openLen > 0 && (inside ?? text).length > full.length) code.fill(1, open);
   }
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
     // An escaped or in-code "[" is text, not a stub's start.
@@ -633,7 +639,10 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
       const open = escBrackets[i];
       // A "[" inside a first-pass span is code's own — or sits inside a
       // span a title's backtick opened, which the pairing pass settles.
-      if (open < 0 || cover[open]! >= 0 || (cover[i]! >= 0 && cover[i]! < open)) continue;
+      // And a "](" inside one isn't a candidate's marks either: inside
+      // real code it's no link's, and inside a label's own code run the
+      // "]" doesn't close the label.
+      if (open < 0 || cover[open]! >= 0 || cover[i]! >= 0) continue;
       const own = (p: number): boolean => esc[p] === 1 || (cover[p]! >= 0 && cover[p]! < open);
       const end = linkTargetEnd(judged, i + 2, own, seek, fuel);
       // Judging reads the label too — nested labels re-read their

@@ -2157,6 +2157,16 @@ test("a queued message's split notes go up as note rows", () => {
   // A quoted title's words after its close aren't the link's — the
   // marks stay written rather than eat the sentence.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 64, ts: at, threadId: 't', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', login: true } as never), { threadId: 't', seq: 64, role: 'note', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', at });
+  // An unclosed backtick can't keep a stub's marks on the row — when the
+  // whole masked note is in view there's no closer left to wait for.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 65, ts: at, threadId: 't', text: "it's \`x and see [docs](https://example.com/" + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 65, role: 'note', text: "it's \`x and see…", at });
+  // A label's own code run can hold "](" — the label's "]" is the one
+  // past the run, and the code's words stay part of the label.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 66, ts: at, threadId: 't', text: 'Read [the `text](x) with` brackets](https://example.com) done', login: true } as never), { threadId: 't', seq: 66, role: 'note', text: 'Read the `text](x) with` brackets done', at });
+  // Escaped marks inside a target are the target's own characters.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 67, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\[v2\\].md) now', login: true } as never), { threadId: 't', seq: 67, role: 'note', text: 'See guide now', at });
+  // A quoted title can reach across one line break.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 68, ts: at, threadId: 't', text: 'See [a](https://x "Draft\ncopy") now', login: true } as never), { threadId: 't', seq: 68, role: 'note', text: 'See a now', at });
   // Taking the marks out before the scrub means a secret the marks
   // kept apart still gets masked — the joined token can't slip through
   // (flatten-then-scrub masks it; scrub-then-flatten would not).
