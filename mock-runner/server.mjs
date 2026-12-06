@@ -28,7 +28,8 @@ import { fileURLToPath } from 'node:url';
 import { reviewDraft, reviewReply, sameDraft } from '../runner/src/reviews.ts';
 import { authProof, isNonce, newNonce } from '../runner/src/rpc-auth.ts';
 import { wellFormedJson } from '../runner/src/well-formed-json.ts';
-import { codeSpans, linkLabels, linkStubEnd } from '../runner/src/linear-text.ts';
+import { flatWords, linkLabels, splitExcerpt } from '../runner/src/linear-text.ts';
+import { safeTransform } from '../runner/src/safe-cut.ts';
 import { coordinatorDemo } from './coordinators.mjs';
 
 // Outgoing JSON must have no lone UTF-16 surrogates (serde_json drops the
@@ -1413,55 +1414,16 @@ async function dispatch(client, method, p) {
         effort: t.summary.effort,
         permissionMode: t.summary.permissionMode,
       });
-      // The notes go out as plain words like the real runner's: any link
-      // in the excerpt or the title shows as its label, flattened the
-      // same way before the excerpt's cut, and a link a bound or the cut
-      // left half-written drops its stub — but only where something was
-      // cut, so a never-closed link that fits stays as written.
-      const bounded = safeSlice(queued.text.trimStart(), 0, 64 * 1024);
-      const one = bounded.replace(/\s+/g, ' ');
-      const flat = linkLabels(one, one);
-      // A message that was all a blank-labelled link flattens to
-      // nothing — then the written words are the preview, like the real
-      // runner's.
-      const src = flat.trim() ? flat : one;
-      // The real runner's excerpt keeps up to LIMITS.previewChars (140),
-      // the cut mark inside the bound, not after it — and a row that
-      // fits once blanks are folded doesn't count as cut.
-      const row = safeSlice(src, 0, 140);
-      const cut = bounded.length < queued.text.trimStart().length || src.replace(/\s+/g, ' ').trim().length > 140;
-      const stubAt = cut ? linkStubEnd(row, src.startsWith(row) ? src : undefined) : -1;
-      const withMark = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
-      // A cut through a code span closes it, like the real runner's —
-      // judged at the row's own cut position: the mark lives inside the
-      // bound, so the content ends a char sooner than the 140-char row.
-      const rowBase = cut ? safeSlice(src, 0, 139).trimEnd() : src;
-      const inside = src.startsWith(rowBase) ? src : undefined;
-      const spanAtCut = cut && inside ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b) : undefined;
-      let run = 0;
-      if (spanAtCut !== undefined) while (inside[spanAtCut[0] + run] === '`') run++;
-      const closed = run
-        ? (() => {
-            const head = withMark.endsWith('…') ? withMark.slice(0, -1) : withMark;
-            const a = spanAtCut[0];
-            const room = 140 - run - 1;
-            if (a + run > head.length || a + run > room) return safeSlice(head, 0, 139).trimEnd() + '…';
-            let out = safeSlice(head, 0, Math.max(a + run, Math.min(head.length, room))).trimEnd();
-            if (out.length <= a + run) return safeSlice(head, 0, a).trimEnd() + '…';
-            if (out.endsWith('`')) {
-              let r = out.length;
-              while (r > 0 && out[r - 1] === '`') r--;
-              out = out.slice(0, r);
-            }
-            return out + '`'.repeat(run) + '…';
-          })()
-        : withMark;
-      const flatRow = linkLabels(closed, src);
-      const excerpt = (flatRow.trim() ? flatRow : closed) || 'Picture';
+      // The notes go out as plain words like the real runner's — the
+      // excerpt comes from the same splitExcerpt it uses (a link the
+      // cut left half-written drops its stub, a cut-open code span
+      // closes), and a message that was all a blank-labelled link keeps
+      // its written words rather than fall to "Picture".
+      const { excerpt, keptRaw, stubKept } = splitExcerpt(queued.text, 140);
       const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo || (!flatRow.trim() && excerpt === closed) ? { flat: true } : {}) });
-      const oneTitle = t.summary.title.replace(/\s+/g, ' ');
-      const sourceTitle = linkLabels(safeSlice(oneTitle, 0, 4 * 1024), oneTitle).trim() || 'the other thread';
+      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...((linkLabels(noteTo) === noteTo || keptRaw) && !stubKept ? { flat: true } : {}) });
+      const shapedTitle = safeTransform(t.summary.title, flatWords);
+      const sourceTitle = safeTransform(shapedTitle, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
       const noteFrom = `Split from ${sourceTitle}: this message was queued behind another turn there.`;
       setTimeout(() => persist(made.thread.id, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true } : {}) }, made.turnId), 30);
       return made;

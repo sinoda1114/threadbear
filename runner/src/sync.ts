@@ -1705,7 +1705,10 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // `[label](` plus its mark — drop the stub when something was cut;
     // `f[0](x` words left unclosed aren't one, so an uncut row keeps
     // its ending.
-    const win = safeEnd(want, NOTE_CHARS * 8 + 8 * 1024);
+    // A note small enough to scrub whole is — the scrub's own window
+    // (32K) sees every secret it knows, so no bound cut could split one.
+    // A longer note is still cut first, at a secret-safe end.
+    const win = want.length <= 32 * 1024 ? want.length : safeEnd(want, NOTE_CHARS * 8 + 8 * 1024);
     const masked = scrub(want.slice(0, win));
     // The bound is judged on the masked words — a mask can run longer
     // than the value it hides, so a cut at the raw bound could split

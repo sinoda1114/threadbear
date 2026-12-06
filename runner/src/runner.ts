@@ -117,7 +117,7 @@ import {
   type Screenshot,
   webPage,
 } from './patches.ts';
-import { cutSafely, safeEnd, safeTransform } from './safe-cut.ts';
+import { cutSafely, safeTransform } from './safe-cut.ts';
 import { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART } from './runner/timings.ts';
 export { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART };
 import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_NETWORK, CARRY_ON_RESTART, CARRY_ON_SIGNED_OUT, CARRY_ON_TOKEN, NET_CARRY_ON_MAX, NET_PROBE_FIRST_MS, NET_PROBE_MAX_MS, NET_WAIT_MAX_MS, STOPPED_CARRY_ON_MAX_AGE_MS, STOPPED_WORK_WAKES, STOPPED_WORK_WAKE_MAX_AGE_MS, UNREAD_SHELLS_WAKE, WROTE_INSTEAD, isCarryOn, isUnreadShellsNudge, stoppedWorkMessage, unreadShellsMessage } from './runner/carry-on.ts';
@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { codeSpans, linkLabels, linkStubEnd } from './linear-text.ts';
+import { flatWords, linkLabels, splitExcerpt } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6389,103 +6389,17 @@ export class Runner {
       && !q.editOf
       && !sentByAgent(q.text);
     if (!ordinary) throw new RpcError(ErrorCode.badParams, 'Only an ordinary user message can be split into another thread.');
-    // Links flatten and whitespace collapses before the preview cut so a
-    // link that crosses it still resolves to its label and a space run
-    // doesn't eat the bound; safeEnd keeps the bound out of a secret,
-    // safeTransform keeps the whole rewrite from hiding one from the
-    // scrub (a refused rewrite gives the old plain cut, which masks as
-    // it always did). The transform's own bound keeps long messages
-    // under its size gate.
-    // The excerpt's words, flattened on the whole collapsed line so a
-    // code span that closes past the cut still counts as code.
-    const flatSquashed = (s: string): string => {
-      const one = s.replace(/\s+/g, ' ');
-      // No cut of its own — linkLabels bounds itself, and a bound a
-      // mask shifts (the masked words run longer) would refuse the
-      // whole flatten even with the links nowhere near it.
-      return linkLabels(one, one);
-    };
-    const words = q.text.trimStart();
-    const bounded = words.slice(0, safeEnd(words, 64 * 1024));
-    const flattened = safeTransform(bounded, (s) => flatSquashed(s));
-    // A message that was all a blank-labelled link flattens to nothing —
-    // then the written words are the preview, not a "Picture".
-    const source = flattened.trim() ? flattened : q.text;
-    const row = oneLine(source, LIMITS.previewChars);
-    // A link the bounds or the cut left half-written ends the excerpt as
-    // `[label](` plus its mark: drop the stub — but only where something
-    // was really cut (oneLine's own trim doesn't count), and only where
-    // cutting there wouldn't split a secret, which the plain cut never
-    // did.
-    const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
-    // Code spans and escapes are judged on the uncut row while its
-    // positions still line up — a span's closer can sit past the cut.
-    const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
-    // A blank label can leave the flattened line starting with a blank
-    // the row's own trim drops — judge against the same leading edge.
-    const srcT = source.trimStart();
-    const inside = srcT.startsWith(rowBase) ? srcT : undefined;
-    const stubAt = cut ? linkStubEnd(row, inside) : -1;
-    // A stub kept because cutting it would split a secret is the
-    // written words again — sync flattens and drops it on its masked
-    // row, so this note doesn't go out as `flat`.
-    const stubKept = stubAt >= 0 && safeEnd(row, stubAt) !== stubAt;
-    const trimmed = stubAt >= 0 && !stubKept ? row.slice(0, stubAt).trimEnd() : row;
-    // Something was cut, so the row says so — a bound the flatten made
-    // cheap to keep under 140 still reads as a part, not the whole.
-    const stubbed = cut && !trimmed.endsWith('…')
-      ? trimmed.length >= LIMITS.previewChars ? trimmed.slice(0, safeEnd(trimmed, LIMITS.previewChars - 1)).trimEnd() + '…' : trimmed + '…'
-      : trimmed;
-    // A cut through a code span closes it, so the same backticks guard
-    // the same words on every surface — but only where something was
-    // cut, and only when the run really opens a span: one straddling
-    // the cut in the uncut text. The mark stays inside the bound and
-    // the rewrite stays inside the mask check like every other.
-    const spanAtCut = cut && inside !== undefined
-      ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b)
-      : undefined;
-    let run = 0;
-    if (spanAtCut !== undefined) while (inside![spanAtCut[0] + run] === '`') run++;
-    const closed = run
-      ? safeTransform(stubbed, (s) => {
-          const head = s.endsWith('…') ? s.slice(0, -1) : s;
-          const a = spanAtCut![0];
-          const room = LIMITS.previewChars - run - 1;
-          // The open run stays whole and inside the bound — one that
-          // can't take the plain cut, which holds no half-shown run a
-          // trailing mark would only read as opening.
-          if (a + run > head.length || a + run > room) return head.slice(0, safeEnd(head, Math.min(head.length, LIMITS.previewChars - 1))).trimEnd() + '…';
-          let end = Math.max(a + run, safeEnd(head, Math.min(head.length, room)));
-          if (end > 0 && end < head.length && (head.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
-          let out = head.slice(0, end).trimEnd();
-          // Nothing shown past the open run drops the run itself —
-          // closing on air would read as a fresh opener — and a cut
-          // that ends mid-run drops the half run so the closer can't
-          // merge into it and come out the wrong length.
-          if (out.length <= a + run) return head.slice(0, a).trimEnd() + '…';
-          if (out.endsWith('`')) {
-            let r = out.length;
-            while (r > 0 && out[r - 1] === '`') r--;
-            out = out.slice(0, r);
-          }
-          return out + '`'.repeat(run) + '…';
-        })
-      : stubbed;
-    // Sync flattens the row it gets, so give it a fixed point: a link a
-    // half-shown code span still held flattens here, not there — another
-    // Mac's and the phone's note then match this one's. A rewrite the
-    // mask check refuses keeps the plain cut instead, and there the two
-    // can differ (the others get the same words flattened and masked).
-    // No `inside` means the code spans can't be judged — leave the row
-    // as written for sync to flatten with its wider window.
-    const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
-    const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
+    // The excerpt: the message's words, links flattened, stubs dropped,
+    // a cut-open code span closed — all through safeEnd/safeTransform so
+    // a rewrite can't hide part of a secret (splitExcerpt, shared with
+    // the mock so both say the same words).
+    const { excerpt, keptRaw, stubKept } = splitExcerpt(q.text, LIMITS.previewChars);
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made. linkLabels
     // already settles to a fixed point, so the second stage only
     // collapses the whitespace a title that couldn't take the rewrite
     // still holds; only then does it go in as written.
-    const shaped = safeTransform(st.rec.title, (s) => flatSquashed(s));
+    const shaped = safeTransform(st.rec.title, flatWords);
     const title = safeTransform(shaped, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
@@ -6562,11 +6476,12 @@ export class Runner {
     // `flat` tells sync the words are the fixed point already — or the
     // ones a blank-label flatten deliberately gave back as written (an
     // empty excerpt there would leave the quote blank everywhere else
-    // too). A note a refused mask check left link-shaped goes without
-    // it, so sync still flattens it the way it always has.
+    // too). A note a refused mask check left link-shaped, or one still
+    // holding a stub the local cut wouldn't drop, goes without it, so
+    // sync still flattens it the way it always has.
     const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
     const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
-    const flatTo = (linkLabels(noteTo) === noteTo || (!flatClosed.trim() && excerpt === closed)) && !stubKept;
+    const flatTo = (linkLabels(noteTo) === noteTo || keptRaw) && !stubKept;
     this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(flatTo ? { flat: true as const } : {}) });
     this.kickQueue(split);
     this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true as const } : {}) }, made.turnId);

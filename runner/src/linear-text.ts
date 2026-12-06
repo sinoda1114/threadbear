@@ -7,6 +7,8 @@
 // here gives what the regex it replaced gave; test/unit/redos.test.ts
 // holds them to that.
 
+import { cutSafely, safeEnd, safeTransform } from './safe-cut.ts';
+
 // What `\s` matches, for one UTF-16 unit. String.prototype.trim strips the
 // same set.
 export function isSpace(c: string | undefined): boolean {
@@ -335,8 +337,8 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         r = linkEnd(q + 2);
         // Out of fuel the candidate simply isn't a link — falling back
         // to the pair table would count a quoted title's ')' against it.
-        if (r < 0 && (shape.fuel === undefined || shape.fuel.left > 0)) r = targetEnd(q + 2);
-      } else r = targetEnd(q + 2);
+        if (r < 0 && (shape.fuel === undefined || shape.fuel.left > 0)) { r = targetEnd(q + 2); if (shape.fuel !== undefined && r > 0) shape.fuel.left -= r - q; }
+      } else { r = targetEnd(q + 2); if (shape.fuel !== undefined && r > 0) shape.fuel.left -= r - q; }
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
       const rep = replace(text.slice(p + 1, q), text.slice(q + 2, r), p);
@@ -510,8 +512,11 @@ const unescapeLabel = (title: string): string => {
 };
 
 // The same, but as private sentinels — the label's own marks can't be
-// read as a fresh link's by a later pass while they're parked (a chip's
-// `\[` is the user's letter, not a mark).
+// read as a fresh link's by a later pass of the same `once` while
+// they're parked (a chip's `\[` is the user's letter, not a mark). The
+// outer loop restores them before it runs again, on purpose — a row's
+// escapes flatten to a fixed point whichever order the marks resolve
+// in, so an escaped `[b](c)` does come back readable and flatten.
 const OPEN_MARK = '\uE000', CLOSE_MARK = '\uE001', BS_MARK = '\uE002';
 const parkedEscapes = (title: string): string => {
   if (!title.includes('\\')) return title;
@@ -539,6 +544,7 @@ export function linkLabels(text: string, inside?: string): string {
   // failing ones drain a shared allowance rather than re-read the text
   // a thousand times over. Out of fuel, a candidate just isn't a link.
   const fuel = { left: 512 * 1024 };
+  let appended = '';
   // A link that opens in the input but only closes in `inside` still
   // gives its label — the flatten's reach stretches to its ')' where the
   // window has it, so a bound that lands inside a URL doesn't read as an
@@ -559,7 +565,10 @@ export function linkLabels(text: string, inside?: string): string {
       // the bound still needs the window grown by one.
       if (end + 1 > reach) reach = Math.min(end + 1, wide.length);
     }
-    if (reach > head.length) head = wide.slice(0, reach);
+    // The reach only borrows the chars while the link it grew for
+    // actually flattens — one the callback refuses leaves them appended,
+    // so they're tracked to strip at the end.
+    if (reach > head.length) { appended = wide.slice(head.length, reach); head = wide.slice(0, reach); }
   }
   // Text that already carries the escape sentinels can't park behind
   // them — rare custom-glyph input falls back to unescaping a label as
@@ -616,7 +625,7 @@ export function linkLabels(text: string, inside?: string): string {
         // prose can sit next to a link: `詳しくは[x](y)`; a label that
         // reads as prose (`a[the guide](x)`) counts alone even glued.
         const t2 = target.trim();
-        const wrapped = /^<([^>\n]*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
+        const wrapped = /^<((?:\\[\s\S]|[^>\n])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
         const raw = wrapped ? wrapped[1]! : t2;
         const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
         const glued = at > 0 && /[A-Za-z0-9_$]/.test(src[at - 1]!);
@@ -657,7 +666,105 @@ export function linkLabels(text: string, inside?: string): string {
     // flattened next; the parked code letters come back only then.
     const judge = reps === 0 && inside ? inside.slice(0, cur.length + 8 * 1024) : undefined;
     const next = once(cur, judge);
-    if (next === cur || ++reps === 16) return unCode(next) + tail;
+    if (next === cur || ++reps === 16) {
+      const out = unCode(next);
+      // Chars borrowed past the bound for a link that never flattened
+      // aren't the input's — give them back.
+      return (appended !== '' && out.endsWith(appended) ? out.slice(0, -appended.length) : out) + tail;
+    }
     cur = next;
   }
+}
+
+// One pass of the flatten over the line's squashed words — the excerpt's
+// source and a note's title both go through it, so both judge the same
+// text. linkLabels bounds itself, so no bound is taken here.
+export function flatWords(s: string): string {
+  const one = s.replace(/\s+/g, ' ');
+  return linkLabels(one, one);
+}
+
+// The excerpt a split note carries: the words, links flattened on the
+// whole collapsed line (a code span that closes past the cut still
+// counts as code), a cut that never splits a secret, a half-written
+// link's stub dropped, a code span the cut opened closed again, and
+// one more flatten so the row is the fixed point sync will also find.
+// `keptRaw`: the flatten went blank on an all-link row and the written
+// words were kept on purpose. `stubKept`: a stub stayed because
+// cutting it would split a secret — sync drops it on its masked row,
+// so the note doesn't go out as `flat`.
+export function splitExcerpt(text: string, limit: number): { excerpt: string; keptRaw: boolean; stubKept: boolean } {
+  const words = text.trimStart();
+  const bounded = words.slice(0, safeEnd(words, 64 * 1024));
+  const flattened = safeTransform(bounded, flatWords);
+  // A message that was all a blank-labelled link flattens to nothing —
+  // then the written words are the preview, not a "Picture".
+  const source = flattened.trim() ? flattened : text;
+  const row = cutSafely(source.replace(/\s+/g, ' ').trim(), limit, '…');
+  // A link the bounds or the cut left half-written ends the excerpt as
+  // `[label](` plus its mark: drop the stub — but only where something
+  // was really cut (the cut's own mark doesn't count), and only where
+  // cutting there wouldn't split a secret, which the plain cut never
+  // did.
+  const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > limit;
+  // Code spans and escapes are judged on the uncut row while its
+  // positions still line up — a span's closer can sit past the cut, and
+  // a blank label can leave the flattened line starting with a blank
+  // the row's own trim drops, so judge against the same leading edge.
+  const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
+  const srcT = source.trimStart();
+  const inside = srcT.startsWith(rowBase) ? srcT : undefined;
+  const stubAt = cut ? linkStubEnd(row, inside) : -1;
+  const stubKept = stubAt >= 0 && safeEnd(row, stubAt) !== stubAt;
+  const trimmed = stubAt >= 0 && !stubKept ? row.slice(0, stubAt).trimEnd() : row;
+  // Something was cut, so the row says so — a bound the flatten made
+  // cheap to keep under the limit still reads as a part, not the whole.
+  const stubbed = cut && !trimmed.endsWith('…')
+    ? trimmed.length >= limit ? trimmed.slice(0, safeEnd(trimmed, limit - 1)).trimEnd() + '…' : trimmed + '…'
+    : trimmed;
+  // A cut through a code span closes it, so the same backticks guard
+  // the same words on every surface — but only where something was
+  // cut, and only when the run really opens a span: one straddling the
+  // cut in the uncut text. The mark stays inside the bound and the
+  // rewrite stays inside the mask check like every other.
+  const spanAtCut = cut && inside !== undefined
+    ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b)
+    : undefined;
+  let run = 0;
+  if (spanAtCut !== undefined) while (inside![spanAtCut[0] + run] === '`') run++;
+  const closed = run
+    ? safeTransform(stubbed, (s) => {
+        const head = s.endsWith('…') ? s.slice(0, -1) : s;
+        const a = spanAtCut![0];
+        const room = limit - run - 1;
+        // The open run stays whole and inside the bound — one that can't
+        // take the plain cut, which holds no half-shown run a trailing
+        // mark would only read as opening.
+        if (a + run > head.length || a + run > room) return head.slice(0, safeEnd(head, Math.min(head.length, limit - 1))).trimEnd() + '…';
+        let end = Math.max(a + run, safeEnd(head, Math.min(head.length, room)));
+        if (end > 0 && end < head.length && (head.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+        let out = head.slice(0, end).trimEnd();
+        // Nothing shown past the open run drops the run itself — closing
+        // on air would read as a fresh opener — and a cut that ends
+        // mid-run drops the half run so the closer can't merge into it
+        // and come out the wrong length.
+        if (out.length <= a + run) return head.slice(0, a).trimEnd() + '…';
+        if (out.endsWith('`')) {
+          let r = out.length;
+          while (r > 0 && out[r - 1] === '`') r--;
+          out = out.slice(0, r);
+        }
+        return out + '`'.repeat(run) + '…';
+      })
+    : stubbed;
+  // Sync flattens the row it gets, so give it a fixed point: a link a
+  // half-shown code span still held flattens here, not there — another
+  // Mac's and the phone's note then match this one's. A rewrite the
+  // mask check refuses keeps the plain cut instead, and there the two
+  // can differ (the others get the same words flattened and masked).
+  // No `inside` means the code spans can't be judged — leave the row
+  // as written for sync to flatten with its wider window.
+  const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
+  const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
+  return { excerpt, keptRaw: !flatClosed.trim() && excerpt === closed, stubKept };
 }
