@@ -6462,7 +6462,7 @@ export class Runner {
     // markdown link would show its markup rather than open anywhere.
     this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: `Split from ${st.rec.title}: this message was queued behind another turn there.`, split: true }, made.turnId);
+    this.emit(split, { type: 'system.note', text: `Split from ${st.rec.title.trim() || 'the other thread'}: this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

@@ -1999,6 +1999,10 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
   // A note logged before they were plain words still flattens on the way up.
   assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 2, ts: at, threadId: 't2', text: 'Split from [first](thread:t): this message was queued behind another turn there.', split: true } as never), { threadId: 't2', seq: 2, role: 'note', text: target, at });
+  // A new note whose title happens to hold a markdown shape goes up as
+  // written: only the old form's thread: link flattens.
+  const markdownTitle = 'Split from Check [the PR](https://github.com/x/y/pull/9) first: this message was queued behind another turn there.';
+  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 3, ts: at, threadId: 't2', text: markdownTitle, split: true } as never), { threadId: 't2', seq: 3, role: 'note', text: markdownTitle, at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
