@@ -98,6 +98,20 @@ test('splitQueued names the source thread in its note as plain words', () => {
   h.runner.splitQueued(thread.id, queuedPad.turnId);
   const notePad = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(notePad?.text, 'Split a queued message into its own thread: “do the thing”');
+
+  // A half-written link inside a code span isn't a stub: the span's
+  // closer sits past the cut, so the code stays and the span closes.
+  const queuedCode = h.runner.send(thread.id, `\`${'x'.repeat(120)} [a](https://example.com/long-path)${'y'.repeat(30)}\``, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedCode.turnId);
+  const noteCode = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteCode?.text.includes('[a](https://exa'), true);
+  assert.equal(noteCode?.text.endsWith('`…”'), true);
+
+  // A cut message whose flatten fits inside the excerpt still says so.
+  const queuedSpaced = h.runner.send(thread.id, `[a](x)${' '.repeat(70000)}`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedSpaced.turnId);
+  const noteSpaced = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteSpaced?.text, 'Split a queued message into its own thread: “a…”');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

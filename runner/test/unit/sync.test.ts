@@ -2062,6 +2062,17 @@ test("a queued message's split notes go up as note rows", () => {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 35, ts: at, threadId: 't', text: 'w'.repeat(600), login: true } as never);
     assert.equal(doc?.text.endsWith('…'), true);
   }
+  // A quoted title's parens are the title's, and a bare target's parens
+  // stay balanced: both ends find the real ")".
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 36, ts: at, threadId: 't', text: 'See [Mercury](https://example.com/Mercury_(planet) "See ) in title") next', login: true } as never), { threadId: 't', seq: 36, role: 'note', text: 'See Mercury next', at });
+  // A <…> target is a link even glued.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 37, ts: at, threadId: 't', text: 'See[guide](<docs/User Guide.md>) here', login: true } as never), { threadId: 't', seq: 37, role: 'note', text: 'Seeguide here', at });
+  // A bare target with a space isn't a link: it stays written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 38, ts: at, threadId: 't', text: 'Try [this](https://x.com/foo bar) now', login: true } as never), { threadId: 't', seq: 38, role: 'note', text: 'Try [this](https://x.com/foo bar) now', at });
+  // Escaped marks in a flattened label read as the marks.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 39, ts: at, threadId: 't', text: 'See [Fix the \\[share\\] button](thread:abc-1) done', login: true } as never), { threadId: 't', seq: 39, role: 'note', text: 'See Fix the [share] button done', at });
+  // A stub's fragment can hold balanced parens.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 40, ts: at, threadId: 't', text: '[wiki](https://x/Mercury_(planet)?q=' + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 40, role: 'note', text: '…', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

@@ -6411,7 +6411,10 @@ export class Runner {
     // cutting there wouldn't split a secret, which the plain cut never
     // did.
     const cut = bounded.length < words.length || bounded.replace(/\s+/g, ' ').length > 4 * 1024 || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
-    const stubAt = cut ? linkStubEnd(row) : -1;
+    // Code spans and escapes are judged on the uncut row while its
+    // positions still line up — a span's closer can sit past the cut.
+    const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
+    const stubAt = cut ? linkStubEnd(row, source.startsWith(rowBase) ? source : undefined) : -1;
     const trimmed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() : row;
     // Something was cut, so the row says so — a bound the flatten made
     // cheap to keep under 140 still reads as a part, not the whole.

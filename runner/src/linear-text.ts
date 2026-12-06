@@ -143,6 +143,45 @@ function escapedMask(text: string): Uint8Array {
   return m;
 }
 
+// The index of the link's own ')', for shapes that take <…> targets and
+// quoted titles: a <…> run to its '>', or a bare run whose parens stay
+// balanced and whose spaces stay out, then an optional "…", '…' or (…)
+// title, then ')'. -1 when it doesn't parse — a paren inside a quoted
+// title is the title's, never the link's.
+function linkTargetEnd(text: string, from: number): number {
+  let i = from;
+  if (text[i] === '<') {
+    const gt = text.indexOf('>', i + 1);
+    if (gt < 0 || hasLineBreak(text.slice(i, gt))) return -1;
+    i = gt + 1;
+  } else {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i]!;
+      if (c === '(') depth++;
+      else if (c === ')') {
+        if (depth === 0) break;
+        depth--;
+      } else if (c === '"' || c === "'" || c === '\\' || isSpace(c)) break;
+      i++;
+    }
+  }
+  // An optional title: space or tab, then a quoted or (…) run, then ')'.
+  if (text[i] === ' ' || text[i] === '\t') {
+    let j = i;
+    while (text[j] === ' ' || text[j] === '\t') j++;
+    const q = text[j];
+    if (q === '"' || q === "'") {
+      const close = text.indexOf(q, j + 1);
+      if (close > 0 && text[close + 1] === ')' && !hasLineBreak(text.slice(j, close))) return close + 1;
+    } else if (q === '(') {
+      const close = text.indexOf(')', j + 1);
+      if (close > 0 && text[close + 1] === ')' && !/[(\n\r\u2028\u2029]/.test(text.slice(j + 1, close))) return close + 1;
+    }
+  }
+  return text[i] === ')' ? i : -1;
+}
+
 // For each '(' its ')' and each ')' its '(' — one stack pass, so a
 // question after it is a lookup. -1 where unmatched. A `skip` position
 // (code, say) counts for neither side.
@@ -223,8 +262,8 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         // The target — a <…> run can hold spaces and lone parens — then
         // an optional quoted title, then the closing ")". Quotes hide
         // parens a pair table would take for the link's own.
-        const tm = /^(?:<[^>\n]*>|[^\s()'"\\]+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)/.exec(text.slice(q + 2, q + 2 + 4096));
-        r = tm ? q + 2 + tm[0].length - 1 : targetEnd(q + 2);
+        r = linkTargetEnd(text, q + 2);
+        if (r < 0) r = targetEnd(q + 2);
       } else r = targetEnd(q + 2);
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
@@ -335,7 +374,9 @@ const LINK_STRONG = /^([a-z][a-z0-9+.-]*:\/\/|\/|#|\?|\.{1,2}\/|www\.)/i;
 // label still counts; a `(` inside the target counts too. A stub's "["
 // must stand alone like a whole link's, so the end of `handlers[0](…`
 // isn't one.
-const LINK_STUB = /^\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/;
+// The fragment after "](" can hold balanced parens of its own — a cut
+// inside `Mercury_(planet)?q=…` is still a stub's tail.
+const LINK_STUB = /^\[(?:[^\][]|\[[^\]]*\])*\]\((?:[^\s()]|\([^()\s]*\))*\(?$/;
 export function linkStubEnd(text: string, inside?: string): number {
   // `inside` is the text the row was cut from, when its positions still
   // line up: a span's closer can sit past the cut, so marks are judged
@@ -382,6 +423,16 @@ export function openCodeTail(text: string): number {
 const loneLabel = (title: string): boolean =>
   /\s/.test(title) && !/[^\p{L}\p{N}\s'’._—–-]/u.test(title) && title.split(' ').every((w) => /[\p{L}\p{N}]/u.test(w));
 
+// A flattened link's label, with its escaped marks read as the marks —
+// a chip's `\[share\]` shows as `[share]` — except inside a code span,
+// where a backslash is just a character.
+const unescapeLabel = (title: string): string => {
+  if (!title.includes('\\')) return title;
+  const code = new Uint8Array(title.length);
+  for (const [a, b] of codeSpans(title)) code.fill(1, a, b);
+  return title.replace(/\\([[\]\\])/g, (m, ch: string, off: number) => (code[off] ? m : ch));
+};
+
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included — a link inside the marks of words kept as
 // written is found by the scan itself, not by recursing. For text that
@@ -390,7 +441,7 @@ const loneLabel = (title: string): boolean =>
 // title or an excerpt, a few hundred characters).
 export function linkLabels(text: string): string {
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true };
-  for (;;) {
+  for (let passes = 0; ; ) {
     const t = replaceLinks(text, shape, (title, target, at) => {
       // Spaces and <> are marks around the real target — a wrapped one
       // can hold spaces and still carry a title (`<a b> "t"`) — and an
@@ -406,10 +457,15 @@ export function linkLabels(text: string): string {
       const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
       // A scrub mask like [REDACTED] before a "(…)" is words, not a link.
       if (/^REDACTED/.test(title.trim())) return null;
-      return LINK_STRONG.test(tgt) || (lone && any) ? title : null;
+      // Any link needs a well-formed target — a bare one can't hold
+      // spaces (`[x](https://a/b c)` stays words). A <…> target is
+      // marked enough to flatten even glued; a bare one asks "lone".
+      return any && (wrapped !== null || LINK_STRONG.test(tgt) || lone) ? unescapeLabel(title) : null;
     });
-    // Each pass either stops or shortens the text, so this always ends.
-    if (t === text) return text;
+    // Each pass either stops or shortens the text, so this always ends;
+    // the cap only bounds the work for a caller that handed something
+    // big in spite of the comment above.
+    if (t === text || ++passes === 64) return t;
     text = t;
   }
 }
