@@ -1706,8 +1706,10 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const cut = cutSafely(flat, NOTE_CHARS, '…');
     const wasCut = cut.length < flat.length || bounded.length < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
-    // the row's positions — a scrub fallback that rewrites them doesn't.
-    const stub = wasCut ? linkStubEnd(cut, flat.startsWith(cut) ? flat : undefined) : -1;
+    // the row's positions — the cut mark isn't `flat`'s, so compare
+    // without it, and a scrub fallback that rewrites them doesn't match.
+    const base = cut.endsWith('…') ? cut.slice(0, -1) : cut;
+    const stub = wasCut ? linkStubEnd(cut, flat.startsWith(base) ? flat : undefined) : -1;
     // A stub at the row's own start still drops to the cut mark, the
     // same as the preview does — and a cut that left no mark gets one.
     const text = stub >= 0 ? cut.slice(0, stub).trimEnd() + '…' : wasCut && !cut.endsWith('…') ? cut + '…' : cut;

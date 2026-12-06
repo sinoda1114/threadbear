@@ -2056,7 +2056,7 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 33, ts: at, threadId: 't', text: '[label](' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 33, role: 'note', text: '…', at });
   // A stub half-written inside a code span isn't dropped — the span's
   // closer sits past the cut, so the code stays.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 34, ts: at, threadId: 't', text: '`a [b](f' + 'r'.repeat(490) + '`' + 'z'.repeat(100), login: true } as never)?.text.startsWith('`a [b](f'), true);
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 34, ts: at, threadId: 't', text: '`a [b](f' + 'r'.repeat(495) + '`' + 'z'.repeat(100), login: true } as never)?.text.startsWith('`a [b](f'), true);
   // A cut that left no mark still gets one.
   {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 35, ts: at, threadId: 't', text: 'w'.repeat(600), login: true } as never);
@@ -2073,6 +2073,10 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 39, ts: at, threadId: 't', text: 'See [Fix the \\[share\\] button](thread:abc-1) done', login: true } as never), { threadId: 't', seq: 39, role: 'note', text: 'See Fix the [share] button done', at });
   // A stub's fragment can hold balanced parens.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 40, ts: at, threadId: 't', text: '[wiki](https://x/Mercury_(planet)?q=' + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 40, role: 'note', text: '…', at });
+  // The apps' own schemes take blanks inside the parens.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 41, ts: at, threadId: 't', text: 'See [the test](work:npm test) done', login: true } as never), { threadId: 't', seq: 41, role: 'note', text: 'See the test done', at });
+  // Blanks between a quoted title and the ")" are still one link.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 42, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "See ) in the title" ) next', login: true } as never), { threadId: 't', seq: 42, role: 'note', text: 'See guide next', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

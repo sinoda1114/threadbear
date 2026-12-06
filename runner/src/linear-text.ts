@@ -144,41 +144,43 @@ function escapedMask(text: string): Uint8Array {
 }
 
 // The index of the link's own ')', for shapes that take <…> targets and
-// quoted titles: a <…> run to its '>', or a bare run whose parens stay
-// balanced and whose spaces stay out, then an optional "…", '…' or (…)
-// title, then ')'. -1 when it doesn't parse — a paren inside a quoted
-// title is the title's, never the link's.
-function linkTargetEnd(text: string, from: number): number {
-  let i = from;
-  if (text[i] === '<') {
-    const gt = text.indexOf('>', i + 1);
-    if (gt < 0 || hasLineBreak(text.slice(i, gt))) return -1;
+// quoted titles: a <…> run to its '>', or a bare run that ends where
+// the link's '(' does — its parens stay balanced and its spaces stay
+// out — then an optional "…", '…' or (…) title, then ')'. -1 when it
+// doesn't parse; a paren inside a quoted title is the title's, never
+// the link's. The searches are seekers, so every candidate's share of
+// the text is read once.
+function linkTargetEnd(
+  text: string,
+  from: number,
+  pair: number,
+  seek: { stop: (f: number) => number; gt: (f: number) => number; dq: (f: number) => number; sq: (f: number) => number; pc: (f: number) => number },
+): number {
+  let i: number;
+  if (text[from] === '<') {
+    const gt = seek.gt(from + 1);
+    if (gt < 0 || hasLineBreak(text.slice(from, gt))) return -1;
     i = gt + 1;
   } else {
-    let depth = 0;
-    while (i < text.length) {
-      const c = text[i]!;
-      if (c === '(') depth++;
-      else if (c === ')') {
-        if (depth === 0) break;
-        depth--;
-      } else if (c === '"' || c === "'" || c === '\\' || isSpace(c)) break;
-      i++;
-    }
+    if (pair < 0) return -1; // its own ')' never comes
+    const stop = seek.stop(from);
+    i = stop >= 0 && stop < pair ? stop : pair;
   }
-  // An optional title: space or tab, then a quoted or (…) run, then ')'.
+  // An optional title: space or tab, then a quoted or (…) run, then ')'
+  // — with room for blanks between the title's close and the ')'.
   if (text[i] === ' ' || text[i] === '\t') {
     let j = i;
     while (text[j] === ' ' || text[j] === '\t') j++;
     const q = text[j];
-    if (q === '"' || q === "'") {
-      const close = text.indexOf(q, j + 1);
-      if (close > 0 && text[close + 1] === ')' && !hasLineBreak(text.slice(j, close))) return close + 1;
-    } else if (q === '(') {
-      const close = text.indexOf(')', j + 1);
-      if (close > 0 && text[close + 1] === ')' && !/[(\n\r\u2028\u2029]/.test(text.slice(j + 1, close))) return close + 1;
+    const close = q === '"' ? seek.dq(j + 1) : q === "'" ? seek.sq(j + 1) : q === '(' ? seek.pc(j + 1) : -1;
+    if (close > 0 && close - j < 4096 && !hasLineBreak(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
+      let k = close + 1;
+      while (text[k] === ' ' || text[k] === '\t') k++;
+      if (text[k] === ')') return k;
     }
   }
+  // The link's own ')' — right after a bare run's balanced end, or
+  // right after a <…> run's '>' (parens inside <…> are the target's).
   return text[i] === ')' ? i : -1;
 }
 
@@ -202,8 +204,8 @@ function pairMatch(text: string, open: string, close: string, skip?: (i: number)
 
 // Positions inside `` ` `` runs, sorted and not overlapping: a run
 // opens a span only a run of the same length closes; one left open is
-// ordinary text, not code.
-function codeSpans(text: string): Array<[number, number]> {
+// ordinary text, not code. An escaped backtick can't open one.
+export function codeSpans(text: string): Array<[number, number]> {
   const esc = escapedMask(text);
   const spans: Array<[number, number]> = [];
   for (let i = 0; i < text.length; ) {
@@ -245,6 +247,19 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
   let parens: Int32Array | undefined;
   const titleEnd = shape.titleNestsBrackets ? (from: number) => (brackets ??= pairMatch(text, '[', ']', skip))[from - 1]! : titleStops;
   const targetEnd = shape.targetNestsParens ? (from: number) => (parens ??= pairMatch(text, '(', ')', skip))[from - 1]! : targetStops;
+  // With <> targets on, the link's own ')' is parsed the markdown way —
+  // its seekers keep every candidate's read to its own span.
+  const linkSeek = shape.targetAngleBrackets
+    ? {
+        stop: seeker(text, (c) => c === '"' || c === "'" || c === '\\' || isSpace(c)),
+        gt: seeker(text, (c) => c === '>'),
+        dq: seeker(text, (c) => c === '"'),
+        sq: seeker(text, (c) => c === "'"),
+        pc: seeker(text, (c) => c === ')'),
+      }
+    : undefined;
+  const linkEnd = (from: number): number =>
+    linkSeek ? linkTargetEnd(text, from, targetEnd(from), linkSeek) : -1;
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
@@ -262,7 +277,7 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         // The target — a <…> run can hold spaces and lone parens — then
         // an optional quoted title, then the closing ")". Quotes hide
         // parens a pair table would take for the link's own.
-        r = linkTargetEnd(text, q + 2);
+        r = linkEnd(q + 2);
         if (r < 0) r = targetEnd(q + 2);
       } else r = targetEnd(q + 2);
     }
@@ -394,10 +409,10 @@ export function linkStubEnd(text: string, inside?: string): number {
   return -1;
 }
 
-// The length of a backtick run that opens a code span nothing closes —
-// a cut that ended inside one — or 0. Anything after such a run is
+// A backtick run that opens a code span nothing closes — where it
+// starts and how long it is — or nothing. Anything after such a run is
 // inside it by definition, so it's always the tail.
-export function openCodeTail(text: string): number {
+export function openCodeRun(text: string): [number, number] | undefined {
   const esc = escapedMask(text);
   for (let i = 0; i < text.length; ) {
     if (text[i] !== '`' || esc[i]) { i++; continue; }
@@ -411,9 +426,14 @@ export function openCodeTail(text: string): number {
       if (e - k === need) { i = e; closed = true; break; }
       k = text.indexOf('`', e);
     }
-    if (!closed) return need;
+    if (!closed) return [i, need];
   }
-  return 0;
+  return undefined;
+}
+
+// Just openCodeRun's run length, or 0.
+export function openCodeTail(text: string): number {
+  return openCodeRun(text)?.[1] ?? 0;
 }
 
 // A glued "[" (a word character right before it) still counts as alone
@@ -458,9 +478,12 @@ export function linkLabels(text: string): string {
       // A scrub mask like [REDACTED] before a "(…)" is words, not a link.
       if (/^REDACTED/.test(title.trim())) return null;
       // Any link needs a well-formed target — a bare one can't hold
-      // spaces (`[x](https://a/b c)` stays words). A <…> target is
-      // marked enough to flatten even glued; a bare one asks "lone".
-      return any && (wrapped !== null || LINK_STRONG.test(tgt) || lone) ? unescapeLabel(title) : null;
+      // spaces (`[x](https://a/b c)` stays words). A <…> target or one
+      // of the app's own schemes (work:, thread:, review: — the apps
+      // take blanks inside those parens) is marked enough to flatten
+      // even glued; a bare one asks "lone".
+      const own = /^(?:work|thread|review):/i.test(t2);
+      return (own || (any && (wrapped !== null || LINK_STRONG.test(tgt) || lone))) ? unescapeLabel(title) : null;
     });
     // Each pass either stops or shortens the text, so this always ends;
     // the cap only bounds the work for a caller that handed something

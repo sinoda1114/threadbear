@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { linkLabels, linkStubEnd, openCodeTail } from './linear-text.ts';
+import { codeSpans, linkLabels, linkStubEnd, openCodeRun } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6414,19 +6414,20 @@ export class Runner {
     // Code spans and escapes are judged on the uncut row while its
     // positions still line up — a span's closer can sit past the cut.
     const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;
-    const stubAt = cut ? linkStubEnd(row, source.startsWith(rowBase) ? source : undefined) : -1;
+    const inside = source.startsWith(rowBase) ? source : undefined;
+    const stubAt = cut ? linkStubEnd(row, inside) : -1;
     const trimmed = stubAt >= 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() : row;
     // Something was cut, so the row says so — a bound the flatten made
     // cheap to keep under 140 still reads as a part, not the whole.
     const stubbed = cut && !trimmed.endsWith('…') ? trimmed + '…' : trimmed;
     // A cut through a code span closes it, so the same backticks guard
     // the same words on every surface — but only where something was
-    // cut, and only when the run really opens a span: a backtick nothing
-    // closes in the source isn't code, and the rewrite stays inside the
+    // cut, and only when the run really opens a span: one that starts at
+    // the same place in the uncut text. The rewrite stays inside the
     // mask check like every other.
-    const openRun = cut ? openCodeTail(stubbed) : 0;
-    const closed = openRun > 0 && openCodeTail(bounded) !== openRun
-      ? safeTransform(stubbed, (s) => s.slice(0, -1) + '`'.repeat(openRun) + '…')
+    const tail = cut ? openCodeRun(stubbed) : undefined;
+    const closed = tail !== undefined && inside !== undefined && codeSpans(inside).some(([a]) => a === tail[0])
+      ? safeTransform(stubbed, (s) => s.slice(0, -1) + '`'.repeat(tail[1]) + '…')
       : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
