@@ -962,14 +962,16 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const source = flattened.trim() ? flattened : bounded;
   const squashed = safeTransform(source, squashWords).trim();
   // Nothing safe to keep can still preview as the words' own start —
-  // the cut below has the masked fallback that knows them.
-  const row = cutSafely(squashed || squashWords(words.slice(0, LINK_LABELS_MAX)).trim(), limit, '…');
+  // but never a raw slice of them, whose end could sit mid-secret past
+  // the cut's read: the whole words go in, and the cut's masked
+  // fallback is what shows.
+  const row = cutSafely(squashed || words, limit, '…');
   // A link the bounds or the cut left half-written ends the excerpt as
   // `[label](` plus its mark: drop the stub — but only where something
   // was really cut (the cut's own mark doesn't count), and only where
   // cutting there wouldn't split a secret, which the plain cut never
   // did.
-  const cut = (usage.n > 0 ? usage.n : bounded.length) < words.length || squashed.length > limit;
+  const cut = bounded.length < words.length || (usage.n > 0 ? usage.n : bounded.length) < words.length || squashed.length > limit;
   // Code spans and escapes are judged on the uncut row while its
   // positions still line up — a span's closer can sit past the cut, and
   // a blank label can leave the flattened line starting with a blank
@@ -1045,7 +1047,7 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
 // already (or the written form a blank-label flatten deliberately kept),
 // so sync takes them without another pass; a note a refused mask check
 // left link-shaped goes without it.
-export function splitNotes(text: string, title: string, limit: number): { excerpt: string; noteTo: string; noteFrom: string; flatTo: boolean; flatFrom: boolean } {
+export function splitNotes(text: string, title: string, limit: number): { noteTo: string; noteFrom: string; flatTo: boolean; flatFrom: boolean } {
   const { excerpt } = splitExcerpt(text, limit);
   const shaped = safeTransform(title, flatWords);
   const t = safeTransform(shaped, squashWords).trim() || 'the other thread';
@@ -1061,5 +1063,5 @@ export function splitNotes(text: string, title: string, limit: number): { excerp
   const quoted = /^(`{3,}|~{3,})/.test(excerpt) ? `“\n${excerpt}”` : `“${excerpt}”`;
   const noteTo = safeTransform(`Split a queued message into its own thread: ${quoted}`, linkLabels);
   const noteFrom = safeTransform(`Split from ${t}: this message was queued behind another turn there.`, linkLabels);
-  return { excerpt, noteTo, noteFrom, flatTo: linkLabels(noteTo) === noteTo, flatFrom: linkLabels(noteFrom) === noteFrom };
+  return { noteTo, noteFrom, flatTo: linkLabels(noteTo) === noteTo, flatFrom: linkLabels(noteFrom) === noteFrom };
 }

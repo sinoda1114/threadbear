@@ -140,6 +140,15 @@ test('splitQueued names the source thread in its note as plain words', () => {
   h.runner.splitQueued(thread.id, queuedFence.turnId);
   const noteFence = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteFence?.text, 'Split a queued message into its own thread: “\n```\nnpm test\n```\n next thing”');
+
+  // A secret that spans the excerpt's read loses its end to a raw
+  // slice, so the row can't be built from one: the cut's masked
+  // fallback shows the whole-secret shape instead.
+  const queuedKey = h.runner.send(thread.id, `postgres://alice:${'p'.repeat(20000)}@host/db`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedKey.turnId);
+  const noteKey = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteKey?.text.includes('pppp'), false);
+  assert.equal(noteKey?.text.includes('[REDACTED]'), true);
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {
