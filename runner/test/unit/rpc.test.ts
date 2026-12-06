@@ -547,9 +547,9 @@ test('threads.splitQueued moves a queued message over RPC', async () => {
     assert.notEqual(made.thread.id, first.thread.id);
     assert.equal(typeof made.turnId, 'string');
     const source = await c.call('threads.events', { threadId: first.thread.id });
-    assert.ok(source.events.some((e: { type: string; text?: string }) => e.type === 'system.note' && e.text?.includes('Split a queued message')));
+    assert.ok(source.events.some((e: { type: string; text?: string; split?: boolean }) => e.type === 'system.note' && e.split === true && e.text?.includes('Split a queued message')));
     const split = await c.call('threads.events', { threadId: made.thread.id });
-    assert.ok(split.events.some((e: { type: string; text?: string }) => e.type === 'system.note' && e.text?.includes('queued behind another turn')));
+    assert.ok(split.events.some((e: { type: string; text?: string; split?: boolean }) => e.type === 'system.note' && e.split === true && e.text?.includes('queued behind another turn')));
     await assert.rejects(c.call('threads.splitQueued', { threadId: first.thread.id, turnId: queued.turnId }), (e: { code: number }) => e.code === -32602);
     running.result();
     h.adapter.last.result();

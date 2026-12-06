@@ -45,8 +45,8 @@ test('splitQueued moves one ordinary queued message into a new thread with its p
   assert.notEqual(h.adapter.last.sent[0]?.images[0]?.path, picture);
   assert.notEqual(h.adapter.last.sent[0]?.images[0]?.path, queuedCopy);
   assert.ok(fs.existsSync(h.adapter.last.sent[0]!.images[0]!.path));
-  assert.ok(h.events(thread.id).some((e) => e.type === 'system.note' && e.text.includes('Split a queued message')));
-  assert.ok(h.events(made.thread.id).some((e) => e.type === 'system.note' && e.text.includes('queued behind another turn')));
+  assert.ok(h.events(thread.id).some((e) => e.type === 'system.note' && e.split === true && e.text.includes('Split a queued message')));
+  assert.ok(h.events(made.thread.id).some((e) => e.type === 'system.note' && e.split === true && e.text.includes('queued behind another turn')));
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {
