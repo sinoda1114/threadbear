@@ -38,7 +38,7 @@ import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
 import { agentsStillWorking, ARCHIVE_VERDICTS, ErrorCode, isEffortLevel, isProvider, remoteCreateModeOf, sentByAgent } from './protocol.ts';
 import type { AskViews } from './rule-cards.ts';
-import type { Account, ArchiveVerdict, ApprovalDecision, ApprovalOption, AskAnswer, DesignReview, EffortLevel, ReviewDraft, ImageRef, LabReviewLedger, OpenAsk, PermissionMode, PersistedEvent, Pool, Project, Provider, Question, ReplyButton, Schedule, ThreadSummary } from './protocol.ts';
+import type { Account, ArchiveVerdict, ApprovalDecision, ApprovalOption, AskAnswer, DesignReview, EffortLevel, EventBody, ReviewDraft, ImageRef, LabReviewLedger, OpenAsk, PermissionMode, PersistedEvent, Pool, Project, Provider, Question, ReplyButton, Schedule, ThreadSummary } from './protocol.ts';
 import { REMOTE_ALLOW_REFUSED, remoteAllowRefused, remoteCardShowsAll, summaryField } from './tools.ts';
 import type { Notification } from './runner.ts';
 import type { ScheduleBackend, StoredSchedule } from './schedules.ts';
@@ -1663,8 +1663,9 @@ function rawChars(b: RawBody): number {
 // start and end after an email, and a queued message's split into its own
 // thread. The route test's notes view shares this list so a new flag
 // can't sync without the parity check seeing it.
-export const isNoteForBackend = (e: { login?: unknown; folder?: unknown; savedMessage?: unknown; boxLost?: unknown; outside?: unknown; split?: unknown; text?: unknown }): boolean =>
-  Boolean(e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split) || isPlaceNote(String(e.text ?? ''));
+type BackendNote = Extract<EventBody, { type: 'system.note' }>;
+export const isNoteForBackend = (e: Pick<BackendNote, 'login' | 'folder' | 'savedMessage' | 'boxLost' | 'outside' | 'split'> & { text?: string }): boolean =>
+  Boolean(e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split) || isPlaceNote(e.text ?? '');
 
 // A persisted user.message or assistant.text as a message row; anything
 // else is undefined.

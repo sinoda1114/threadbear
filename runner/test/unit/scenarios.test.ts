@@ -28,8 +28,6 @@ type Field = 'needs' | 'asks' | 'next' | 'nextPick' | 'nextSuggested' | 'looseEn
 // of these stops being a difference, so the list can't outlive its reason.
 const KNOWN: { route: Route; field: Field; why: string }[] = [
   { route: 'phone', field: 'pictures', why: "phone:thread carries words only; the phone gets a message's pictures from phone:images." },
-  { route: 'relay', field: 'notes', why: "another Mac rebuilds notes from the backend's rows, which send a link's label where this runner's own events keep the markdown." },
-  { route: 'phone', field: 'notes', why: "the phone reads the backend's note rows, which send a link's label where the runner's own events keep the markdown." },
 ];
 
 
@@ -39,6 +37,10 @@ function pick(v: View, field: Field): unknown {
       return v.messages.map(({ role, text }) => ({ role, text }));
     case 'pictures':
       return v.messages.map((m) => m.pictures);
+    case 'notes':
+      // Note rows go up as a link's label (sync.ts toMessageDoc); compare
+      // the words either way, so a note going missing on a route still fails.
+      return v.notes.map((n) => n.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'));
     case 'origins':
       return v.messages.map((m) => m.origin ?? null);
     default:
