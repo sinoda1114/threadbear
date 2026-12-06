@@ -157,7 +157,9 @@ for (const createdAway of [false, true]) test(`the production scheduler runs a d
     schedule ??= (await client.call('schedules.create', params)).schedule;
     assert.ok(schedule, 'the primary returned the schedule');
     const state = checkStateFile(home, schedule.id);
-    await patiently(() => fs.existsSync(state));
+    // The shell's redirect makes the file before pwd writes it: wait for the
+    // write, not just the empty file.
+    await patiently(() => fs.existsSync(state) && fs.readFileSync(state, 'utf8').trim() !== '');
     assert.equal(fs.readFileSync(state, 'utf8').trim(), cwd, primary.out());
     const saved = new PatchTrust({ file: path.join(home, 'patch-trust.json') });
     assert.equal(saved.checkApproved(check, cwd).approved, true);
