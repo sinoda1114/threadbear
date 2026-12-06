@@ -1679,7 +1679,11 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // email (outside, runner/outside.ts), and a queued message's split into
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
-    const text = e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split || isPlaceNote(e.text) ? scrub(e.text).trim().slice(0, NOTE_CHARS) : '';
+    const want = e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split || isPlaceNote(e.text) ? scrub(e.text) : '';
+    // Note views on the phone, Android and the website are plain text (an
+    // iPhone parses the markup into a link nowhere can open): send a
+    // markdown link's label, the way the Mac reads it.
+    const text = want.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

@@ -20,5 +20,6 @@ The answer is `threads.create`'s: `{ thread, turnId }` for the new thread. The
 source thread gets a `system.note` linking to it; the new thread gets one
 linking back and saying the message had been queued. Both notes carry the
 `split` flag so the runner's sync includes them for the phone, the website and
-other Macs: clients that don't know the request still see both notes and the
-new thread.
+other Macs — their note views are plain text, so the markdown links go up as
+their label ("its own thread", the source's title) — and clients that don't
+know the request still see both notes and the new thread.
