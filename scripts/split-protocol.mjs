@@ -71,6 +71,7 @@ export const FILES = [
       'Secrets',
     ],
   },
+  { file: 'messages', title: 'Messages', sections: ['Splitting a queued message'] },
   { file: 'patches', title: 'Patches', sections: ['Patches', 'The Convex panel'] },
   { file: 'trust', title: "Trusting a repo's patches and a folder's hooks", sections: ["Trusting a repo's patches", "Trusting a folder's Claude Code hooks"] },
   { file: 'panels', title: 'Highlights, panels and connectors', sections: ['Highlights', 'Worktrees', 'Showing panels', 'The Browser panel', 'Pull requests', 'Connectors'] },

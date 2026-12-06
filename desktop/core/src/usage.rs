@@ -190,7 +190,7 @@ pub struct AccountSpend {
     pub hours: Vec<SpendHour>,
 }
 
-/// `UsageStats` (docs/protocol/panels.md, "Usage history"): what the runner has
+/// `UsageStats` (docs/protocol/settings.md, "Usage history"): what the runner has
 /// kept about each login's spending, for the panel's numbers and charts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {

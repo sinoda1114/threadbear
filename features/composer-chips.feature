@@ -60,7 +60,7 @@ Feature: The chips under the message box
 
   # Personal is Codex first, Claude second. A Claude thread switching to it
   # opens Codex's models, not the thread's own provider's.
-  @composer.modelpicker @swift-pending
+  @composer.modelpicker
   Scenario: Switching to a pool opens its first provider
     When I open the model picker
     And I click "Pool: Personal" in the model picker

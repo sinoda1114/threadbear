@@ -115,7 +115,7 @@ export type ArchiveUpdateState = {
   pushed?: Record<string, string>; // host: "ok" or what went wrong
 };
 
-// docs/protocol.md, "Searching Agent Archive". The archive's command makes
+// docs/protocol/threads.md, "Searching Agent Archive". The archive's command makes
 // these; only what the app needs to find is checked, the rest passed on.
 export type ArchiveHit = {
   threadId: string;
@@ -619,7 +619,7 @@ export class AgentArchive {
     }
   }
 
-  // The sidebar's search of the archive (docs/protocol.md, "Searching Agent
+  // The sidebar's search of the archive (docs/protocol/threads.md, "Searching Agent
   // Archive"): one hit per archived session, best first.
   async search(query: string, limit = 20): Promise<ArchiveSearch> {
     const off = this.off();
@@ -669,7 +669,7 @@ export class AgentArchive {
 
 type Params = Record<string, unknown>;
 
-// archive.search and archive.read (docs/protocol.md, "Searching Agent Archive").
+// archive.search and archive.read (docs/protocol/threads.md, "Searching Agent Archive").
 export function archiveMethods(a: Pick<AgentArchive, 'search' | 'read'>): Record<string, (p: Params) => unknown> {
   const str = (p: Params, k: string) => {
     const v = p[k];

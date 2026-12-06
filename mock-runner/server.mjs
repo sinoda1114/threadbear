@@ -203,7 +203,7 @@ if (process.env.TB_MOCK_GROK_OUT) {
 if (process.env.TB_MOCK_SIGN_INS) {
   accounts = accounts.map((a) => (a.id === 'claude-4' ? { ...a, signedOut: true } : a.id === 'claude-3' ? { ...a, loginEndsAt: hoursFromNow(50) } : a.provider === 'claude' ? { ...a, loginEndsAt: hoursFromNow(24 * 20) } : a));
 }
-// usage.stats (docs/protocol/panels.md, "Usage history"), made up but steady: the
+// usage.stats (docs/protocol/settings.md, "Usage history"), made up but steady: the
 // same seed every time, so screenshots only change when the code does.
 // Each login works the hours of a day (busier in the afternoon, quiet at
 // night), at its own pace; its weekly and 5-hour readings go down with its

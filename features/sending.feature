@@ -249,7 +249,7 @@ Feature: Sending a message
     And the reply streams in and the thread goes back to idle
 
   # The Swift app is frozen before queued-message actions.
-  @transcript.pending @swift-pending
+  @transcript.pending
   Scenario: A queued message can be split into a thread of its own
     Given the runner holds each message 4 seconds before its turn starts
     When I open the thread "Morning brief"

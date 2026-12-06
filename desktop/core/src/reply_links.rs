@@ -548,7 +548,7 @@ pub fn host(url: &str) -> Option<String> {
 
 // ------------------------------------------------------ links into the thread
 
-/// A link back into the thread (docs/protocol.md, "Links into the thread"):
+/// A link back into the thread (docs/protocol/needs-you.md, "Links into the thread"):
 /// `work:<words>` quotes a step of the turn's working, `thread:<id>` is
 /// another thread, `review:<id>` a design review, and `button:<id>` a reply
 /// button (reply_buttons.rs), which its pill presses rather than a click.
