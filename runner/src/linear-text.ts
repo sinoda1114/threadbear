@@ -819,7 +819,7 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   const codeSent = new Set<string>();
   if (code.includes(1)) {
     const mask = code;
-    const used = new Set(head);
+    const taken = new Set(head);
     const sent = new Map<string, number>();
     const chars = head.split('');
     let next = 0xe100, ok = true;
@@ -827,7 +827,7 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
       if (!mask[i]) continue;
       let s = sent.get(chars[i]!);
       if (s === undefined) {
-        while (next <= 0xf8ff && used.has(String.fromCharCode(next))) next++;
+        while (next <= 0xf8ff && taken.has(String.fromCharCode(next))) next++;
         if (next > 0xf8ff) { ok = false; break; }
         s = next;
         sent.set(chars[i]!, s);
@@ -1036,7 +1036,10 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   // mask check refuses keeps the plain cut instead, and there the two
   // can differ (the others get the same words flattened and masked).
   // No `inside` means the code spans can't be judged — leave the row
-  // as written for sync to flatten with its wider window.
+  // as written for sync to flatten with its wider window. `closed` can
+  // carry marks the cut appended past the row's own end, but those sit
+  // past the prefix the two share — no link marks live there, so the
+  // overlap still judges true.
   const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
   const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
   return { excerpt };

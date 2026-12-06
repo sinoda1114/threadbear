@@ -141,6 +141,19 @@ function redactPemBlocks(text: string): string {
   return from === 0 ? text : out + text.slice(from);
 }
 
+// A bare value's tail can match the assignment rule again (`a:a:a:...`),
+// so its rescans are counted: each level is one full pass over the rest,
+// and an unbounded chain ran quadratic (4 Dec rules all stay linear).
+let bareValueDepth = 0;
+function rescanBare(value: string): string {
+  bareValueDepth++;
+  try {
+    return redactSecrets(value, true).text;
+  } finally {
+    bareValueDepth--;
+  }
+}
+
 const secretRules: SecretRule[] = [
   // Version 1 rules. They stay first and unchanged so text they already
   // redacted keeps the archived content hash.
@@ -271,14 +284,17 @@ const secretRules: SecretRule[] = [
       const [doubleQuoted, singleQuoted, escapedQuoted, bare] = values;
       const value = doubleQuoted ?? singleQuoted ?? escapedQuoted ?? bare ?? "";
       if (!nameHoldsSecret(name) || refersToSecret(value, bare === undefined)) {
-        // Not a secret's name, but a quoted value may hold one of its own
-        // (options="user=alice password=..."): taking the whole match left
-        // it unread. Each level down needs a different kind of quote, so it
-        // goes a few levels at most and stays linear.
-        if (bare !== undefined) return match;
-        const inner = redactSecrets(value, true).text;
+        // Not a secret's name, but a value may hold one of its own
+        // (options="user=alice password=...", or a bare `note: KEY=...`):
+        // taking the whole match left it unread. Each quoted level down
+        // needs a different kind of quote, so it goes a few levels at
+        // most; a bare value's tail keeps matching this same rule
+        // (`a:a:a:...`), so its rescans get their own bound or a long
+        // chain went quadratic.
+        if (bare !== undefined && bareValueDepth >= 4) return match;
+        const inner = bare === undefined ? redactSecrets(value, true).text : rescanBare(value);
         if (inner === value) return match;
-        const close = escapedQuoted !== undefined ? 2 : 1;
+        const close = bare === undefined ? (escapedQuoted !== undefined ? 2 : 1) : 0;
         return match.slice(0, match.length - close - value.length) + inner + match.slice(match.length - close);
       }
       const redactedValue =

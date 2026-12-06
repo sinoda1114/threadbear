@@ -601,6 +601,13 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     ["opts='password=AbCd0123!xyZ'", "opts='password=[REDACTED]'"],
     ['cfg=\\"password=AbCd0123!xyZ\\"', 'cfg=\\"password=[REDACTED]\\"'],
     ['k="a=\'password=AbCd0123!xyZ\'"', 'k="a=\'password=[REDACTED]\'"'],
+    // A bare value under a harmless name hides one of its own too — a
+    // `word: "…"` line (the split note's quote) read `thread:` as a name
+    // and left the words after it unread. The closing " gets taken for
+    // part of the value, as it always was.
+    [`note: AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ`, `note: AWS_SECRET_ACCESS_KEY=[REDACTED]`],
+    [`thread: “AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ”`, `thread: “AWS_SECRET_ACCESS_KEY=[REDACTED]`],
+    [`a:a:AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ`, `a:a:AWS_SECRET_ACCESS_KEY=[REDACTED]`],
     // A comma is a password's (RFC 3986), and ":=" an assignment. So a URL
     // a list of @names follows is read as one with a password, as a URL
     // parser reads it: the price of not sending half of one.

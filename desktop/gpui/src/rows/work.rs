@@ -417,6 +417,7 @@ impl ThreadPane {
         let first = {
             let joined = note
                 .split('\n')
+                .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
