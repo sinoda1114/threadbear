@@ -413,33 +413,11 @@ impl ThreadPane {
         note: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A note folds to its first paragraph: a fenced excerpt's own
-        // breaks are single, so its words still come through, while a
-        // note of paragraphs shows its head, as it always did. A blank
-        // line — empty or all blanks, \r included — ends the paragraph.
-        let first = {
-            let mut lines: Vec<&str> = vec![];
-            for line in note.split('\n') {
-                let t = line.trim();
-                if t.is_empty() {
-                    if !lines.is_empty() {
-                        break;
-                    }
-                    continue;
-                }
-                lines.push(t);
-            }
-            if lines.is_empty() {
-                note.to_owned()
-            } else {
-                lines.join(" ")
-            }
-        };
         let line = work_line(
             ("note-line", ix).into(),
             "info.circle",
             style::faint_icon(cx),
-            &vec![(first, style::quiet_text(cx))],
+            &vec![(note_fold_line(note), style::quiet_text(cx))],
             None,
             None,
             None,
@@ -933,6 +911,29 @@ fn clamp_lines(text: &str, count: usize) -> String {
     }
 }
 
+// A note folds to its first paragraph: a fenced excerpt's own breaks
+// are single, so its words still come through, while a note of
+// paragraphs shows its head, as it always did. A blank line — empty or
+// all blanks, \r included — ends the paragraph.
+fn note_fold_line(note: &str) -> String {
+    let mut lines: Vec<&str> = vec![];
+    for line in note.split('\n') {
+        let t = line.trim();
+        if t.is_empty() {
+            if !lines.is_empty() {
+                break;
+            }
+            continue;
+        }
+        lines.push(t);
+    }
+    if lines.is_empty() {
+        note.to_owned()
+    } else {
+        lines.join(" ")
+    }
+}
+
 #[cfg(test)]
 mod gap_tip_tests {
     #[test]
@@ -958,5 +959,27 @@ mod gap_tip_tests {
             "Waited from 2:29 pm to 2:33 pm"
         };
         assert_eq!(super::gap_tip(&gap), expected);
+    }
+
+    #[test]
+    fn note_fold_line_shows_the_first_paragraph() {
+        // A note of paragraphs shows its head, as it always did.
+        assert_eq!(
+            super::note_fold_line("Restarted it.\n\nmsg1\n\nmsg2"),
+            "Restarted it."
+        );
+        // A fenced excerpt's own breaks are single: its words come
+        // through joined on a space.
+        assert_eq!(
+            super::note_fold_line("Sent:\n```\nline a\nline b\n```\ndone"),
+            "Sent: ``` line a line b ``` done"
+        );
+        // A blank line ends the paragraph however it's written — \r,
+        // blanks inside, or leading blanks before the first words.
+        assert_eq!(super::note_fold_line("head\r\n\r\ntail"), "head");
+        assert_eq!(super::note_fold_line("head\n  \n tail"), "head");
+        assert_eq!(super::note_fold_line("\n\n  body"), "body");
+        // A note of only blanks has nothing to fold to.
+        assert_eq!(super::note_fold_line("  \n  "), "  \n  ");
     }
 }

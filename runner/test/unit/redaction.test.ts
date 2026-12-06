@@ -635,6 +635,10 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     const benign = "status: operational-abcdefghijkl";
     const out = scrub(`${"a:".repeat(600)}AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ ${benign}`);
     assert.ok(!out.includes("AbCd0123") && out.endsWith(benign), out.slice(-120));
+    // A long benign bare value (a blob under `note:`, say) still gets
+    // its one scan — only a chain's later levels can run the purse out.
+    const blob = `note: ${"A".repeat(300_000)}`;
+    assert.equal(scrub(blob), blob);
   }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();

@@ -304,8 +304,12 @@ const secretRules: SecretRule[] = [
           while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
           const core = bare.slice(0, end);
           // Fuel out means the chain kept matching past the bound —
-          // over-mask rather than pass a value its tail never read.
-          if (bareValueFuel < core.length) return match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
+          // over-mask rather than pass a value its tail never read. The
+          // purse is full outside a rescan, so a top-level value always
+          // gets its one scan however long it is: one scan is linear,
+          // and masking a long benign value whole loses stored words.
+          if (bareValueFuel < core.length && bareValueFuel < BARE_VALUE_FUEL)
+            return match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
           const inner = rescanBare(core);
           if (inner === core) return match;
           return match.slice(0, match.length - bare.length) + inner + bare.slice(end);
