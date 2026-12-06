@@ -431,9 +431,7 @@ the mirror back as state. The Mac app doesn't use it.
   or that is a move to or from Hibernating or the archive (`isPlaceNote` in
   runner/src/place-notes.ts, the Mac's `is_place_note` list)
   (`role: "note"`, since backend API 78: a thread on another runner changed
-  login and nothing on the Mac said so, 13 Nov 2026). A note row's text
-  sends a markdown link's label, not the markup: the phone, Android and
-  the website draw notes as plain text. `relay:remoteTail` and
+  login and nothing on the Mac said so, 13 Nov 2026). `relay:remoteTail` and
   `relay:remoteMessages` give note rows to a runner that asks with
   `notes: true` (one from before API 78 would draw a note as a tool call),
   which plays them as `system.note` again. `phone:messages` gives them to an

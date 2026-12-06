@@ -37,10 +37,6 @@ function pick(v: View, field: Field): unknown {
       return v.messages.map(({ role, text }) => ({ role, text }));
     case 'pictures':
       return v.messages.map((m) => m.pictures);
-    case 'notes':
-      // Note rows go up as a link's label (sync.ts toMessageDoc); compare
-      // the words either way, so a note going missing on a route still fails.
-      return v.notes.map((n) => n.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'));
     case 'origins':
       return v.messages.map((m) => m.origin ?? null);
     default:

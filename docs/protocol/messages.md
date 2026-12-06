@@ -17,9 +17,9 @@ with invalid params, changing nothing. The request is the user's click in the
 desktop app, not a thread's own call at any access.
 
 The answer is `threads.create`'s: `{ thread, turnId }` for the new thread. The
-source thread gets a `system.note` linking to it; the new thread gets one
-linking back and saying the message had been queued. Both notes carry the
-`split` flag so the runner's sync includes them for the phone, the website and
-other Macs — their note views are plain text, so the markdown links go up as
-their label ("its own thread", the source's title) — and clients that don't
+source thread gets a `system.note` saying the message moved into its own
+thread; the new thread gets one naming where it came from and saying the
+message had been queued. Both notes are plain words — note rows are plain
+text on every surface — and carry the `split` flag so the runner's sync
+includes them for the phone, the website and other Macs. Clients that don't
 know the request still see both notes and the new thread.

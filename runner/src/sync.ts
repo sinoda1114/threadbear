@@ -1690,11 +1690,7 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
-    // Note views on the phone, Android and the website are plain text (an
-    // iPhone parses the markup into a link nowhere can open), so every
-    // note row sends a markdown link's label, the way the Mac reads it;
-    // split notes are the only ones that carry links today.
-    const text = want.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim().slice(0, NOTE_CHARS);
+    const text = want.trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

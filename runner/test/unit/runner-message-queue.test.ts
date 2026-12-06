@@ -49,7 +49,7 @@ test('splitQueued moves one ordinary queued message into a new thread with its p
   assert.ok(h.events(made.thread.id).some((e) => e.type === 'system.note' && e.split === true && e.text.includes('queued behind another turn')));
 });
 
-test('splitQueued drops a bracketed title from the note its link carries', () => {
+test("splitQueued names the source thread in its note as plain words", () => {
   const { h, thread } = running();
   h.runner.mustGet(thread.id).rec.title = 'Deploy [prod] now](oops';
   const queued = h.runner.send(thread.id, 'Split this into its own thread', [], { queue: true });
@@ -57,7 +57,7 @@ test('splitQueued drops a bracketed title from the note its link carries', () =>
   const made = h.runner.splitQueued(thread.id, queued.turnId);
 
   const note = h.events(made.thread.id).find((e) => e.type === 'system.note' && e.split === true);
-  assert.equal(note?.text, `Split from [Deploy prod now(oops](thread:${thread.id}): this message was queued behind another turn there.`);
+  assert.equal(note?.text, 'Split from Deploy [prod] now](oops: this message was queued behind another turn there.');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {
