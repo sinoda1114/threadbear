@@ -6410,16 +6410,18 @@ export class Runner {
     // was really cut (oneLine's own trim doesn't count), and only where
     // cutting there wouldn't split a secret, which the plain cut never
     // did.
-    const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
+    const cut = bounded.length < words.length || bounded.replace(/\s+/g, ' ').length > 4 * 1024 || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
     const stubAt = cut ? linkStubEnd(row) : -1;
     const stubbed = stubAt > 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() + '…' : row;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
-    // Mac's and the phone's note then match this one's.
+    // Mac's and the phone's note then match this one's. A rewrite the
+    // mask check refuses keeps the plain cut instead, and there the two
+    // can differ (the scrubbed version is what the others see).
     const excerpt = safeTransform(stubbed, (s) => linkLabels(s)) || 'Picture';
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made.
-    const title = safeTransform(st.rec.title, (s) => linkLabels(s.replace(/\s+/g, ' '))).trim() || 'the other thread';
+    const title = safeTransform(st.rec.title, (s) => linkLabels(squashed(s))).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };

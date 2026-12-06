@@ -176,12 +176,9 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
   // "[".
   let inCode: ((p: number) => boolean) | undefined;
   if (shape.skipCodeSpans) {
-    const spans = codeSpans(text);
-    let s = 0;
-    inCode = (p) => {
-      while (s < spans.length && spans[s]![1] <= p) s++;
-      return s < spans.length && spans[s]![0] <= p;
-    };
+    const mask = new Uint8Array(text.length);
+    for (const [a, b] of codeSpans(text)) mask.fill(1, a, b);
+    inCode = (p) => mask[p] === 1;
   }
   let brackets: Int32Array | undefined;
   let parens: Int32Array | undefined;
@@ -207,7 +204,15 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
       if (shape.targetAngleBrackets && text[q + 2] === '<') {
         const gt = gtStops(q + 3);
         if (gt > 0 && text[gt + 1] === ')') r = gt + 1;
-      } else r = targetEnd(q + 2);
+      } else {
+        r = targetEnd(q + 2);
+        if (r < 0 && shape.targetNestsParens) {
+          // An unmatched paren can sit inside the link's quoted title —
+          // `[g](x.md "see ( here")` ends at the `)` after the quote.
+          const tm = /^[^\s()'"\\]+[ \t]+["'][^"'\n]*["']\)/.exec(text.slice(q + 2, q + 2 + 4096));
+          if (tm) r = q + 2 + tm[0].length - 1;
+        }
+      }
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
       const rep = replace(text.slice(p + 1, q), text.slice(q + 2, r), p);
@@ -306,18 +311,24 @@ export function cssUrlCaptures(text: string): string[] {
 // A target that is plainly a link's: a `//` scheme, a leading `/`, `#`,
 // `?`, `./`, `../`, or `www.`. Those flatten wherever the "[" sits. Any
 // other whitespace-free target (`docs/guide.md`, `LICENSE`, `a:1`, an
-// empty one) flattens only when the "[" stands alone — start or after a
-// non-word character — so `handlers[0](event)`, `arr[i](n/2)` and
-// `fns[0](config.json)` stay written as the calls they are.
+// empty one) flattens only when the "[" stands alone — start or not
+// right after an ASCII word character — so `handlers[0](event)`,
+// `arr[i](n/2)` and `fns[0](config.json)` stay written as the calls
+// they are.
 const LINK_STRONG = /^([a-z][a-z0-9+.-]*:\/\/|\/|#|\?|\.{1,2}\/|www\.)/i;
 
 // A note row that was cut can end with a link's half-written stub —
 // `[label](` plus its fragment. Its start, or -1. `[…]` inside the
-// label still counts; a `(` inside the target does.
-const LINK_STUB = /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/;
+// label still counts; a `(` inside the target counts too. A stub's "["
+// must stand alone like a whole link's, so the end of `handlers[0](…`
+// isn't one.
+const LINK_STUB = /^\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/;
 export function linkStubEnd(text: string): number {
-  const m = LINK_STUB.exec(text);
-  return m ? m.index : -1;
+  for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
+    if (p > 0 && /[A-Za-z0-9_$]/.test(text[p - 1]!)) continue;
+    if (LINK_STUB.test(text.slice(p))) return p;
+  }
+  return -1;
 }
 
 // Every `[label](target)` link flattened to its label until none are
@@ -330,14 +341,17 @@ export function linkLabels(text: string): string {
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true };
   for (let pass = 0; pass < 64; pass++) {
     const t = replaceLinks(text, shape, (title, target, at) => {
-      // Spaces and <> are marks around the real target, and an optional
-      // title (`guide.md "Guide"`) isn't part of it either.
+      // Spaces and <> are marks around the real target — a wrapped one
+      // can hold spaces — and an optional title (`guide.md "Guide"`)
+      // isn't part of it either. "Lone" asks for an ASCII word
+      // character, so CJK prose can sit next to a link: `詳しくは[x](y)`.
       const t2 = target.trim();
       const wrapped = /^<([\s\S]*)>$/.exec(t2);
       const raw = wrapped ? wrapped[1]! : t2;
-      const tgt = /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
-      const lone = at === 0 || !/[\p{L}\p{N}_]/u.test(text[at - 1]!);
-      return LINK_STRONG.test(tgt) || (lone && (tgt === '' || /^\S+$/.test(tgt))) ? title : null;
+      const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
+      const lone = at === 0 || !/[A-Za-z0-9_$]/.test(text[at - 1]!);
+      const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
+      return LINK_STRONG.test(tgt) || (lone && any) ? title : null;
     });
     if (t === text) return text;
     text = t;

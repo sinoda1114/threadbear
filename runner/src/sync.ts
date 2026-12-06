@@ -1705,7 +1705,7 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const flat = linkLabels(bounded).trim();
     const cut = cutSafely(flat, NOTE_CHARS);
     const stub = cut.length < flat.length || bounded.length < want.length ? linkStubEnd(cut) : -1;
-    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() : cut;
+    const text = stub > 0 ? cut.slice(0, stub).trimEnd() : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {
