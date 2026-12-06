@@ -1419,9 +1419,11 @@ async function dispatch(client, method, p) {
       // left half-written drops its stub — but only where something was
       // cut, so a never-closed link that fits stays as written.
       const bounded = safeSlice(queued.text, 0, 64 * 1024);
-      const squashed = safeSlice(bounded.replace(/\s+/g, ' '), 0, 4 * 1024);
-      const flat = linkLabels(squashed);
-      const row = safeSlice(flat, 0, 80);
+      const one = bounded.replace(/\s+/g, ' ');
+      const squashed = safeSlice(one, 0, 4 * 1024);
+      const flat = linkLabels(squashed, one);
+      // The real runner's excerpt keeps up to LIMITS.previewChars (140).
+      const row = safeSlice(flat, 0, 140);
       const cut = bounded.length < queued.text.length || squashed.length < bounded.replace(/\s+/g, ' ').length || row.length < flat.length;
       const stubAt = cut ? linkStubEnd(row, flat) : -1;
       const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? row + '…' : row;

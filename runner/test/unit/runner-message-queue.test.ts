@@ -112,6 +112,13 @@ test('splitQueued names the source thread in its note as plain words', () => {
   h.runner.splitQueued(thread.id, queuedSpaced.turnId);
   const noteSpaced = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteSpaced?.text, 'Split a queued message into its own thread: “a…”');
+
+  // A message that's all a blank-labelled link keeps its written words
+  // in the excerpt instead of falling to "Picture".
+  const queuedBlank = h.runner.send(thread.id, '[ ](https://x)', [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedBlank.turnId);
+  const noteBlank = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteBlank?.text, 'Split a queued message into its own thread: “[ ](https://x)”');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

@@ -1690,19 +1690,22 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // email (outside, runner/outside.ts), and a queued message's split into
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
-    const want = isNoteForBackend(e) ? scrub(e.text) : '';
+    const want = isNoteForBackend(e) ? e.text : '';
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
     // still carried theirs — goes up as its label. The runner's own
     // shaped notes are already flat, so the same pass leaves them as
     // they stand. The flatten's bound is wide enough that a link's URL
     // doesn't spend the note's room: what only the labels would keep
-    // stays readable. A link a bound or the cut left half-written ends
-    // the row as `[label](` plus its mark — drop the stub when something
-    // was cut; `f[0](x` words left unclosed aren't one, so an uncut row
-    // keeps its ending.
+    // stays readable. The flatten comes before the scrub: taking the
+    // marks out can join pieces that only then read as a secret, and
+    // the scrub after still masks those — flattening after it could not.
+    // A link a bound or the cut left half-written ends the row as
+    // `[label](` plus its mark — drop the stub when something was cut;
+    // `f[0](x` words left unclosed aren't one, so an uncut row keeps
+    // its ending.
     const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
-    const flat = linkLabels(bounded).trim();
+    const flat = scrub(linkLabels(bounded, want)).trim();
     const cut = cutSafely(flat, NOTE_CHARS, '…');
     const wasCut = cut.length < flat.length || bounded.length < want.length;
     // Code spans and escapes are judged on `flat` while it still shares

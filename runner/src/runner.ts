@@ -6396,14 +6396,18 @@ export class Runner {
     // scrub (a refused rewrite gives the old plain cut, which masks as
     // it always did). The transform's own bound keeps long messages
     // under its size gate.
-    const squashed = (s: string): string => {
+    // The excerpt's words, flattened on the whole collapsed line so a
+    // code span that closes past the cut still counts as code.
+    const flatSquashed = (s: string): string => {
       const one = s.replace(/\s+/g, ' ');
-      return one.slice(0, safeEnd(one, 4 * 1024));
+      return linkLabels(one.slice(0, safeEnd(one, 4 * 1024)), one);
     };
     const words = q.text.trimStart();
     const bounded = words.slice(0, safeEnd(words, 64 * 1024));
-    const flattened = safeTransform(bounded, (s) => linkLabels(squashed(s)));
-    const source = flattened || q.text;
+    const flattened = safeTransform(bounded, (s) => flatSquashed(s));
+    // A message that was all a blank-labelled link flattens to nothing —
+    // then the written words are the preview, not a "Picture".
+    const source = flattened.trim() ? flattened : q.text;
     const row = oneLine(source, LIMITS.previewChars);
     // A link the bounds or the cut left half-written ends the excerpt as
     // `[label](` plus its mark: drop the stub — but only where something
@@ -6433,14 +6437,15 @@ export class Runner {
     // half-shown code span still held flattens here, not there — another
     // Mac's and the phone's note then match this one's. A rewrite the
     // mask check refuses keeps the plain cut instead, and there the two
-    // can differ (the scrubbed version is what the others see).
-    const excerpt = safeTransform(closed, (s) => linkLabels(s)) || 'Picture';
+    // can differ (the others get the same words flattened and masked).
+    const flatClosed = safeTransform(closed, (s) => linkLabels(s));
+    const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made. A title that
     // can't take the rewrite still gets its whitespace collapsed when
     // that's safe; only then does it go in as written.
-    const shaped = safeTransform(st.rec.title, (s) => linkLabels(squashed(s)));
-    const title = safeTransform(shaped, (s) => squashed(s)).trim() || 'the other thread';
+    const shaped = safeTransform(st.rec.title, (s) => flatSquashed(s));
+    const title = safeTransform(shaped, (s) => flatSquashed(s)).trim() || 'the other thread';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };
