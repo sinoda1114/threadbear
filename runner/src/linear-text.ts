@@ -160,29 +160,34 @@ function linkTargetEnd(
   from: number,
   skip: ((i: number) => boolean) | undefined,
   seek: { gt: (f: number) => number; dq: (f: number) => number; sq: (f: number) => number; pc: (f: number) => number },
+  fuel?: { left: number },
 ): number {
   let i: number;
   // A seeker's answer that's skipped — escaped, or code — isn't a stop:
   // ask again past it, which the seeker's own forward cursor keeps cheap.
-  const live = (find: (f: number) => number, from: number): number => {
-    let p = find(from);
+  const live = (find: (f: number) => number, at: number): number => {
+    let p = find(at);
     while (p >= 0 && skip?.(p)) p = find(p + 1);
+    if (fuel !== undefined) fuel.left -= Math.max(1, p < 0 ? 8 : p - at);
     return p;
   };
-  if (text[from] === '<') {
-    const gt = live(seek.gt, from + 1);
-    if (gt < 0 || hasLineBreak(text.slice(from, gt))) return -1;
+  let f = from;
+  // "( https://…" — a link's own blanks before its target.
+  while (text[f] === ' ' || text[f] === '\t') f++;
+  if (text[f] === '<') {
+    const gt = live(seek.gt, f + 1);
+    if (gt < 0 || hasLineBreak(text.slice(f, gt))) return -1;
     i = gt + 1;
   } else {
     // A bare target ends at its link's ')' (parens balanced), or at a
     // stop that starts a title or ends the try. Skipped positions —
     // escapes, code — count for neither.
-    i = from;
+    i = f;
     for (let depth = 0; ; i++) {
       const c = text[i];
       // A quote inside the run is just a character — a title only starts
       // after a blank — and a candidate this long is no link anyway.
-      if (c === undefined || i - from > 8 * 1024) return -1;
+      if (c === undefined || i - f > 8 * 1024 || (fuel !== undefined && (fuel.left -= 1) <= 0)) return -1;
       if (skip?.(i)) continue;
       if (c === '(') depth++;
       else if (c === ')') { if (depth === 0) break; depth--; }
@@ -306,14 +311,8 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         pc: seeker(text, (c) => c === ')'),
       }
     : undefined;
-  const linkEnd = (from: number): number => {
-    if (!linkSeek || (shape.fuel !== undefined && shape.fuel.left <= 0)) return -1;
-    const r = linkTargetEnd(text, from, skip, linkSeek);
-    // A parse that fails has spent up to its own scan bound on the way
-    // out — charge it so a page of dead ends can't run the loop dry.
-    if (shape.fuel !== undefined) shape.fuel.left -= r < 0 ? 4 * 1024 : Math.max(1, r - from);
-    return r;
-  };
+  const linkEnd = (from: number): number =>
+    !linkSeek || (shape.fuel !== undefined && shape.fuel.left <= 0) ? -1 : linkTargetEnd(text, from, skip, linkSeek, shape.fuel);
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
@@ -332,7 +331,9 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         // an optional quoted title, then the closing ")". Quotes hide
         // parens a pair table would take for the link's own.
         r = linkEnd(q + 2);
-        if (r < 0) r = targetEnd(q + 2);
+        // Out of fuel the candidate simply isn't a link — falling back
+        // to the pair table would count a quoted title's ')' against it.
+        if (r < 0 && (shape.fuel === undefined || shape.fuel.left > 0)) r = targetEnd(q + 2);
       } else r = targetEnd(q + 2);
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
@@ -462,7 +463,18 @@ export function linkStubEnd(text: string, inside?: string): number {
   const full = (inside ?? text).slice(0, text.length + 8 * 1024);
   const esc = escapedMask(full);
   const code = new Uint8Array(full.length);
-  for (const [a, b] of codeSpans(full)) code.fill(1, a, b);
+  // Runs pair off only in equal lengths; a run left open might close
+  // past what `full` shows, so its tail reads as code for this check —
+  // a `[…](…` inside it keeps its words rather than drop as a stub.
+  {
+    let open = -1, openLen = 0;
+    for (const m of full.matchAll(/`+/g)) {
+      const a = m.index, len = m[0].length;
+      if (openLen === 0) { if (!esc[a]) { open = a; openLen = len; } }
+      else if (len === openLen) { code.fill(1, open, a + len); openLen = 0; }
+    }
+    if (openLen > 0) code.fill(1, open);
+  }
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
     // An escaped or in-code "[" is text, not a stub's start.
     if (esc[p] || code[p]) continue;
@@ -516,11 +528,17 @@ const LINK_LABELS_MAX = 16 * 1024;
 export function linkLabels(text: string, inside?: string): string {
   let head = text.length > LINK_LABELS_MAX ? text.slice(0, LINK_LABELS_MAX) : text;
   const tail = text.slice(head.length);
+  // One purse for every scan the whole call runs: a candidate costs up
+  // to its own bound to rule out, and the passes multiply, so the
+  // failing ones drain a shared allowance rather than re-read the text
+  // a thousand times over. Out of fuel, a candidate just isn't a link.
+  const fuel = { left: 512 * 1024 };
   // A link that opens in the input but only closes in `inside` still
   // gives its label — the flatten's reach stretches to its ')' where the
   // window has it, so a bound that lands inside a URL doesn't read as an
-  // unclosed link's stub.
-  if (!tail && inside && inside.startsWith(head)) {
+  // unclosed link's stub. `inside === head` has nothing past the bound
+  // to reach for.
+  if (!tail && inside && inside !== head && inside.startsWith(head)) {
     const wide = inside.slice(0, Math.min(inside.length, head.length + 8 * 1024));
     const esc = escapedMask(wide);
     const code = new Uint8Array(wide.length);
@@ -528,9 +546,9 @@ export function linkLabels(text: string, inside?: string): string {
     const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
     const seek = { gt: seeker(wide, (c) => c === '>'), dq: seeker(wide, (c) => c === '"'), sq: seeker(wide, (c) => c === "'"), pc: seeker(wide, (c) => c === ')') };
     let reach = head.length;
-    for (let i = wide.indexOf(']('); i >= 0 && i < head.length; i = wide.indexOf('](', i + 1)) {
+    for (let i = wide.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = wide.indexOf('](', i + 1)) {
       if (skip(i)) continue;
-      const end = linkTargetEnd(wide, i + 2, skip, seek);
+      const end = linkTargetEnd(wide, i + 2, skip, seek, fuel);
       if (end > reach) reach = Math.min(end + 1, wide.length);
     }
     if (reach > head.length) head = wide.slice(0, reach);
@@ -574,11 +592,6 @@ export function linkLabels(text: string, inside?: string): string {
     if (ok) work = chars.join('');
   }
   const unCode = (s: string): string => (codeSent.size ? s.replace(/[\uE100-\uF8FF]/g, (c) => (codeSent.has(c) ? codeBack[c.charCodeAt(0) - 0xe100]! : c)) : s);
-  // One purse for every pass the whole call runs: a candidate costs up
-  // to its own bound to rule out, and the passes multiply, so the
-  // failing ones drain a shared allowance rather than re-read the text
-  // a thousand times over. Out of fuel, a candidate just isn't a link.
-  const fuel = { left: 512 * 1024 };
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true, fuel };
   const once = (s: string, judge?: string): string => {
     let cur = s;

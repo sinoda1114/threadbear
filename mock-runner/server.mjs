@@ -1424,12 +1424,13 @@ async function dispatch(client, method, p) {
       // A message that was all a blank-labelled link flattens to
       // nothing — then the written words are the preview, like the real
       // runner's.
-      const src = flat.trim() ? flat : queued.text.trimStart();
+      const src = flat.trim() ? flat : one;
       // The real runner's excerpt keeps up to LIMITS.previewChars (140),
-      // the cut mark inside the bound, not after it.
+      // the cut mark inside the bound, not after it — and a row that
+      // fits once blanks are folded doesn't count as cut.
       const row = safeSlice(src, 0, 140);
-      const cut = bounded.length < queued.text.trimStart().length || row.length < src.length;
-      const stubAt = cut ? linkStubEnd(row, src) : -1;
+      const cut = bounded.length < queued.text.trimStart().length || src.replace(/\s+/g, ' ').trim().length > 140;
+      const stubAt = cut ? linkStubEnd(row, src.startsWith(row) ? src : undefined) : -1;
       const withMark = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
       // A cut through a code span closes it, like the real runner's.
       const rowBase = row.endsWith('…') ? row.slice(0, -1) : row;

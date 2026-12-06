@@ -2112,6 +2112,16 @@ test("a queued message's split notes go up as note rows", () => {
   // `arr[i](n/2.0)` isn't either.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 52, ts: at, threadId: 't', text: 'See[guide](docs/guide.md) here', login: true } as never), { threadId: 't', seq: 52, role: 'note', text: 'See guide here', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 55, ts: at, threadId: 't', text: 'Fix arr[i](n/2.0) now', login: true } as never), { threadId: 't', seq: 55, role: 'note', text: 'Fix arr[i](n/2.0) now', at });
+  // A link's own blanks before its target, and a title holding a paren,
+  // still flatten — the markup doesn't reach the row as written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 56, ts: at, threadId: 't', text: 'See [g]( https://x "Draft (copy" ) here', login: true } as never), { threadId: 't', seq: 56, role: 'note', text: 'See g here', at });
+  // A code span that only closes past the bound still reads as code:
+  // its half-written link isn't a stub, so the visible code words stay.
+  {
+    const row57 = '`' + 'x'.repeat(400) + '[y](https://z' + 'x'.repeat(4500) + '` end';
+    const doc57 = toMessageDoc('t', { type: 'system.note', seq: 57, ts: at, threadId: 't', text: row57, login: true } as never);
+    assert.ok(doc57 && doc57.text.includes('[y](https://z'));
+  }
   // A link that opens inside the bound but closes inside `inside` still
   // gives its label — the URL doesn't eat the row as a stub would (the
   // words after its ")" sit past the bound, so the mark says so).
