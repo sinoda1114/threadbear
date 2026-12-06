@@ -321,8 +321,9 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    // The split leaves a note in each thread as plain words; note rows are
-    // plain text on every surface, so all three routes read the same text.
+    // The split's note on the source thread goes up as plain words, so
+    // all three routes read the same text (the new thread's own note is
+    // outside this view; sync.test.ts covers its row).
     name: 'a queued message split out into its own thread',
     shows: ['Split a queued message into its own thread'],
     play: (p) => {

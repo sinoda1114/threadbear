@@ -6459,10 +6459,12 @@ export class Runner {
     // The record is already on disk; markDirty sends its new summary.
     this.markDirty(st);
     // Both notes are plain words: every app's note row is plain text, so a
-    // markdown link would show its markup rather than open anywhere.
+    // markdown link would show its markup rather than open anywhere — the
+    // title goes in with its links flattened to the label.
     this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: `Split from ${st.rec.title.trim().replace(/\s+/g, ' ') || 'the other thread'}: this message was queued behind another turn there.`, split: true }, made.turnId);
+    const title = st.rec.title.replace(/\s+/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim() || 'the other thread';
+    this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

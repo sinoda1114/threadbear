@@ -1690,13 +1690,14 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
-    // Split notes written before they went out as plain words kept their
+    // Split notes logged before they went out as plain words kept their
     // thread link right inside one of these two sentences; a history
-    // backfill would send the markup, so a note that still is one flattens
-    // to the link's label. Anything else goes up as written — a new note's
-    // words may hold markdown shapes that aren't the logged form.
-    const legacySplitNote = /^Split a queued message into \[its own thread\]\(thread:[^)]+\)|^Split from \[[^\]]+\]\(thread:[^)]+\)/;
-    const text = (e.split && legacySplitNote.test(want) ? want.replace(/\[([^\]]+)\]\(thread:[^)]*\)/g, '$1') : want).trim().slice(0, NOTE_CHARS);
+    // backfill would send the markup, so a note that still leads with one
+    // of them gets the link's label. Anything else goes up as written —
+    // new notes hold no links, so they can't look like the logged form.
+    const text = (e.split ? want
+      .replace(/^Split a queued message into \[its own thread\]\(thread:[^)]+\)/, 'Split a queued message into its own thread')
+      .replace(/^Split from \[([^\]]+)\]\(thread:[^)]+\)/, 'Split from $1') : want).trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

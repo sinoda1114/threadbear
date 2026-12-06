@@ -58,6 +58,12 @@ test('splitQueued names the source thread in its note as plain words', () => {
 
   const note = h.events(made.thread.id).find((e) => e.type === 'system.note' && e.split === true);
   assert.equal(note?.text, 'Split from Deploy [prod] now](oops: this message was queued behind another turn there.');
+
+  h.runner.mustGet(thread.id).rec.title = 'See [this](thread:t9) now';
+  const queuedToo = h.runner.send(thread.id, 'Split this too', [], { queue: true });
+  const madeToo = h.runner.splitQueued(thread.id, queuedToo.turnId);
+  const noteToo = h.events(madeToo.thread.id).find((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteToo?.text, 'Split from See this now: this message was queued behind another turn there.');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {
