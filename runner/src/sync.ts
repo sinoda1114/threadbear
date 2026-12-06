@@ -1668,11 +1668,6 @@ type BackendNote = Extract<EventBody, { type: 'system.note' }>;
 export const isNoteForBackend = (e: Pick<BackendNote, 'login' | 'folder' | 'savedMessage' | 'boxLost' | 'outside' | 'split'> & { text?: string }): boolean =>
   Boolean(e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split) || isPlaceNote(e.text ?? '');
 
-// The two sentences the split notes carried while they still held their
-// thread link (runner.ts emit before Dec 2026), matched at the start so a
-// new plain-words note can't be taken for one.
-const LEGACY_SPLIT_NOTE = /^Split a queued message into \[its own thread\]\(thread:[^)]+\)|^Split from \[[^\]]+\]\(thread:[^)]+\)/;
-
 // A persisted user.message or assistant.text as a message row; anything
 // else is undefined.
 // Scrubbed before it's cut, the one place a value could be split in two and
@@ -1696,13 +1691,10 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // its own thread (split, runner.ts splitQueued), so the phone and other
     // Macs show it.
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
-    // Split notes logged before they went out as plain words kept their
-    // thread link right inside one of these two sentences; a history
-    // backfill would send the markup, so a note that still leads with one
-    // of them flattens every link it holds. Anything else goes up as
-    // written — new notes hold no links, so they can't look like the
-    // logged form.
-    const text = (e.split && LEGACY_SPLIT_NOTE.test(want) ? linkLabels(want) : want).trim().slice(0, NOTE_CHARS);
+    // Note rows are plain text on every surface, so any link the words
+    // hold — a title that kept one, a note logged while the split notes
+    // still carried theirs — goes up as its label.
+    const text = linkLabels(want).trim().slice(0, NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

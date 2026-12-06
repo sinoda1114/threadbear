@@ -216,6 +216,12 @@ export function cssUrlCaptures(text: string): string[] {
   return out;
 }
 
+// A link target that means one: a scheme (`thread:`, `https:`), a path
+// or an anchor. Without one, `[x](y)` is words that happen to hold the
+// marks — `handlers[0](event)` — and stays as written. An empty target
+// counts: `[]()` is a link.
+const LINK_TARGET = /^([a-z][a-z0-9+.-]*:|\/|#|\.)/i;
+
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included. For text that must hold no markdown links
 // at all, like a note's plain words. Each nesting level is another
@@ -224,7 +230,7 @@ export function cssUrlCaptures(text: string): string[] {
 export function linkLabels(text: string): string {
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0 };
   for (;;) {
-    const t = replaceLinks(text, shape, (title) => title);
+    const t = replaceLinks(text, shape, (title, target) => (target === '' || LINK_TARGET.test(target) ? title : `[${title}](${target})`));
     if (t === text) return text;
     text = t;
   }

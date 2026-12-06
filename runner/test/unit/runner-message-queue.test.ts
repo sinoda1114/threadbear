@@ -72,6 +72,19 @@ test('splitQueued names the source thread in its note as plain words', () => {
   const madeNested = h.runner.splitQueued(thread.id, queuedNested.turnId);
   const noteNested = h.events(madeNested.thread.id).find((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteNested?.text, 'Split from a: this message was queued behind another turn there.');
+
+  // Words that only hold the marks — no real link target — stay as written.
+  h.runner.mustGet(thread.id).rec.title = 'call handlers[0](event)';
+  const queuedWords = h.runner.send(thread.id, 'And this', [], { queue: true });
+  const madeWords = h.runner.splitQueued(thread.id, queuedWords.turnId);
+  const noteWords = h.events(madeWords.thread.id).find((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteWords?.text, 'Split from call handlers[0](event): this message was queued behind another turn there.');
+
+  // A link that crosses the excerpt's cut still resolves to its label.
+  const queuedLong = h.runner.send(thread.id, `${'a'.repeat(130)} [link](https://example.com/${'b'.repeat(50)})`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedLong.turnId);
+  const noteLong = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteLong?.text, `Split a queued message into its own thread: “${'a'.repeat(130)} link”`);
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

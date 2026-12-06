@@ -1997,16 +1997,19 @@ test("a queued message's split notes go up as note rows", () => {
   const target = "Split from first: this message was queued behind another turn there.";
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text: source, split: true } as never), { threadId: 't', seq: 4, role: 'note', text: source, at });
   assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
-  // A note logged before they were plain words still flattens on the way
-  // up, every link it holds included.
+  // Every synced note flattens its links, every link it holds included —
+  // a note logged while the split notes still carried theirs, and any
+  // other note whose title or name kept one (a split-only match would
+  // have let those through, codex review 6 Dec).
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 6, ts: at, threadId: 't', text: 'Split a queued message into [its own thread](thread:t2): “Do [that](https://x) next”', split: true } as never), { threadId: 't', seq: 6, role: 'note', text: 'Split a queued message into its own thread: “Do that next”', at });
   assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 2, ts: at, threadId: 't2', text: 'Split from [first](thread:t): this message was queued behind another turn there.', split: true } as never), { threadId: 't2', seq: 2, role: 'note', text: target, at });
-  // A new note whose title happens to hold a markdown shape goes up as
-  // written: only the old form's exact sentences flatten.
   const markdownTitle = 'Split from Check [the PR](https://github.com/x/y/pull/9) first: this message was queued behind another turn there.';
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 3, ts: at, threadId: 't2', text: markdownTitle, split: true } as never), { threadId: 't2', seq: 3, role: 'note', text: markdownTitle, at });
+  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 3, ts: at, threadId: 't2', text: markdownTitle, split: true } as never), { threadId: 't2', seq: 3, role: 'note', text: 'Split from Check the PR first: this message was queued behind another turn there.', at });
   const threadLinkTitle = 'Split from Review [other](thread:abc) today: this message was queued behind another turn there.';
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 5, ts: at, threadId: 't2', text: threadLinkTitle, split: true } as never), { threadId: 't2', seq: 5, role: 'note', text: threadLinkTitle, at });
+  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 5, ts: at, threadId: 't2', text: threadLinkTitle, split: true } as never), { threadId: 't2', seq: 5, role: 'note', text: 'Split from Review other today: this message was queued behind another turn there.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 7, ts: at, threadId: 't', text: 'Moved to [alex](thread:x): the 5-hour limit hit.', login: true } as never), { threadId: 't', seq: 7, role: 'note', text: 'Moved to alex: the 5-hour limit hit.', at });
+  // Words that only hold the marks — no real target — stay as written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 8, ts: at, threadId: 't', text: 'Back in; see handlers[0](event) for it.', login: true } as never), { threadId: 't', seq: 8, role: 'note', text: 'Back in; see handlers[0](event) for it.', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

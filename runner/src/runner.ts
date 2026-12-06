@@ -117,7 +117,7 @@ import {
   type Screenshot,
   webPage,
 } from './patches.ts';
-import { cutSafely } from './safe-cut.ts';
+import { cutSafely, safeEnd, safeTransform } from './safe-cut.ts';
 import { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART } from './runner/timings.ts';
 export { DRAIN_AGENT_MS, DRAIN_BACKGROUND_MS, DRAIN_CHECK_MS, DRAIN_MAX_OLD_MS, DRAIN_SETTLE_MS, FOLDER_CACHE_MS, HOOK_TELL_CHARS, HOOK_TELL_LIMIT, LIVE_POLL_MS, LIVE_SHARE_MS, NO_WAKE_TIME, PATCHES_TTL_MS, SAVE_RETRY_MS, UNTIL_RESTART };
 import { CARRY_ON_BACK, CARRY_ON_MOVED, CARRY_ON_NETWORK, CARRY_ON_RESTART, CARRY_ON_SIGNED_OUT, CARRY_ON_TOKEN, NET_CARRY_ON_MAX, NET_PROBE_FIRST_MS, NET_PROBE_MAX_MS, NET_WAIT_MAX_MS, STOPPED_CARRY_ON_MAX_AGE_MS, STOPPED_WORK_WAKES, STOPPED_WORK_WAKE_MAX_AGE_MS, UNREAD_SHELLS_WAKE, WROTE_INSTEAD, isCarryOn, isUnreadShellsNudge, stoppedWorkMessage, unreadShellsMessage } from './runner/carry-on.ts';
@@ -6389,7 +6389,10 @@ export class Runner {
       && !q.editOf
       && !sentByAgent(q.text);
     if (!ordinary) throw new RpcError(ErrorCode.badParams, 'Only an ordinary user message can be split into another thread.');
-    const excerpt = oneLine(q.text, LIMITS.previewChars) || 'Picture';
+    // Links flatten before the preview cut so one that crosses it still
+    // resolves to its label; safeEnd keeps the bound out of a secret,
+    // safeTransform keeps the flatten from hiding one from the scrub.
+    const excerpt = oneLine(safeTransform(q.text.slice(0, safeEnd(q.text, 4 * 1024)), linkLabels), LIMITS.previewChars) || 'Picture';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };
@@ -6462,9 +6465,9 @@ export class Runner {
     // Both notes are plain words: every app's note row is plain text, so a
     // markdown link would show its markup rather than open anywhere — the
     // title and the excerpt go in with their links flattened to the label.
-    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${linkLabels(excerpt)}”`, split: true });
+    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
     this.kickQueue(split);
-    const title = linkLabels(st.rec.title.replace(/\s+/g, ' ')).trim() || 'the other thread';
+    const title = safeTransform(st.rec.title.replace(/\s+/g, ' '), linkLabels).trim() || 'the other thread';
     this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }

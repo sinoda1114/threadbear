@@ -1412,9 +1412,9 @@ async function dispatch(client, method, p) {
         effort: t.summary.effort,
         permissionMode: t.summary.permissionMode,
       });
-      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into [its own thread](thread:${made.thread.id}): “${safeSlice(queued.text, 0, 80)}”` });
+      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${safeSlice(queued.text, 0, 80)}”`, split: true });
       const sourceTitle = t.summary.title;
-      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from [${sourceTitle}](thread:${t.summary.id}): this message was queued behind another turn there.` }, made.turnId), 30);
+      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true }, made.turnId), 30);
       return made;
     }
     case 'threads.edit': {
