@@ -278,8 +278,16 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
   }
   const spans: Array<[number, number]> = [];
   for (let k = 0; k < starts.length; k++) {
-    if (esc[starts[k]!]) continue; // escaped runs can close, never open
-    const list = byLen.get(ends[k]! - starts[k]!)!;
+    // An escaped first char isn't the opener's — the run's tail can
+    // still open, one shorter (`\` + `` opens a one-run span). Only
+    // the first char can be escaped; inside a run every other char is
+    // a backtick. The run still closes at its full length — inside a
+    // span a backslash is a letter.
+    const openAt = starts[k]! + (esc[starts[k]!] ? 1 : 0);
+    const openLen = ends[k]! - openAt;
+    if (openLen === 0) continue;
+    const list = byLen.get(openLen);
+    if (!list) continue;
     // The next run of the same length is this one's closer — a binary
     // search finds it in the list these runs already sit in.
     let lo = 0, hi = list.length;
@@ -288,7 +296,7 @@ export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[n
       if (list[mid]! <= k) lo = mid + 1; else hi = mid;
     }
     if (lo < list.length) {
-      spans.push([starts[k]!, ends[list[lo]!]!]);
+      spans.push([openAt, ends[list[lo]!]!]);
       k = list[lo]!; // everything to the closer is inside the span
     }
   }
@@ -490,20 +498,19 @@ export function linkStubEnd(text: string, inside?: string): number {
   const full = (inside ?? text).slice(0, text.length + 8 * 1024);
   const esc = escapedMask(full);
   const code = new Uint8Array(full.length);
-  // Runs pair off only in equal lengths. A run left open might close
-  // past what `full` shows, so when `full` is a cut of a longer
-  // `inside` its tail reads as code for this check — a `[…](…` inside
-  // keeps its words rather than drop as a stub. When `full` is all of
-  // it there's no closer to wait for and the run is plain text, the
-  // same call the flatten makes.
-  {
-    let open = -1, openLen = 0;
+  // The spans are the same pairing the flatten makes — an unmatched
+  // run doesn't stop later ones of another length pairing off. A run
+  // left unmatched might still close past what `full` shows, so when
+  // `full` is a cut of a longer `inside`, from the first unmatched run
+  // on the tail reads as code for this check — a `[…](…` inside keeps
+  // its words rather than drop as a stub. When `full` is all of it
+  // there's no closer to wait for and the run is plain text.
+  for (const [a, b] of codeSpans(full)) code.fill(1, a, b);
+  if ((inside ?? text).length > full.length) {
     for (const m of full.matchAll(/`+/g)) {
-      const a = m.index, len = m[0].length;
-      if (openLen === 0) { if (!esc[a]) { open = a; openLen = len; } }
-      else if (len === openLen) { code.fill(1, open, a + len); openLen = 0; }
+      if (esc[m.index]) continue;
+      if (!code[m.index]) { code.fill(1, m.index); break; }
     }
-    if (openLen > 0 && (inside ?? text).length > full.length) code.fill(1, open);
   }
   for (let p = text.indexOf('['); p >= 0; p = text.indexOf('[', p + 1)) {
     // An escaped or in-code "[" is text, not a stub's start.
@@ -627,40 +634,38 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   // it opens before the candidate's own "["), then their runs sit out
   // the real pairing — the title's run can't hide the link or keep the
   // real code after it from closing.
-  const cover = new Int32Array(judged.length).fill(-1);
-  for (const [a, b] of codeSpans(judged)) cover.fill(a, a, Math.min(b, judged.length));
-  // The links' own spans, as a depth table to mark.
-  const linkDepth = new Int32Array(judged.length + 1);
-  if (fuel.left > 0) {
-    const escOnly = (p: number): boolean => esc[p] === 1;
-    const escBrackets = pairMatch(judged, '[', ']', escOnly);
-    const seek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
+  // A link that sits inside another's fake span only shows once that
+  // span's marks are exempted — so the scan runs to a fixed point:
+  // each round exempts the runs inside the links found so far, and a
+  // round that finds none is the last.
+  const inLink = new Uint8Array(judged.length);
+  const escOnly = (p: number): boolean => esc[p] === 1;
+  const escBrackets = pairMatch(judged, '[', ']', escOnly);
+  const preSeek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
+  const cover = new Int32Array(judged.length);
+  for (let rounds = 0; rounds < 8 && fuel.left > 0; rounds++) {
+    cover.fill(-1);
+    for (const [a, b] of codeSpans(judged, (p) => inLink[p] === 1)) cover.fill(a, a, Math.min(b, judged.length));
+    let found = 0;
     for (let i = judged.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = judged.indexOf('](', i + 1)) {
+      if (inLink[i]) continue;
       const open = escBrackets[i];
-      // A "[" inside a first-pass span is code's own — or sits inside a
-      // span a title's backtick opened, which the pairing pass settles.
-      // And a "](" inside one isn't a candidate's marks either: inside
-      // real code it's no link's, and inside a label's own code run the
-      // "]" doesn't close the label.
-      if (open < 0 || cover[open]! >= 0 || cover[i]! >= 0) continue;
+      // A "[" inside a current span is code's own — or sits inside a
+      // span a later round settles. And a "](" inside one isn't a
+      // candidate's marks either: inside real code it's no link's, and
+      // inside a label's own code run the "]" doesn't close the label.
+      if (open < 0 || inLink[open] || cover[open]! >= 0 || cover[i]! >= 0) continue;
       const own = (p: number): boolean => esc[p] === 1 || (cover[p]! >= 0 && cover[p]! < open);
-      const end = linkTargetEnd(judged, i + 2, own, seek, fuel);
+      const end = linkTargetEnd(judged, i + 2, own, preSeek, fuel);
       // Judging reads the label too — nested labels re-read their
       // share of it per candidate, so it spends from the purse.
       fuel.left -= i - open;
       if (end >= 0 && judgeLink(judged, judged.slice(open + 1, i), judged.slice(i + 2, end), open, false) !== null) {
-        linkDepth[open]!++;
-        linkDepth[end + 1]!--;
+        for (let p = open; p <= end; p++) inLink[p] = 1;
+        found++;
       }
     }
-  }
-  const inLink = new Uint8Array(judged.length);
-  {
-    let depth = 0;
-    for (let p = 0; p < judged.length; p++) {
-      depth += linkDepth[p]!;
-      if (depth > 0) inLink[p] = 1;
-    }
+    if (found === 0) break;
   }
   const code = new Uint8Array(judged.length);
   for (const [a, b] of codeSpans(judged, (p) => inLink[p] === 1)) code.fill(1, a, b);
@@ -690,7 +695,7 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   // `used` says how far into `inside` the flatten reached — borrowed
   // words are read, not cut, so the caller can tell a row kept whole
   // from one a bound left part of.
-  if (used !== undefined) used.n = head.length;
+  if (used !== undefined) used.n = tail.length ? text.length : head.length;
   // Text that already carries the escape sentinels can't park behind
   // them — rare custom-glyph input falls back to unescaping a label as
   // it flattens, whose marks may then re-parse.
@@ -765,8 +770,10 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
 // source and a note's title both go through it, so both judge the same
 // text. linkLabels bounds itself, so no bound is taken here.
 export function flatWords(s: string): string {
-  const one = s.replace(/\s+/g, ' ');
-  return linkLabels(one, one);
+  // The links are judged on the written whitespace — a blank line the
+  // collapse would hide can be the very thing that breaks one — then
+  // the words collapse for the row.
+  return linkLabels(s, s).replace(/\s+/g, ' ');
 }
 
 // The excerpt a split note carries: the words, links flattened on the

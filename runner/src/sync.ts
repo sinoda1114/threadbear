@@ -1733,8 +1733,10 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // A `flat` note's words are the runner's already — stubs there are
     // its own shaping, not this pass's business. Where the flatten left
     // the words untouched the wider masked row still judges code and
-    // escapes, so a span closing past `flat` still counts as code.
-    const stubInside = flat.startsWith(base) ? (masked.startsWith(flat) ? masked : flat) : undefined;
+    // escapes, so a span closing past `flat` still counts as code — and
+    // when the flatten rewrote them, the unconsumed tail of `masked`
+    // still tells whether a closer is out there.
+    const stubInside = flat.startsWith(base) ? (masked.startsWith(flat) ? masked : flat + masked.slice(read)) : undefined;
     const stub = wasCut && !e.flat ? linkStubEnd(cut, stubInside) : -1;
     // A stub at the row's own start still drops to the cut mark, the
     // same as the preview does — and a cut that left no mark gets one
