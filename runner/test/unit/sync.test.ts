@@ -2202,6 +2202,10 @@ test("a queued message's split notes go up as note rows", () => {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 72, ts: at, threadId: 't', text: long, login: true } as never);
     assert.equal(doc?.text.startsWith('Read [label](https://x'), true);
   }
+  // Escaped parens are the target's own characters — neither the depth
+  // count nor the title check counts them as the link's marks.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 73, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\).md "Reference") now', login: true } as never), { threadId: 't', seq: 73, role: 'note', text: 'See guide now', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 74, ts: at, threadId: 't', text: 'See [a](x (title \\(draft)) now', login: true } as never), { threadId: 't', seq: 74, role: 'note', text: 'See a now', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {

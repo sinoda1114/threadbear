@@ -133,6 +133,13 @@ test('splitQueued names the source thread in its note as plain words', () => {
   h.runner.splitQueued(thread.id, queuedBlank.turnId);
   const noteBlank = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteBlank?.text, 'Split a queued message into its own thread: “[ ](https://x)”');
+
+  // A fence keeps its own line breaks in the excerpt — but a blank run
+  // after it still collapses: the edge holds one break, not the run.
+  const queuedFence = h.runner.send(thread.id, '```\nnpm test\n```\n\n\n\nnext thing', [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedFence.turnId);
+  const noteFence = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteFence?.text, 'Split a queued message into its own thread: “\n```\nnpm test\n```\n next thing”');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

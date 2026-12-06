@@ -1730,14 +1730,15 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // the row's positions — the cut mark isn't `flat`'s, so compare
     // without it, and a scrub fallback that rewrites them doesn't match.
     const base = cut.endsWith('…') ? cut.slice(0, -1) : cut;
-    // A `flat` note's words are the runner's already — stubs there are
-    // its own shaping, not this pass's business. Where the flatten left
-    // the words untouched the wider masked row still judges code and
-    // escapes, so a span closing past `flat` still counts as code — and
-    // when the flatten rewrote them, the unconsumed tail of `masked`
-    // still tells whether a closer is out there.
+    // A `flat` note's words are the runner's already, but the check
+    // still runs: this pass's own cut could halve a stub its shaping
+    // kept. Where the flatten left the words untouched the wider masked
+    // row still judges code and escapes, so a span closing past `flat`
+    // still counts as code — and when the flatten rewrote them, the
+    // unconsumed tail of `masked` still tells whether a closer is out
+    // there.
     const stubInside = flat.startsWith(base) ? (masked.startsWith(flat) ? masked : flat + masked.slice(read)) : undefined;
-    const stub = wasCut && !e.flat ? linkStubEnd(cut, stubInside) : -1;
+    const stub = wasCut ? linkStubEnd(cut, stubInside) : -1;
     // A stub at the row's own start still drops to the cut mark, the
     // same as the preview does — and a cut that left no mark gets one
     // inside the bound, so the row never runs a char over the limit.

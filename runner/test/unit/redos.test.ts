@@ -20,7 +20,7 @@ import { mainCheckout } from '../../src/librarian.ts';
 import { markdownImages } from '../../src/share-images.ts';
 import { hasScriptMarks, pageHasScripts } from '../../src/runner/highlights.ts';
 import { namedFiles } from '../../src/review-media.ts';
-import { cssUrlCaptures, cutQueryAndHash, linkLabels } from '../../src/linear-text.ts';
+import { cssUrlCaptures, cutQueryAndHash, linkLabels, linkStubEnd } from '../../src/linear-text.ts';
 import { askedLine, cleanTitle, titleFrom } from '../../src/runner.ts';
 
 // Characters the Write tool and editors like to turn into the real thing.
@@ -624,4 +624,13 @@ test('linkLabels stays quick on candidates that keep failing', () => {
   // A link that opens in the input and only closes in `inside` still
   // flattens — the reach stretches to its ")".
   assert.equal(cheap('a link closing inside `inside`', () => linkLabels('[x](https://' + 'y'.repeat(5000) + ') tail', '[x](https://' + 'y'.repeat(5000) + ') tail')), 'x tail');
+});
+
+test('linkStubEnd stays quick on a row of stubs over a wide inside', () => {
+  // Each "[" ran its own scan of the whole inside window — a row of
+  // stubs turned that quadratic. The disproof only reads close in now.
+  const row = '[a]('.repeat(125) + 'z'.repeat(300);
+  const inside = row + 'w'.repeat(20000) + ')';
+  // Only the last "[a](" reads as a stub — the rest close mid-fragment.
+  assert.equal(cheap('a row of stubs over a wide inside', () => linkStubEnd(row, inside)), 496);
 });

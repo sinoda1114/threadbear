@@ -221,7 +221,7 @@ function linkTargetEnd(
     const q = text[j];
     const close = q === '"' ? live(seek.dq, j + 1) : q === "'" ? live(seek.sq, j + 1) : q === '(' ? live(seek.pc, j + 1) : -1;
     // A title can reach across a line break — a blank line can't.
-    if (close > 0 && close - j < 4096 && !/\r?\n[ \t]*\r?\n|[\u2028\u2029]/.test(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
+    if (close > 0 && close - j < 4096 && !/\r?\n[ \t]*\r?\n|[\u2028\u2029]/.test(text.slice(j, close)) && !(q === '(' && hasOpen(text, j + 1, close, skip))) {
       let k = close + 1;
       while (isSpace(text[k])) k++;
       if (text[k] === ')') return k;
@@ -231,6 +231,17 @@ function linkTargetEnd(
   // right after a <…> run's '>' (parens inside <…> are the target's).
   return text[i] === ')' ? i : -1;
 }
+
+// True where a bare "(" shows in the run — an escaped or in-code one
+// is the run's own character, not a nested open.
+const hasOpen = (text: string, from: number, to: number, skip?: (i: number) => boolean): boolean => {
+  for (let p = from; p < to; p++) {
+    if (text[p] === '\\') { p++; continue; }
+    if (skip?.(p)) continue;
+    if (text[p] === '(') return true;
+  }
+  return false;
+};
 
 // For each '(' its ')' and each ')' its '(' — one stack pass, so a
 // question after it is a lookup. -1 where unmatched. A `skip` position
@@ -581,7 +592,11 @@ export function linkStubEnd(text: string, inside?: string): number {
       if (linkTargetEnd(full, frag, stubSkip, stubSeek) >= 0) return p;
       let depth = 0, disproved = false;
       const roomy = /^(?:<|(?:work|thread|review):)/i.test(full.slice(frag, frag + 8));
-      for (let q = frag; q < full.length && !disproved; q++) {
+      // Still open past this stays a half-written link either way — the
+      // proof only matters close in, and a per-stub scan of the whole
+      // window would be quadratic over a row of stubs.
+      const last = Math.min(full.length, frag + 8 * 1024);
+      for (let q = frag; q < last && !disproved; q++) {
         if (stubSkip(q)) continue;
         const c = full[q]!;
         if (c === '(') depth++;
@@ -646,8 +661,12 @@ function judgeLink(src: string, title: string, target: string, at: number, parke
     // marks rather than drop its target for a fake title).
     const t = /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1];
     if (t === undefined) return raw;
+    // Escaped parens are the target's own characters (`docs/Guide\).md`),
+    // not depth — count only the bare ones.
     let d = 0;
-    for (const c of t) {
+    for (let k = 0; k < t.length; k++) {
+      const c = t[k]!;
+      if (c === '\\') { k++; continue; }
       if (c === '(') d++;
       else if (c === ')' && --d < 0) return raw;
     }
@@ -889,9 +908,14 @@ export function squashWords(s: string): string {
   // A fence is a fence only on a line of its own — the break that puts
   // one at a line's edge goes with it, or the collapse would un-fence
   // the code and the next pass would take the "link" inside.
+  // The edge is read off a snapshot — a kept break isn't itself an edge,
+  // or a blank run next to a mark would all stay. A kept "\r" still
+  // keeps the "\n" of its pair: the two are one break.
+  const around = marks.slice();
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
-    if ((c === '\n' || c === '\r') && (marks[i - 1] === 1 || marks[i + 1] === 1)) marks[i] = 1;
+    if ((c === '\n' || c === '\r')
+      && (around[i - 1] === 1 || around[i + 1] === 1 || (c === '\n' && s[i - 1] === '\r' && marks[i - 1] === 1))) marks[i] = 1;
   }
   let out = '', blank = false;
   for (let i = 0; i < s.length; i++) {
