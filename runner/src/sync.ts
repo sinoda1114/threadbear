@@ -1703,7 +1703,7 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // keeps its ending.
     const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
     const flat = linkLabels(bounded).trim();
-    const cut = cutSafely(flat, NOTE_CHARS);
+    const cut = cutSafely(flat, NOTE_CHARS, '…');
     const wasCut = cut.length < flat.length || bounded.length < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
     // the row's positions — a scrub fallback that rewrites them doesn't.
