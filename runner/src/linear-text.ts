@@ -189,7 +189,10 @@ function linkTargetEnd(
   } else {
     // A bare target ends at its link's ')' (parens balanced), or at a
     // stop that starts a title or ends the try. Skipped positions —
-    // escapes, code — count for neither.
+    // escapes, code — count for neither. The apps' own schemes write
+    // blanks inside the parens (`work:npm test`), so their run ends
+    // only at ')' or the try's end.
+    const roomy = /^(?:work|thread|review):/i.test(text.slice(f, f + 8));
     i = f;
     for (let depth = 0; ; i++) {
       const c = text[i];
@@ -199,7 +202,7 @@ function linkTargetEnd(
       if (skip?.(i)) continue;
       if (c === '(') depth++;
       else if (c === ')') { if (depth === 0) break; depth--; }
-      else if (depth === 0 && (c === '\\' || isSpace(c))) break;
+      else if (depth === 0 && (c === '\\' || (!roomy && isSpace(c)))) break;
     }
   }
   // An optional title: whitespace, a line break among it, then a
@@ -351,9 +354,10 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
         // an optional quoted title, then the closing ")". Quotes hide
         // parens a pair table would take for the link's own.
         r = linkEnd(q + 2);
-        // Out of fuel the candidate simply isn't a link — falling back
-        // to the pair table would count a quoted title's ')' against it.
-        if (r < 0 && (shape.fuel === undefined || shape.fuel.left > 0)) { r = targetEnd(q + 2); if (shape.fuel !== undefined && r > 0) shape.fuel.left -= r - q; }
+        // A parse that failed found no link — the pair table's weaker
+        // read would take a quoted title's trailing words for the
+        // link's own marks. Only a caller with no fuel at all asks it.
+        if (r < 0 && shape.fuel === undefined) r = targetEnd(q + 2);
       } else { r = targetEnd(q + 2); if (shape.fuel !== undefined && r > 0) shape.fuel.left -= r - q; }
     }
     if (r >= 0 && text[r] === ')' && r - q - 2 >= shape.targetMin) {
@@ -563,7 +567,9 @@ function judgeLink(src: string, title: string, target: string, at: number, parke
   // A path's last leg carrying a file's `.ext` (`docs/guide.md`) is
   // plainly a link's too — the leg starts with a letter, so a sum's
   // `arr[i](n/2.0)` still isn't, nor `fns[0](x)`.
-  const strong = LINK_STRONG.test(tgt) || /\/[A-Za-z_][^\s/]*\.[^\s/.]{1,8}$/.test(tgt);
+  // A `.ext` last leg counts with its query or anchor off — `guide.md#x`
+  // is the file's link the same way `guide.md` is.
+  const strong = LINK_STRONG.test(tgt) || /\/[A-Za-z_][^\s/]*\.[^\s/.]{1,8}$/.test(tgt.split(/[?#]/, 1)[0]!);
   // A scrub mask like [REDACTED] before "(prod)" is words — but before
   // an unmistakable target the label is the mask's own and the row
   // still gets it.
@@ -625,9 +631,14 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
     const seek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
     for (let i = judged.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = judged.indexOf('](', i + 1)) {
       const open = escBrackets[i];
-      if (open < 0 || (cover[i]! >= 0 && cover[i]! < open)) continue;
+      // A "[" inside a first-pass span is code's own — or sits inside a
+      // span a title's backtick opened, which the pairing pass settles.
+      if (open < 0 || cover[open]! >= 0 || (cover[i]! >= 0 && cover[i]! < open)) continue;
       const own = (p: number): boolean => esc[p] === 1 || (cover[p]! >= 0 && cover[p]! < open);
       const end = linkTargetEnd(judged, i + 2, own, seek, fuel);
+      // Judging reads the label too — nested labels re-read their
+      // share of it per candidate, so it spends from the purse.
+      fuel.left -= i - open;
       if (end >= 0 && judgeLink(judged, judged.slice(open + 1, i), judged.slice(i + 2, end), open, false) !== null) {
         linkDepth[open]!++;
         linkDepth[end + 1]!--;
@@ -730,7 +741,11 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
     // hand back a readable link (`[b](c)`), so run again until the
     // words stop changing and the result is flat wherever it's
     // flattened next; the parked code letters come back only then.
-    const judge = reps === 0 && inside ? inside.slice(0, cur.length + 8 * 1024) : undefined;
+    // Rep 0's first pass is the only one whose positions still line up
+    // with `judged` — that's where its masks (and the code mask links
+    // were exempted from) apply; later passes judge the rewritten text
+    // for themselves.
+    const judge = reps === 0 ? judged : undefined;
     const next = once(cur, judge);
     if (next === cur || ++reps === 16) return unCode(next) + tail;
     cur = next;
@@ -754,9 +769,10 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const words = text.trimStart();
   const bounded = words.slice(0, safeEnd(words, 64 * 1024));
   const flattened = safeTransform(bounded, flatWords);
-  // A message that was all a blank-labelled link flattens to nothing —
-  // then the written words are the preview, not a "Picture".
-  const source = flattened.trim() ? flattened : text;
+  // A bound that cut to nothing — a first unbroken run past 64K — or a
+  // flatten that left only blanks keeps the written words as the
+  // preview, not a "Picture".
+  const source = flattened.trim() ? flattened : words;
   const row = cutSafely(source.replace(/\s+/g, ' ').trim(), limit, '…');
   // A link the bounds or the cut left half-written ends the excerpt as
   // `[label](` plus its mark: drop the stub — but only where something

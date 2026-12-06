@@ -2141,6 +2141,22 @@ test("a queued message's split notes go up as note rows", () => {
   // A line break between the target and a quoted title still reads as
   // one link — markdown allows the break there.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 60, ts: at, threadId: 't', text: 'See [a](https://x\n"Draft (copy") now', login: true } as never), { threadId: 't', seq: 60, role: 'note', text: 'See a now', at });
+  // A label's own inline code is part of the words: the "[" inside it
+  // isn't a fresh link's.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 61, ts: at, threadId: 't', text: 'Read [the `[` example](https://example.com) done', login: true } as never), { threadId: 't', seq: 61, role: 'note', text: 'Read the `[` example done', at });
+  // A mask that writes link marks into a `flat` note still gets them
+  // flattened — `[REDACTED](https://…)` reads as a link.
+  {
+    const mask = (t: string) => t.replace(/sk-[A-Za-z0-9-]+/g, '[REDACTED]');
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 62, ts: at, threadId: 't', text: 'Rotate sk-abc123(https://console.x) now', login: true, flat: true } as never, mask);
+    assert.equal(doc?.text, 'Rotate REDACTED now');
+  }
+  // A glued link whose `.ext` leg carries an anchor is still the file's
+  // link — the anchor doesn't take away the flat.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 63, ts: at, threadId: 't', text: 'Open[guide](docs/guide.md#configuration) now', login: true } as never), { threadId: 't', seq: 63, role: 'note', text: 'Open guide now', at });
+  // A quoted title's words after its close aren't the link's — the
+  // marks stay written rather than eat the sentence.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 64, ts: at, threadId: 't', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', login: true } as never), { threadId: 't', seq: 64, role: 'note', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', at });
   // Taking the marks out before the scrub means a secret the marks
   // kept apart still gets masked — the joined token can't slip through
   // (flatten-then-scrub masks it; scrub-then-flatten would not).
