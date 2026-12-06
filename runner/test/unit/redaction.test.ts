@@ -629,6 +629,13 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     assert.match(chained, /^(a:)+\[REDACTED\]$/, chained.slice(-80));
     assert.ok(!chained.includes("AbCd0123"));
   }
+  // The purse is one chain's, not the call's: a match that empties it
+  // doesn't empty the next one's — siblings still get a full budget.
+  for (const scrub of [scrubText, backend.scrubText]) {
+    const benign = "status: operational-abcdefghijkl";
+    const out = scrub(`${"a:".repeat(600)}AWS_SECRET_ACCESS_KEY=AbCd0123!xyZ ${benign}`);
+    assert.ok(!out.includes("AbCd0123") && out.endsWith(benign), out.slice(-120));
+  }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();
     scrubText(unit.repeat(200_000));

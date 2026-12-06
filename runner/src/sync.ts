@@ -1725,7 +1725,7 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // link's ")" can sit past the bound and still be read whole, and a
     // row it finished isn't a cut one.
     const read = plain ? bounded.length : usage.n;
-    const wasCut = cut.length < flat.length || read < masked.length || win < want.length;
+    const wasCut = cut.length < flat.length || read < masked.trimEnd().length || win < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
     // the row's positions — the cut mark isn't `flat`'s, so compare
     // without it, and a scrub fallback that rewrites them doesn't match.

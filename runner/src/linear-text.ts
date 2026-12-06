@@ -915,14 +915,14 @@ export function squashWords(s: string): string {
   const around = marks.slice();
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
-    if ((c === '\n' || c === '\r')
+    if (isLineBreak(c)
       && (around[i - 1] === 1 || around[i + 1] === 1 || (c === '\n' && s[i - 1] === '\r' && marks[i - 1] === 1))) marks[i] = 1;
   }
   let out = '', blank = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (!isSpace(c)) { out += c; blank = false; continue; }
-    if (marks[i] && (c === '\n' || c === '\r')) { out += c; blank = false; }
+    if (marks[i] && isLineBreak(c)) { out += c; blank = false; }
     else if (!blank) { out += ' '; blank = true; }
   }
   return out;

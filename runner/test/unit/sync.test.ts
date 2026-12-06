@@ -2016,6 +2016,16 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 9, ts: at, threadId: 't', text: 'See [the guide](docs/guide.md) and [it](www.example.com).', login: true } as never), { threadId: 't', seq: 9, role: 'note', text: 'See the guide and it.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 10, ts: at, threadId: 't', text: 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.', login: true } as never), { threadId: 't', seq: 10, role: 'note', text: 'See Mercury now.', at });
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 11, ts: at, threadId: 't', text: 'As [1](note: see above) says, handlers[0](...args) does it.', login: true } as never), { threadId: 't', seq: 11, role: 'note', text: 'As [1](note: see above) says, handlers[0](...args) does it.', at });
+  // A paragraph separator in a label keeps the link marks from reading
+  // as one — squash it to a space and the next pass would take the link
+  // the words never had. It stays a break in the row.
+  for (const sep of ['\u2028', '\u2029']) {
+    const broken = `See [a${sep}b](https://target.example) now.`;
+    assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: broken, split: true } as never), { threadId: 't', seq: 21, role: 'note', text: broken, at });
+  }
+  // Trailing blanks past the bound aren't words left behind — the row
+  // ends whole, without the cut mark.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: `done${' '.repeat(5000)}`, split: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'done', at });
   // A name with an unknown extension, a bracket inside a label, a link
   // inside code: a link shape, real words, and not a link.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 12, ts: at, threadId: 't', text: 'Fix handlers[0](event.target) crash.', login: true } as never), { threadId: 't', seq: 12, role: 'note', text: 'Fix handlers[0](event.target) crash.', at });

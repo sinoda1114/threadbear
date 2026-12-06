@@ -142,16 +142,21 @@ function redactPemBlocks(text: string): string {
 }
 
 // A bare value's tail can match the assignment rule again (`a:a:a:...`),
-// so its rescans draw on a purse: each level spends its length, and an
-// unbounded chain stops instead of running quadratic. Real chains are
-// short — a value's rescan costs one pass over it — so they always finish.
-// The purse refills at a top-level call, never mid-scan (`inside` marks a
-// rescan), so a nested one can't top it up.
+// so a rescan draws on a purse: each level spends its length, and an
+// unbounded chain stops instead of running quadratic. The purse bounds
+// one chain, not the call — a match's rescans spend against the level it
+// came from and hand it back when done, so siblings leave with what they
+// brought. Real chains are short, so they always finish.
 const BARE_VALUE_FUEL = 1 << 18;
 let bareValueFuel = BARE_VALUE_FUEL;
 function rescanBare(value: string): string {
-  bareValueFuel -= value.length;
-  return redactSecrets(value, true).text;
+  const outer = bareValueFuel;
+  bareValueFuel = outer - value.length;
+  try {
+    return redactSecrets(value, true).text;
+  } finally {
+    bareValueFuel = outer;
+  }
 }
 
 const secretRules: SecretRule[] = [
@@ -378,7 +383,6 @@ export function redactSecrets(
   text: string;
   redacted: boolean;
 } {
-  if (!inside) bareValueFuel = BARE_VALUE_FUEL;
   let text = value;
   for (const rule of secretRules) {
     if (inside && rule === cutShort) continue;

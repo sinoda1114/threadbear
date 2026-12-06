@@ -415,22 +415,24 @@ impl ThreadPane {
     ) -> AnyElement {
         // A note folds to its first paragraph: a fenced excerpt's own
         // breaks are single, so its words still come through, while a
-        // note of paragraphs shows its head, as it always did.
+        // note of paragraphs shows its head, as it always did. A blank
+        // line — empty or all blanks, \r included — ends the paragraph.
         let first = {
-            let para = note
-                .split("\n\n")
-                .find(|p| !p.trim().is_empty())
-                .unwrap_or(note);
-            let joined = para
-                .split('\n')
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if joined.is_empty() {
-                para.to_owned()
+            let mut lines: Vec<&str> = vec![];
+            for line in note.split('\n') {
+                let t = line.trim();
+                if t.is_empty() {
+                    if !lines.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                lines.push(t);
+            }
+            if lines.is_empty() {
+                note.to_owned()
             } else {
-                joined
+                lines.join(" ")
             }
         };
         let line = work_line(
