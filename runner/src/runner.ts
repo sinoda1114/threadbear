@@ -6458,9 +6458,9 @@ export class Runner {
     }
     // The record is already on disk; markDirty sends its new summary.
     this.markDirty(st);
-    this.emit(st, { type: 'system.note', text: `Split a queued message into [its own thread](thread:${targetId}): “${excerpt}”` });
+    this.emit(st, { type: 'system.note', text: `Split a queued message into [its own thread](thread:${targetId}): “${excerpt}”`, split: true });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: `Split from [${st.rec.title}](thread:${threadId}): this message was queued behind another turn there.` }, made.turnId);
+    this.emit(split, { type: 'system.note', text: `Split from [${st.rec.title}](thread:${threadId}): this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

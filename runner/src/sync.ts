@@ -1674,10 +1674,12 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
   // also says which model takes over.
   if (e.type === 'system.note') {
     // A move to or from Hibernating or the archive too (place-notes.ts), a
-    // recreated box thread's loss warning (boxLost), and a gone folder's move
-    // to the default one (folder), and careful mode's start and end after an
-    // email (outside, runner/outside.ts), so the phone and other Macs show it.
-    const text = e.login || e.folder || e.savedMessage || e.boxLost || e.outside || isPlaceNote(e.text) ? scrub(e.text).trim().slice(0, NOTE_CHARS) : '';
+    // recreated box thread's loss warning (boxLost), a gone folder's move
+    // to the default one (folder), careful mode's start and end after an
+    // email (outside, runner/outside.ts), and a queued message's split into
+    // its own thread (split, runner.ts splitQueued), so the phone and other
+    // Macs show it.
+    const text = e.login || e.folder || e.savedMessage || e.boxLost || e.outside || e.split || isPlaceNote(e.text) ? scrub(e.text).trim().slice(0, NOTE_CHARS) : '';
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

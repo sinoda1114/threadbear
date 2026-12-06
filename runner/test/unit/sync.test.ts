@@ -1985,6 +1985,18 @@ test("a gone folder's move goes up as a note row, and no other folder note does"
   assert.equal(toMessageDoc('t', { type: 'system.note', seq: 5, ts: at, threadId: 't', text: 'Moved to /x. The session carries on there.' } as never), undefined);
 });
 
+// The split's two notes go up too: the source's link to the new thread and
+// the new thread's link back (docs/protocol/messages.md, "Splitting a queued
+// message"). Without the flag remote clients saw the new thread but never
+// the notes joining it to its source (codex review, 6 Dec).
+test("a queued message's split notes go up as note rows", () => {
+  const at = '2026-12-06T10:00:00.000Z';
+  const source = "Split a queued message into [its own thread](thread:t2): “do the thing”";
+  const target = "Split from [first](thread:t): this message was queued behind another turn there.";
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text: source, split: true } as never), { threadId: 't', seq: 4, role: 'note', text: source, at });
+  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
+});
+
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
   let backend = LOGIN_NOTES_API_VERSION - 1;
   const { h, sync, calls } = setup({ answer: (fn) => (fn === 'sync:heartbeat' ? { apiVersion: backend } : null) });
