@@ -134,6 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
+import { linkLabels } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6460,10 +6461,10 @@ export class Runner {
     this.markDirty(st);
     // Both notes are plain words: every app's note row is plain text, so a
     // markdown link would show its markup rather than open anywhere — the
-    // title goes in with its links flattened to the label.
-    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true });
+    // title and the excerpt go in with their links flattened to the label.
+    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${linkLabels(excerpt)}”`, split: true });
     this.kickQueue(split);
-    const title = st.rec.title.replace(/\s+/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim() || 'the other thread';
+    const title = linkLabels(st.rec.title.replace(/\s+/g, ' ')).trim() || 'the other thread';
     this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }

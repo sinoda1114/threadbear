@@ -60,10 +60,18 @@ test('splitQueued names the source thread in its note as plain words', () => {
   assert.equal(note?.text, 'Split from Deploy [prod] now](oops: this message was queued behind another turn there.');
 
   h.runner.mustGet(thread.id).rec.title = 'See [this](thread:t9) now';
-  const queuedToo = h.runner.send(thread.id, 'Split this too', [], { queue: true });
+  const queuedToo = h.runner.send(thread.id, 'Do [that](https://x) next', [], { queue: true });
   const madeToo = h.runner.splitQueued(thread.id, queuedToo.turnId);
   const noteToo = h.events(madeToo.thread.id).find((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteToo?.text, 'Split from See this now: this message was queued behind another turn there.');
+  const sourceNote = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(sourceNote?.text, 'Split a queued message into its own thread: “Do that next”');
+
+  h.runner.mustGet(thread.id).rec.title = '[[a](thread:c)](thread:d)';
+  const queuedNested = h.runner.send(thread.id, 'Split this as well', [], { queue: true });
+  const madeNested = h.runner.splitQueued(thread.id, queuedNested.turnId);
+  const noteNested = h.events(madeNested.thread.id).find((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteNested?.text, 'Split from a: this message was queued behind another turn there.');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

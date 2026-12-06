@@ -215,3 +215,15 @@ export function cssUrlCaptures(text: string): string[] {
   }
   return out;
 }
+
+// Every `[label](target)` link flattened to its label until none are
+// left, nested ones included. For text that must hold no markdown links
+// at all, like a note's plain words.
+export function linkLabels(text: string): string {
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 1 };
+  for (;;) {
+    const t = replaceLinks(text, shape, (title) => title);
+    if (t === text) return text;
+    text = t;
+  }
+}
