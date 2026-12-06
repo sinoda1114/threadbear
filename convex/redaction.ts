@@ -149,9 +149,16 @@ function redactPemBlocks(text: string): string {
 // brought. Real chains are short, so they always finish.
 const BARE_VALUE_FUEL = 1 << 18;
 let bareValueFuel = BARE_VALUE_FUEL;
+// The call purse bounds what a whole call's rescans can do, so a text of
+// many chains stays linear: each chain still gets its own budget, but
+// their work comes out of one allowance. It refills at a top-level call
+// only — a rescan can't top it up.
+const BARE_CALL_FUEL = BARE_VALUE_FUEL * 8;
+let bareCallFuel = BARE_CALL_FUEL;
 function rescanBare(value: string): string {
   const outer = bareValueFuel;
   bareValueFuel = outer - value.length;
+  bareCallFuel -= value.length;
   try {
     return redactSecrets(value, true).text;
   } finally {
@@ -281,13 +288,21 @@ const secretRules: SecretRule[] = [
   // cross-lab review, 4 Dec; "1Password" stays a word). Those and the name's
   // first letter can't overlap, so a run is tried once: still linear. "=="
   // is a comparison, not an assignment (token===expected); ":=" is one.
-  {
-    pattern:
-      /(?:(["'])([A-Za-z][A-Za-z0-9_.-]{0,80})\1|((?<![A-Za-z0-9_.])(?:[0-9_.]*[_.])?)([A-Za-z][A-Za-z0-9_.-]{0,80}))(\s*(?::=?|=(?!=))\s*)(?:"((?:[^"\\\n]|\\.){12,})"|'([^'\n]{12,})'|\\"([^"\\\n]{12,})\\"|([^\s"'`,;(){}[\]<>\\]{12,}))/g,
-    replace: (match, quote, quotedName, lead, bareName, separator, ...values) => {
+  (text: string): string => {
+    // The match is walked by hand rather than through .replace: a bare
+    // value can end on a secret's name (`a:password:`), which leaves the
+    // name read but its value past the match unread — the walker can
+    // hand that tail back and let the scan try it as a name of its own.
+    const re =
+      /(?:(["'])([A-Za-z][A-Za-z0-9_.-]{0,80})\1|((?<![A-Za-z0-9_.])(?:[0-9_.]*[_.])?)([A-Za-z][A-Za-z0-9_.-]{0,80}))(\s*(?::=?|=(?!=))\s*)(?:"((?:[^"\\\n]|\\.){12,})"|'([^'\n]{12,})'|\\"([^"\\\n]{12,})\\"|([^\s"'`,;(){}[\]<>\\]{12,}))/g;
+    let out = "", from = 0;
+    re.lastIndex = 0;
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+      const [match, quote, quotedName, lead, bareName, separator, ...values] = m;
       const name = quotedName ?? bareName ?? "";
       const [doubleQuoted, singleQuoted, escapedQuoted, bare] = values;
       const value = doubleQuoted ?? singleQuoted ?? escapedQuoted ?? bare ?? "";
+      let emit = match;
       if (!nameHoldsSecret(name) || refersToSecret(value, bare === undefined)) {
         // Not a secret's name, but a value may hold one of its own
         // (options="user=alice password=...", or a bare `note: KEY=...`):
@@ -305,31 +320,59 @@ const secretRules: SecretRule[] = [
           const core = bare.slice(0, end);
           // Fuel out means the chain kept matching past the bound —
           // over-mask rather than pass a value its tail never read. The
-          // purse is full outside a rescan, so a top-level value always
-          // gets its one scan however long it is: one scan is linear,
-          // and masking a long benign value whole loses stored words.
-          if (bareValueFuel < core.length && bareValueFuel < BARE_VALUE_FUEL)
-            return match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
-          const inner = rescanBare(core);
-          if (inner === core) return match;
-          return match.slice(0, match.length - bare.length) + inner + bare.slice(end);
+          // chain purse is full outside a rescan, so a top-level value
+          // always gets its one scan however long it is: one scan is
+          // linear, and masking a long benign value whole loses stored
+          // words. The call purse still bounds the total a call's
+          // rescans do, whichever level runs it out.
+          const fuelOut =
+            (bareValueFuel < core.length && bareValueFuel < BARE_VALUE_FUEL) ||
+            bareCallFuel < core.length;
+          if (!fuelOut) {
+            const inner = rescanBare(core);
+            if (inner !== core)
+              emit = match.slice(0, match.length - bare.length) + inner + bare.slice(end);
+            else {
+              // The value's tail can be a name whose own value sits past
+              // this match (`a:password: <secret>`): hand the tail back
+              // so the scan tries it as a name of its own. Only a
+              // secret's name earns it — a benign `a:` tail would re-try
+              // every level of a chain. The endsWith guard keeps the
+              // anchored scan off long runs with no tail: without a ":"
+              // at the end it backtracks from every position.
+              const tail = core.endsWith(":") ? /[A-Za-z][A-Za-z0-9_.-]*:$/.exec(core) : null;
+              if (tail && nameHoldsSecret(tail[0].slice(0, -1))) {
+                out += text.slice(from, m.index) + match.slice(0, match.length - tail[0].length);
+                from = m.index + match.length - tail[0].length;
+                re.lastIndex = from;
+                continue;
+              }
+            }
+          } else
+            emit = match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
+        } else {
+          const inner = redactSecrets(value, true).text;
+          if (inner !== value) {
+            const close = escapedQuoted !== undefined ? 2 : 1;
+            emit = match.slice(0, match.length - close - value.length) + inner + match.slice(match.length - close);
+          }
         }
-        const inner = redactSecrets(value, true).text;
-        if (inner === value) return match;
-        const close = escapedQuoted !== undefined ? 2 : 1;
-        return match.slice(0, match.length - close - value.length) + inner + match.slice(match.length - close);
+      } else {
+        const redactedValue =
+          doubleQuoted !== undefined
+            ? `"${REDACTED}"`
+            : singleQuoted !== undefined
+              ? `'${REDACTED}'`
+              : escapedQuoted !== undefined
+                ? `\\"${REDACTED}\\"`
+                : REDACTED;
+        const named = quote === undefined ? `${lead ?? ""}${name}` : `${quote}${name}${quote}`;
+        emit = `${named}${separator}${redactedValue}`;
       }
-      const redactedValue =
-        doubleQuoted !== undefined
-          ? `"${REDACTED}"`
-          : singleQuoted !== undefined
-            ? `'${REDACTED}'`
-            : escapedQuoted !== undefined
-              ? `\\"${REDACTED}\\"`
-              : REDACTED;
-      const named = quote === undefined ? `${lead ?? ""}${name}` : `${quote}${name}${quote}`;
-      return `${named}${separator}${redactedValue}`;
-    },
+      out += text.slice(from, m.index) + emit;
+      from = m.index + match.length;
+    }
+    return from === 0 ? text : out + text.slice(from);
   },
 ];
 
@@ -387,6 +430,7 @@ export function redactSecrets(
   text: string;
   redacted: boolean;
 } {
+  if (!inside) bareCallFuel = BARE_CALL_FUEL;
   let text = value;
   for (const rule of secretRules) {
     if (inside && rule === cutShort) continue;

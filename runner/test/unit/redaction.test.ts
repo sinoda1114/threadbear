@@ -639,6 +639,12 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     // its one scan — only a chain's later levels can run the purse out.
     const blob = `note: ${"A".repeat(300_000)}`;
     assert.equal(scrub(blob), blob);
+    // A value ending on a secret's name reads the name but not the value
+    // past the match — the tail goes back to the scan, which takes the
+    // name for its own. A benign tail stays.
+    assert.equal(scrub("thread: “a:password: AbCd0123!xyZ"), "thread: “a:password: [REDACTED]");
+    assert.equal(scrub("note: x:token: abcdefghijklmnop"), "note: x:token: [REDACTED]");
+    assert.equal(scrub("note: x:status: abcdefghijklmnop"), "note: x:status: abcdefghijklmnop");
   }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();
