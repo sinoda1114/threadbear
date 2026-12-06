@@ -436,8 +436,7 @@ the mirror back as state. The Mac app doesn't use it.
   split notes logged when they did still go up flattened to the label).
   `relay:remoteTail` and `relay:remoteMessages` give note rows to a runner
   that asks with `notes: true` (one from before API 78 would draw a note
-  as a tool call),
-  which plays them as `system.note` again. `phone:messages` gives them to an
+  as a tool call), which plays them as `system.note` again. `phone:messages` gives them to an
   app that asks the same way (API 79: the iPhone app and the website draw
   them as the Mac does; one built before can't read the role). `phone:thread`,
   the phone's search and the shared page leave them out: a note names logins or folders. A note a
