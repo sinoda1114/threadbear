@@ -6393,7 +6393,7 @@ export class Runner {
     // a cut-open code span closed — all through safeEnd/safeTransform so
     // a rewrite can't hide part of a secret (splitExcerpt, shared with
     // the mock so both say the same words).
-    const { excerpt, keptRaw, stubKept } = splitExcerpt(q.text, LIMITS.previewChars);
+    const { excerpt } = splitExcerpt(q.text, LIMITS.previewChars);
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made. linkLabels
     // already settles to a fixed point, so the second stage only
@@ -6401,6 +6401,18 @@ export class Runner {
     // still holds; only then does it go in as written.
     const shaped = safeTransform(st.rec.title, flatWords);
     const title = safeTransform(shaped, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
+    // Both notes are plain words: every app's note row is plain text, so a
+    // markdown link would show its markup rather than open anywhere — the
+    // title and the excerpt go in with their links flattened to the label.
+    // `flat` tells sync the words are the fixed point already — or the
+    // ones a blank-label flatten deliberately gave back as written (an
+    // empty excerpt there would leave the quote blank everywhere else
+    // too). A note a refused mask check left link-shaped goes without it,
+    // so sync still flattens it the way it always has.
+    const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
+    const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
+    const flatTo = linkLabels(noteTo) === noteTo;
+    const flatFrom = linkLabels(noteFrom) === noteFrom;
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };
@@ -6470,21 +6482,9 @@ export class Runner {
     }
     // The record is already on disk; markDirty sends its new summary.
     this.markDirty(st);
-    // Both notes are plain words: every app's note row is plain text, so a
-    // markdown link would show its markup rather than open anywhere — the
-    // title and the excerpt go in with their links flattened to the label.
-    // `flat` tells sync the words are the fixed point already — or the
-    // ones a blank-label flatten deliberately gave back as written (an
-    // empty excerpt there would leave the quote blank everywhere else
-    // too). A note a refused mask check left link-shaped, or one still
-    // holding a stub the local cut wouldn't drop, goes without it, so
-    // sync still flattens it the way it always has.
-    const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-    const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
-    const flatTo = (linkLabels(noteTo) === noteTo || keptRaw) && !stubKept;
     this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(flatTo ? { flat: true as const } : {}) });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true as const } : {}) }, made.turnId);
+    this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(flatFrom ? { flat: true as const } : {}) }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

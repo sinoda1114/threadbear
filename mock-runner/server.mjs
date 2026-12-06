@@ -1419,9 +1419,9 @@ async function dispatch(client, method, p) {
       // cut left half-written drops its stub, a cut-open code span
       // closes), and a message that was all a blank-labelled link keeps
       // its written words rather than fall to "Picture".
-      const { excerpt, keptRaw, stubKept } = splitExcerpt(queued.text, 140);
+      const { excerpt } = splitExcerpt(queued.text, 140);
       const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
-      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...((linkLabels(noteTo) === noteTo || keptRaw) && !stubKept ? { flat: true } : {}) });
+      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true } : {}) });
       const shapedTitle = safeTransform(t.summary.title, flatWords);
       const sourceTitle = safeTransform(shapedTitle, (s) => s.replace(/\s+/g, ' ')).trim() || 'the other thread';
       const noteFrom = `Split from ${sourceTitle}: this message was queued behind another turn there.`;

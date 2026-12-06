@@ -2132,6 +2132,15 @@ test("a queued message's split notes go up as note rows", () => {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 54, ts: at, threadId: 't', text: '\uF8FF [a](https://x) `s [d](https://y) ' + 'x'.repeat(3990) + '`', login: true } as never);
     assert.equal(doc?.text.startsWith('\uF8FF a `s [d](https://y)'), true);
   }
+  // A link that borrows past the bound to close still counts as read —
+  // nothing of the row was left out, so it doesn't earn the cut mark.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 58, ts: at, threadId: 't', text: 'See [Guide](https://' + 'y'.repeat(4300) + ')', login: true } as never), { threadId: 't', seq: 58, role: 'note', text: 'See Guide', at });
+  // A quoted title's backtick is a letter: it can't hide its own
+  // link's ")" or un-make the real span that follows.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 59, ts: at, threadId: 't', text: 'See [a](https://x "Use ` here") more `[s](https://y)` tail', login: true } as never), { threadId: 't', seq: 59, role: 'note', text: 'See a more `[s](https://y)` tail', at });
+  // A line break between the target and a quoted title still reads as
+  // one link — markdown allows the break there.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 60, ts: at, threadId: 't', text: 'See [a](https://x\n"Draft (copy") now', login: true } as never), { threadId: 't', seq: 60, role: 'note', text: 'See a now', at });
   // Taking the marks out before the scrub means a secret the marks
   // kept apart still gets masked — the joined token can't slip through
   // (flatten-then-scrub masks it; scrub-then-flatten would not).

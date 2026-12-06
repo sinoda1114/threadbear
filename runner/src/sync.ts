@@ -1714,9 +1714,14 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // than the value it hides, so a cut at the raw bound could split
     // one or shave the note's own end.
     const bounded = masked.slice(0, safeEnd(masked, NOTE_CHARS * 8));
-    const flat = (e.flat ? bounded : scrub(linkLabels(bounded, masked))).trim();
+    const usage = { n: 0 };
+    const flat = (e.flat ? bounded : scrub(linkLabels(bounded, masked, usage))).trim();
     const cut = cutSafely(flat, NOTE_CHARS, '…');
-    const wasCut = cut.length < flat.length || bounded.length < masked.length || win < want.length;
+    // "Read" is how far into `masked` the flatten actually reached — a
+    // link's ")" can sit past the bound and still be read whole, and a
+    // row it finished isn't a cut one.
+    const read = e.flat ? bounded.length : usage.n;
+    const wasCut = cut.length < flat.length || read < masked.length || win < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
     // the row's positions — the cut mark isn't `flat`'s, so compare
     // without it, and a scrub fallback that rewrites them doesn't match.

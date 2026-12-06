@@ -134,6 +134,11 @@ export type LinkShape = {
   // line built of failing candidates can't make every pass re-read its
   // whole share. Empty means later candidates just don't parse.
   fuel?: { left: number };
+  // Code positions already judged on `inside` (link marks exempt) — a
+  // caller that worked them out hands them over so a title's backtick
+  // can't hide a link or unmake the span after it. Only trusted when
+  // `inside` is given, and only while it covers `inside`'s length.
+  codeMask?: Uint8Array;
 };
 
 // Positions behind an odd run of backslashes — a mark there is escaped,
@@ -174,8 +179,9 @@ function linkTargetEnd(
     return p;
   };
   let f = from;
-  // "( https://…" — a link's own blanks before its target.
-  while (text[f] === ' ' || text[f] === '\t') f++;
+  // "( https://…" — a link's own blanks before its target, a line
+  // break among them.
+  while (isSpace(text[f])) f++;
   if (text[f] === '<') {
     const gt = live(seek.gt, f + 1);
     if (gt < 0 || hasLineBreak(text.slice(f, gt))) return -1;
@@ -196,18 +202,19 @@ function linkTargetEnd(
       else if (depth === 0 && (c === '\\' || isSpace(c))) break;
     }
   }
-  // An optional title: space or tab, then a quoted or (…) run, then ')'
-  // — with room for blanks between the title's close and the ')'.
-  if (text[i] === ' ' || text[i] === '\t') {
+  // An optional title: whitespace, a line break among it, then a
+  // quoted or (…) run, then ')' — with room for blanks between the
+  // title's close and the ')'.
+  if (isSpace(text[i])) {
     let j = i;
-    while (text[j] === ' ' || text[j] === '\t') j++;
+    while (isSpace(text[j])) j++;
     // "(target )" — a title-less link can leave blanks before its ")".
     if (text[j] === ')') return j;
     const q = text[j];
     const close = q === '"' ? live(seek.dq, j + 1) : q === "'" ? live(seek.sq, j + 1) : q === '(' ? live(seek.pc, j + 1) : -1;
     if (close > 0 && close - j < 4096 && !hasLineBreak(text.slice(j, close)) && !(q === '(' && text.slice(j + 1, close).includes('('))) {
       let k = close + 1;
-      while (text[k] === ' ' || text[k] === '\t') k++;
+      while (isSpace(text[k])) k++;
       if (text[k] === ')') return k;
     }
   }
@@ -240,7 +247,7 @@ function pairMatch(text: string, open: string, close: string, skip?: (i: number)
 // a backslash inside one is a plain character, so an escaped run still
 // closes one. The runs are listed once, so an unmatched run never asks
 // the rest of the text to be read again.
-export function codeSpans(text: string): Array<[number, number]> {
+export function codeSpans(text: string, skip?: (i: number) => boolean): Array<[number, number]> {
   const esc = escapedMask(text);
   const starts: number[] = [];
   const ends: number[] = [];
@@ -248,8 +255,12 @@ export function codeSpans(text: string): Array<[number, number]> {
     if (text[i] !== '`') { i++; continue; }
     let j = i;
     while (j < text.length && text[j] === '`') j++;
-    starts.push(i);
-    ends.push(j);
+    // A run whose start is skipped counts for neither side — inside a
+    // link's marks it's a letter, never a mark.
+    if (!skip?.(i)) {
+      starts.push(i);
+      ends.push(j);
+    }
     i = j;
   }
   const byLen = new Map<number, number[]>();
@@ -292,9 +303,14 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
   // "[".
   let inCode: ((p: number) => boolean) | undefined;
   if (shape.skipCodeSpans) {
-    const mask = new Uint8Array(judged.length);
-    for (const [a, b] of codeSpans(judged)) mask.fill(1, a, b);
-    inCode = (p) => mask[p] === 1;
+    let mask = inside !== undefined && shape.codeMask !== undefined && shape.codeMask.length >= judged.length
+      ? shape.codeMask
+      : undefined;
+    if (mask === undefined) {
+      mask = new Uint8Array(judged.length);
+      for (const [a, b] of codeSpans(judged)) mask.fill(1, a, b);
+    }
+    inCode = (p) => mask![p] === 1;
   }
   // A mark behind an odd run of backslashes is escaped, not a mark —
   // for shapes that ask. The mask is one pass, so a backslash run costs
@@ -578,7 +594,7 @@ function judgeLink(src: string, title: string, target: string, at: number, parke
 // still line up (a prefix) — code spans and escapes are judged against
 // it so a run whose closer sits past the bound still reads as code.
 const LINK_LABELS_MAX = 16 * 1024;
-export function linkLabels(text: string, inside?: string): string {
+export function linkLabels(text: string, inside?: string, used?: { n: number }): string {
   let head = text.length > LINK_LABELS_MAX ? text.slice(0, LINK_LABELS_MAX) : text;
   const tail = text.slice(head.length);
   // One purse for every scan the whole call runs: a candidate costs up
@@ -586,33 +602,75 @@ export function linkLabels(text: string, inside?: string): string {
   // failing ones drain a shared allowance rather than re-read the text
   // a thousand times over. Out of fuel, a candidate just isn't a link.
   const fuel = { left: 512 * 1024 };
+  // The window the code and escape calls are made on — `inside` where
+  // the caller has it, the input itself where not. The caller keeps the
+  // input a prefix of it, so the positions still line up.
+  const judged = inside ? inside.slice(0, Math.min(inside.length, head.length + 8 * 1024)) : head;
+  const esc = escapedMask(judged);
+  // A quoted title can carry a backtick as a letter — a span that opens
+  // inside a link's own marks is no span — but pairing runs before the
+  // links are known reads it as one: it hides the link's marks and
+  // un-makes the real span after it. The links are found first with
+  // code judged leniently (a run covering a candidate counts only when
+  // it opens before the candidate's own "["), then their runs sit out
+  // the real pairing — the title's run can't hide the link or keep the
+  // real code after it from closing.
+  const cover = new Int32Array(judged.length).fill(-1);
+  for (const [a, b] of codeSpans(judged)) cover.fill(a, a, Math.min(b, judged.length));
+  // The links' own spans, as a depth table to mark.
+  const linkDepth = new Int32Array(judged.length + 1);
+  if (fuel.left > 0) {
+    const escOnly = (p: number): boolean => esc[p] === 1;
+    const escBrackets = pairMatch(judged, '[', ']', escOnly);
+    const seek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
+    for (let i = judged.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = judged.indexOf('](', i + 1)) {
+      const open = escBrackets[i];
+      if (open < 0 || (cover[i]! >= 0 && cover[i]! < open)) continue;
+      const own = (p: number): boolean => esc[p] === 1 || (cover[p]! >= 0 && cover[p]! < open);
+      const end = linkTargetEnd(judged, i + 2, own, seek, fuel);
+      if (end >= 0 && judgeLink(judged, judged.slice(open + 1, i), judged.slice(i + 2, end), open, false) !== null) {
+        linkDepth[open]!++;
+        linkDepth[end + 1]!--;
+      }
+    }
+  }
+  const inLink = new Uint8Array(judged.length);
+  {
+    let depth = 0;
+    for (let p = 0; p < judged.length; p++) {
+      depth += linkDepth[p]!;
+      if (depth > 0) inLink[p] = 1;
+    }
+  }
+  const code = new Uint8Array(judged.length);
+  for (const [a, b] of codeSpans(judged, (p) => inLink[p] === 1)) code.fill(1, a, b);
+  const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
+  const seek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
+  const brackets = pairMatch(judged, '[', ']', skip);
   // A link that opens in the input but only closes in `inside` still
   // gives its label — the flatten's reach stretches to its ')' where the
   // window has it, so a bound that lands inside a URL doesn't read as an
   // unclosed link's stub. `inside === head` has nothing past the bound
   // to reach for.
   if (!tail && inside && inside !== head && inside.startsWith(head)) {
-    const wide = inside.slice(0, Math.min(inside.length, head.length + 8 * 1024));
-    const esc = escapedMask(wide);
-    const code = new Uint8Array(wide.length);
-    for (const [a, b] of codeSpans(wide)) code.fill(1, a, b);
-    const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
-    const seek = { gt: seeker(wide, (c) => c === '>'), dq: seeker(wide, (c) => c === '"'), sq: seeker(wide, (c) => c === "'"), pc: seeker(wide, (c) => c === ')') };
-    const brackets = pairMatch(wide, '[', ']', skip);
     let reach = head.length;
-    for (let i = wide.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = wide.indexOf('](', i + 1)) {
+    for (let i = judged.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = judged.indexOf('](', i + 1)) {
       if (skip(i)) continue;
-      const end = linkTargetEnd(wide, i + 2, skip, seek, fuel);
+      const end = linkTargetEnd(judged, i + 2, skip, seek, fuel);
       const open = brackets[i];
       // `reach` is exclusive — a link whose ")" is the first char past
       // the bound still needs the window grown by one — and it only
       // grows for a link that would actually flatten: borrowing chars
       // for one the judge refuses would leave them in the output.
-      if (end >= 0 && open >= 0 && end + 1 > reach && judgeLink(wide, wide.slice(open + 1, i), wide.slice(i + 2, end), open, false) !== null)
-        reach = Math.min(end + 1, wide.length);
+      if (end >= 0 && open >= 0 && end + 1 > reach && judgeLink(judged, judged.slice(open + 1, i), judged.slice(i + 2, end), open, false) !== null)
+        reach = Math.min(end + 1, judged.length);
     }
-    if (reach > head.length) head = wide.slice(0, reach);
+    if (reach > head.length) head = judged.slice(0, reach);
   }
+  // `used` says how far into `inside` the flatten reached — borrowed
+  // words are read, not cut, so the caller can tell a row kept whole
+  // from one a bound left part of.
+  if (used !== undefined) used.n = head.length;
   // Text that already carries the escape sentinels can't park behind
   // them — rare custom-glyph input falls back to unescaping a label as
   // it flattens, whose marks may then re-parse.
@@ -628,9 +686,7 @@ export function linkLabels(text: string, inside?: string): string {
   const codeBack: string[] = [];
   const codeSent = new Set<string>();
   {
-    const judged = inside ? inside.slice(0, head.length + 8 * 1024) : head;
-    const mask = new Uint8Array(head.length);
-    for (const [a, b] of codeSpans(judged)) mask.fill(1, a, Math.min(b, head.length));
+    const mask = code;
     const used = new Set(head);
     const sent = new Map<string, number>();
     const chars = head.split('');
@@ -652,7 +708,7 @@ export function linkLabels(text: string, inside?: string): string {
     if (ok) work = chars.join('');
   }
   const unCode = (s: string): string => (codeSent.size ? s.replace(/[\uE100-\uF8FF]/g, (c) => (codeSent.has(c) ? codeBack[c.charCodeAt(0) - 0xe100]! : c)) : s);
-  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true, fuel };
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true, codeMask: code, fuel };
   const once = (s: string, judge?: string): string => {
     let cur = s;
     for (let passes = 0; ; ) {
@@ -694,11 +750,7 @@ export function flatWords(s: string): string {
 // counts as code), a cut that never splits a secret, a half-written
 // link's stub dropped, a code span the cut opened closed again, and
 // one more flatten so the row is the fixed point sync will also find.
-// `keptRaw`: the flatten went blank on an all-link row and the written
-// words were kept on purpose. `stubKept`: a stub stayed because
-// cutting it would split a secret — sync drops it on its masked row,
-// so the note doesn't go out as `flat`.
-export function splitExcerpt(text: string, limit: number): { excerpt: string; keptRaw: boolean; stubKept: boolean } {
+export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const words = text.trimStart();
   const bounded = words.slice(0, safeEnd(words, 64 * 1024));
   const flattened = safeTransform(bounded, flatWords);
@@ -720,8 +772,10 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string; ke
   const srcT = source.trimStart();
   const inside = srcT.startsWith(rowBase) ? srcT : undefined;
   const stubAt = cut ? linkStubEnd(row, inside) : -1;
-  const stubKept = stubAt >= 0 && safeEnd(row, stubAt) !== stubAt;
-  const trimmed = stubAt >= 0 && !stubKept ? row.slice(0, stubAt).trimEnd() : row;
+  // Where cutting at the stub's own start would split a secret the
+  // mask spans wider, the cut backs off to the nearer safe end — the
+  // half-written marks never stay on the row.
+  const trimmed = stubAt >= 0 ? row.slice(0, safeEnd(row, stubAt)).trimEnd() : row;
   // Something was cut, so the row says so — a bound the flatten made
   // cheap to keep under the limit still reads as a part, not the whole.
   const stubbed = cut && !trimmed.endsWith('…')
@@ -771,5 +825,5 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string; ke
   // as written for sync to flatten with its wider window.
   const flatClosed = inside !== undefined ? safeTransform(closed, (s) => linkLabels(s, inside)) : closed;
   const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
-  return { excerpt, keptRaw: !flatClosed.trim() && excerpt === closed, stubKept };
+  return { excerpt };
 }
