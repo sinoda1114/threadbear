@@ -464,33 +464,6 @@ export function linkStubEnd(text: string, inside?: string): number {
   return -1;
 }
 
-// A backtick run that opens a code span nothing closes — where it
-// starts and how long it is — or nothing. Anything after such a run is
-// inside it by definition, so it's always the tail.
-export function openCodeRun(text: string): [number, number] | undefined {
-  const esc = escapedMask(text);
-  for (let i = 0; i < text.length; ) {
-    if (text[i] !== '`' || esc[i]) { i++; continue; }
-    let j = i;
-    while (j < text.length && text[j] === '`') j++;
-    const need = j - i;
-    let closed = false;
-    for (let k = text.indexOf('`', j); k >= 0; ) {
-      let e = k;
-      while (e < text.length && text[e] === '`') e++;
-      if (e - k === need) { i = e; closed = true; break; }
-      k = text.indexOf('`', e);
-    }
-    if (!closed) return [i, need];
-  }
-  return undefined;
-}
-
-// Just openCodeRun's run length, or 0.
-export function openCodeTail(text: string): number {
-  return openCodeRun(text)?.[1] ?? 0;
-}
-
 // A glued "[" (a word character right before it) still counts as alone
 // when its label reads as prose — words of letters and digits parted by
 // single spaces, `a[the guide](x)` — so `arr[i + 1](n)` and
@@ -531,40 +504,66 @@ const parkedEscapes = (title: string): string => {
 // it so a run whose closer sits past the bound still reads as code.
 const LINK_LABELS_MAX = 16 * 1024;
 export function linkLabels(text: string, inside?: string): string {
-  const head = text.length > LINK_LABELS_MAX ? text.slice(0, LINK_LABELS_MAX) : text;
+  let head = text.length > LINK_LABELS_MAX ? text.slice(0, LINK_LABELS_MAX) : text;
   const tail = text.slice(head.length);
-  // Text that already carries the sentinel letters can't park behind
+  // A link that opens in the input but only closes in `inside` still
+  // gives its label — the flatten's reach stretches to its ')' where the
+  // window has it, so a bound that lands inside a URL doesn't read as an
+  // unclosed link's stub.
+  if (!tail && inside && inside.startsWith(head)) {
+    const wide = inside.slice(0, Math.min(inside.length, head.length + 8 * 1024));
+    const esc = escapedMask(wide);
+    const code = new Uint8Array(wide.length);
+    for (const [a, b] of codeSpans(wide)) code.fill(1, a, b);
+    const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
+    const seek = { gt: seeker(wide, (c) => c === '>'), dq: seeker(wide, (c) => c === '"'), sq: seeker(wide, (c) => c === "'"), pc: seeker(wide, (c) => c === ')') };
+    let reach = head.length;
+    for (let i = wide.indexOf(']('); i >= 0 && i < head.length; i = wide.indexOf('](', i + 1)) {
+      if (skip(i)) continue;
+      const end = linkTargetEnd(wide, i + 2, skip, seek);
+      if (end > reach) reach = Math.min(end + 1, wide.length);
+    }
+    if (reach > head.length) head = wide.slice(0, reach);
+  }
+  // Text that already carries the escape sentinels can't park behind
   // them — rare custom-glyph input falls back to unescaping a label as
-  // it flattens and to seeing its spans only for the one aligned pass.
-  const parked = !/[\uE000-\uF8FF]/.test(head);
+  // it flattens, whose marks may then re-parse.
+  const parked = !/[\uE000-\uE002]/.test(head);
   // Code in the input stays code however the flatten rewrites around
   // it: every letter inside a span — as `inside` sees the spans, so a
   // closer past the bound still counts — parks behind a sentinel until
   // the whole loop settles, and its marks can't re-parse as links on a
-  // later pass (whose positions no longer line up with `inside`).
+  // later pass (whose positions no longer line up with `inside`). The
+  // sentinels are codepoints the input doesn't use, so input that does
+  // carry private-use letters still parks.
   let work = head;
   const codeBack: string[] = [];
-  if (parked) {
+  const codeSent = new Set<string>();
+  {
     const judged = inside ? inside.slice(0, head.length + 8 * 1024) : head;
     const mask = new Uint8Array(head.length);
     for (const [a, b] of codeSpans(judged)) mask.fill(1, a, Math.min(b, head.length));
+    const used = new Set(head);
     const sent = new Map<string, number>();
     const chars = head.split('');
-    let ok = true;
+    let next = 0xe100, ok = true;
     for (let i = 0; i < chars.length && ok; i++) {
       if (!mask[i]) continue;
       let s = sent.get(chars[i]!);
       if (s === undefined) {
-        s = codeBack.length;
-        if (s > 0xf8ff - 0xe100) { ok = false; break; }
+        while (next <= 0xf8ff && used.has(String.fromCharCode(next))) next++;
+        if (next > 0xf8ff) { ok = false; break; }
+        s = next;
         sent.set(chars[i]!, s);
-        codeBack.push(chars[i]!);
+        codeBack[s - 0xe100] = chars[i]!;
+        codeSent.add(String.fromCharCode(s));
+        next++;
       }
-      chars[i] = String.fromCharCode(0xe100 + s);
+      chars[i] = String.fromCharCode(s);
     }
     if (ok) work = chars.join('');
   }
-  const unCode = (s: string): string => (codeBack.length ? s.replace(/[\uE100-\uF8FF]/g, (c) => codeBack[c.charCodeAt(0) - 0xe100] ?? c) : s);
+  const unCode = (s: string): string => (codeSent.size ? s.replace(/[\uE100-\uF8FF]/g, (c) => (codeSent.has(c) ? codeBack[c.charCodeAt(0) - 0xe100]! : c)) : s);
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true };
   const once = (s: string, judge?: string): string => {
     let cur = s;
@@ -584,15 +583,21 @@ export function linkLabels(text: string, inside?: string): string {
         const glued = at > 0 && /[A-Za-z0-9_$]/.test(src[at - 1]!);
         const lone = !glued || loneLabel(title);
         const any = tgt === '' || /^\S+$/.test(tgt) || wrapped !== null;
-        // A scrub mask like [REDACTED] before a "(…)" is words, not a link.
-        if (/^REDACTED/.test(title.trim())) return null;
+        const own = /^(?:work|thread|review):/i.test(t2);
+        // A path's last leg carrying a file's `.ext` (`docs/guide.md`)
+        // is plainly a link's too — `arr[i](n/2)` and `fns[0](x)` still
+        // aren't.
+        const strong = LINK_STRONG.test(tgt) || /\/[^\s/]+\.[^\s/.]{1,8}$/.test(tgt);
+        // A scrub mask like [REDACTED] before "(prod)" is words — but
+        // before an unmistakable target the label is the mask's own and
+        // the row still gets it.
+        if (/^REDACTED/.test(title.trim()) && wrapped === null && !own && !strong) return null;
         // Any link needs a well-formed target — a bare one can't hold
         // spaces (`[x](https://a/b c)` stays words). A <…> target or one
         // of the app's own schemes (work:, thread:, review: — the apps
         // take blanks inside those parens) is marked enough to flatten
         // even glued; a bare one asks "lone".
-        const own = /^(?:work|thread|review):/i.test(t2);
-        if (!own && !(any && (wrapped !== null || LINK_STRONG.test(tgt) || lone))) return null;
+        if (!own && !(any && (wrapped !== null || strong || lone))) return null;
         // A label glued to a word reads as part of it — give it a
         // space, so `Read[the guide](x)` doesn't come out `Readthe`.
         const label = parked ? parkedEscapes(title) : unescapeLabel(title);

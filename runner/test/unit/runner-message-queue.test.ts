@@ -107,6 +107,13 @@ test('splitQueued names the source thread in its note as plain words', () => {
   assert.equal(noteCode?.text.includes('[a](https://exa'), true);
   assert.equal(noteCode?.text.endsWith('`…”'), true);
 
+  // A cut that ends on a stray backtick inside the span drops the half
+  // run first — an appended closer can't merge into it.
+  const queuedStray = h.runner.send(thread.id, `${'v'.repeat(130)} \`\`abz\`${'z'.repeat(6)}\`\` tail`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedStray.turnId);
+  const noteStray = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteStray?.text.includes('abz``…'), true);
+
   // A cut message whose flatten fits inside the excerpt still says so.
   const queuedSpaced = h.runner.send(thread.id, `[a](x)${' '.repeat(70000)}`, [], { queue: true });
   h.runner.splitQueued(thread.id, queuedSpaced.turnId);

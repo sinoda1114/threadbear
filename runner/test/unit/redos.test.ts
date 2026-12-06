@@ -20,7 +20,7 @@ import { mainCheckout } from '../../src/librarian.ts';
 import { markdownImages } from '../../src/share-images.ts';
 import { hasScriptMarks, pageHasScripts } from '../../src/runner/highlights.ts';
 import { namedFiles } from '../../src/review-media.ts';
-import { cssUrlCaptures, cutQueryAndHash } from '../../src/linear-text.ts';
+import { cssUrlCaptures, cutQueryAndHash, linkLabels } from '../../src/linear-text.ts';
 import { askedLine, cleanTitle, titleFrom } from '../../src/runner.ts';
 
 // Characters the Write tool and editors like to turn into the real thing.
@@ -597,4 +597,24 @@ test("a pinned page near the 4 MiB it reads is checked in linear time", () => {
     ['<scrip'.repeat(size / 6), false],
   ];
   for (const [html, want] of pages) assert.equal(cheap(`hasScriptMarks on ${JSON.stringify(html.slice(0, 8))}...`, () => hasScriptMarks(html)), want);
+});
+
+// ------------------------------------------------------------- linkLabels
+
+test('linkLabels stays quick on candidates that keep failing', () => {
+  // Every `[a](` candidate scans its own span of the text, so a row of
+  // them can't read the whole input each (the 8K target bound keeps one
+  // candidate's read small; the pass count stays low since nothing
+  // flattens).
+  const inputs = [
+    '[a](('.repeat(1500),
+    '[a](x[a](x'.repeat(700),
+    '`a [b](x) ' + 'y'.repeat(3000) + '` ' + '[z](w'.repeat(500),
+    '[a]('.repeat(2000) + ' '.repeat(4000),
+    '\\['.repeat(4000),
+  ];
+  for (const text of inputs) cheap(`linkLabels on ${JSON.stringify(text.slice(0, 14))}...`, () => linkLabels(text, text));
+  // A link that opens in the input and only closes in `inside` still
+  // flattens — the reach stretches to its ")".
+  assert.equal(cheap('a link closing inside `inside`', () => linkLabels('[x](https://' + 'y'.repeat(5000) + ') tail', '[x](https://' + 'y'.repeat(5000) + ') tail')), 'x tail');
 });

@@ -6400,7 +6400,10 @@ export class Runner {
     // code span that closes past the cut still counts as code.
     const flatSquashed = (s: string): string => {
       const one = s.replace(/\s+/g, ' ');
-      return linkLabels(one.slice(0, safeEnd(one, 4 * 1024)), one);
+      // No cut of its own — linkLabels bounds itself, and a bound a
+      // mask shifts (the masked words run longer) would refuse the
+      // whole flatten even with the links nowhere near it.
+      return linkLabels(one, one);
     };
     const words = q.text.trimStart();
     const bounded = words.slice(0, safeEnd(words, 64 * 1024));
@@ -6447,7 +6450,18 @@ export class Runner {
           if (a + run > head.length || a + run > room) return head.slice(0, safeEnd(head, Math.min(head.length, LIMITS.previewChars - 1))).trimEnd() + '…';
           let end = Math.max(a + run, safeEnd(head, Math.min(head.length, room)));
           if (end > 0 && end < head.length && (head.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
-          return head.slice(0, end).trimEnd() + '`'.repeat(run) + '…';
+          let out = head.slice(0, end).trimEnd();
+          // Nothing shown past the open run drops the run itself —
+          // closing on air would read as a fresh opener — and a cut
+          // that ends mid-run drops the half run so the closer can't
+          // merge into it and come out the wrong length.
+          if (out.length <= a + run) return head.slice(0, a).trimEnd() + '…';
+          if (out.endsWith('`')) {
+            let r = out.length;
+            while (r > 0 && out[r - 1] === '`') r--;
+            out = out.slice(0, r);
+          }
+          return out + '`'.repeat(run) + '…';
         })
       : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
@@ -6455,7 +6469,7 @@ export class Runner {
     // Mac's and the phone's note then match this one's. A rewrite the
     // mask check refuses keeps the plain cut instead, and there the two
     // can differ (the others get the same words flattened and masked).
-    const flatClosed = safeTransform(closed, (s) => linkLabels(s));
+    const flatClosed = safeTransform(closed, (s) => linkLabels(s, inside));
     const excerpt = (flatClosed.trim() ? flatClosed : closed) || 'Picture';
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made. linkLabels

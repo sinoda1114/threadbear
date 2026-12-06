@@ -1420,14 +1420,19 @@ async function dispatch(client, method, p) {
       // cut, so a never-closed link that fits stays as written.
       const bounded = safeSlice(queued.text.trimStart(), 0, 64 * 1024);
       const one = bounded.replace(/\s+/g, ' ');
-      const squashed = safeSlice(one, 0, 4 * 1024);
-      const flat = linkLabels(squashed, one);
+      const flat = linkLabels(one, one);
+      // A message that was all a blank-labelled link flattens to
+      // nothing — then the written words are the preview, like the real
+      // runner's.
+      const src = flat.trim() ? flat : queued.text.trimStart();
       // The real runner's excerpt keeps up to LIMITS.previewChars (140),
       // the cut mark inside the bound, not after it.
-      const row = safeSlice(flat, 0, 140);
-      const cut = bounded.length < queued.text.trimStart().length || squashed.length < bounded.replace(/\s+/g, ' ').length || row.length < flat.length;
-      const stubAt = cut ? linkStubEnd(row, flat) : -1;
-      const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
+      const row = safeSlice(src, 0, 140);
+      const cut = bounded.length < queued.text.trimStart().length || row.length < src.length;
+      const stubAt = cut ? linkStubEnd(row, src) : -1;
+      const withMark = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
+      const flatRow = linkLabels(withMark, src);
+      const excerpt = (flatRow.trim() ? flatRow : withMark) || 'Picture';
       const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
       persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true } : {}) });
       const oneTitle = t.summary.title.replace(/\s+/g, ' ');

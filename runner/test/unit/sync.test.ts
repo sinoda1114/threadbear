@@ -2101,6 +2101,25 @@ test("a queued message's split notes go up as note rows", () => {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 47, ts: at, threadId: 't', text: '`a [b](https://z) ' + 'x'.repeat(4000) + '`', login: true } as never);
     assert.equal(doc?.text.startsWith('`a [b](https://z)'), true);
   }
+  // A backslash inside code is a letter, so `\` still closes the span —
+  // and the link inside it stays written.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 50, ts: at, threadId: 't', text: 'x `a [y](https://z)\\` b', login: true } as never), { threadId: 't', seq: 50, role: 'note', text: 'x `a [y](https://z)\\` b', at });
+  // A mask's label before an unmistakable target is the mask's own —
+  // the row keeps it, flattened; before "(prod)" it stays words (seq 26).
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 51, ts: at, threadId: 't', text: 'token=[REDACTED](https://z) now', login: true } as never), { threadId: 't', seq: 51, role: 'note', text: 'token=REDACTED now', at });
+  // A path whose last leg carries a file's `.ext` is plainly a link's,
+  // even glued — while a bare word still isn't (seq 22).
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 52, ts: at, threadId: 't', text: 'See[guide](docs/guide.md) here', login: true } as never), { threadId: 't', seq: 52, role: 'note', text: 'See guide here', at });
+  // A link that opens inside the bound but closes inside `inside` still
+  // gives its label — the URL doesn't eat the row as a stub would (the
+  // words after its ")" sit past the bound, so the mark says so).
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 53, ts: at, threadId: 't', text: '[label](https://' + 'x'.repeat(5000) + ') tail', login: true } as never), { threadId: 't', seq: 53, role: 'note', text: 'label…', at });
+  // Private-use letters in the input don't stop code parking: a link
+  // inside a span still can't be read as one after a rewrite.
+  {
+    const doc = toMessageDoc('t', { type: 'system.note', seq: 54, ts: at, threadId: 't', text: '\uF8FF [a](https://x) `s [d](https://y) ' + 'x'.repeat(3990) + '`', login: true } as never);
+    assert.equal(doc?.text.startsWith('\uF8FF a `s [d](https://y)'), true);
+  }
   // Taking the marks out before the scrub means a secret the marks
   // kept apart still gets masked — the joined token can't slip through
   // (flatten-then-scrub masks it; scrub-then-flatten would not).
