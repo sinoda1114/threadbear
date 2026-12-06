@@ -114,11 +114,25 @@ export type LinkShape = {
   // Besides ")": whitespace, or nothing.
   targetStopsAtSpace: boolean;
   targetMin: number;
+  // The target holds balanced parens of its own, as a Wikipedia link's
+  // `(planet)` does: read to the `)` at depth 0, not the first `)`.
+  targetNestsParens?: boolean;
 };
 
 export function replaceLinks(text: string, shape: LinkShape, replace: (title: string, target: string) => string): string {
   const titleEnd = seeker(text, (c) => c === ']' || (shape.titleStopsAtNewline && c === '\n'));
-  const targetEnd = seeker(text, (c) => c === ')' || (shape.targetStopsAtSpace && isSpace(c)));
+  const targetEnd = shape.targetNestsParens
+    ? (from: number): number => {
+        let depth = 0;
+        for (let i = from; i < text.length; i++) {
+          const c = text[i]!;
+          if (c === '(') depth++;
+          else if (c === ')') { if (depth === 0) return i; depth--; }
+          else if (shape.targetStopsAtSpace && isSpace(c)) return i;
+        }
+        return -1;
+      }
+    : seeker(text, (c) => c === ')' || (shape.targetStopsAtSpace && isSpace(c)));
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
@@ -216,11 +230,12 @@ export function cssUrlCaptures(text: string): string[] {
   return out;
 }
 
-// A link target that means one: a scheme (`thread:`, `https:`), a path
-// or an anchor. Without one, `[x](y)` is words that happen to hold the
-// marks — `handlers[0](event)` — and stays as written. An empty target
-// counts: `[]()` is a link.
-const LINK_TARGET = /^([a-z][a-z0-9+.-]*:|\/|#|\.)/i;
+// A link target that means one: a scheme (`thread:`, `https:`) with no
+// space after its colon, a path, an anchor, `www.`, a name with an
+// extension. Without one, `[x](y)` is words that happen to hold the
+// marks — `handlers[0](event)`, `arr[i](see: bug)` — and stays as
+// written. An empty target counts: `[]()` is a link.
+const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\.{1,2}\/|www\.|[^.\s]\S*\.\w{1,6}$|\S*\/)/i;
 
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included. For text that must hold no markdown links
@@ -228,9 +243,13 @@ const LINK_TARGET = /^([a-z][a-z0-9+.-]*:|\/|#|\.)/i;
 // pass, so callers keep the input short (a title or an excerpt, a few
 // hundred characters) — this isn't for a whole document.
 export function linkLabels(text: string): string {
-  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0 };
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true };
   for (;;) {
-    const t = replaceLinks(text, shape, (title, target) => (target === '' || LINK_TARGET.test(target) ? title : `[${title}](${target})`));
+    const t = replaceLinks(text, shape, (title, target) => {
+      // Spaces and <> are marks around the real target.
+      const t2 = target.trim().replace(/^<([\s\S]*)>$/, '$1');
+      return t2 === '' || LINK_TARGET.test(t2) ? title : `[${title}](${target})`;
+    });
     if (t === text) return text;
     text = t;
   }

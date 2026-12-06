@@ -6391,8 +6391,12 @@ export class Runner {
     if (!ordinary) throw new RpcError(ErrorCode.badParams, 'Only an ordinary user message can be split into another thread.');
     // Links flatten before the preview cut so one that crosses it still
     // resolves to its label; safeEnd keeps the bound out of a secret,
-    // safeTransform keeps the flatten from hiding one from the scrub.
-    const excerpt = oneLine(safeTransform(q.text.slice(0, safeEnd(q.text, 4 * 1024)), linkLabels), LIMITS.previewChars) || 'Picture';
+    // safeTransform keeps the flatten from hiding one from the scrub. A
+    // bound the secret check pushes all the way back (a value that runs
+    // past it) gives the old plain cut, which masks as it always did.
+    const words = q.text.trimStart();
+    const bounded = words.slice(0, safeEnd(words, 4 * 1024));
+    const excerpt = oneLine(bounded ? safeTransform(bounded, linkLabels) : q.text, LIMITS.previewChars) || 'Picture';
     const at = this.isoNow();
     const targetId = crypto.randomUUID();
     const pending = { turnId, threadId: targetId, at };

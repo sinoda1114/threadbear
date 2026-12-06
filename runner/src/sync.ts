@@ -56,7 +56,7 @@ import { scrubEveryString } from './redaction.ts';
 import { withholdReason } from './withhold.ts';
 import { BodyCollector, prepareBody, type BodyDoc, type RawBody } from './full-sync.ts';
 import type { ConvexUse, ConvexUseTally } from './convex-use.ts';
-import { cutSafely } from './safe-cut.ts';
+import { cutSafely, safeEnd } from './safe-cut.ts';
 import { isPlaceNote } from './place-notes.ts';
 import { siteOf } from './convex-admin.ts';
 import { withNetworkCause } from './network-cause.ts';
@@ -1693,8 +1693,9 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
-    // still carried theirs — goes up as its label.
-    const text = linkLabels(want).trim().slice(0, NOTE_CHARS);
+    // still carried theirs — goes up as its label. The flatten works on
+    // a bounded slice: it re-reads for each level a link nests.
+    const text = cutSafely(linkLabels(want.slice(0, safeEnd(want, NOTE_CHARS * 2))).trim(), NOTE_CHARS);
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

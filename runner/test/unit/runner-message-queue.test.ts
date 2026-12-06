@@ -80,11 +80,24 @@ test('splitQueued names the source thread in its note as plain words', () => {
   const noteWords = h.events(madeWords.thread.id).find((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteWords?.text, 'Split from call handlers[0](event): this message was queued behind another turn there.');
 
-  // A link that crosses the excerpt's cut still resolves to its label.
+  // A link that crosses the excerpt's cut still resolves to its label,
+  // and a paren inside a link's target ends with it.
   const queuedLong = h.runner.send(thread.id, `${'a'.repeat(130)} [link](https://example.com/${'b'.repeat(50)})`, [], { queue: true });
   h.runner.splitQueued(thread.id, queuedLong.turnId);
   const noteLong = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
   assert.equal(noteLong?.text, `Split a queued message into its own thread: “${'a'.repeat(130)} link”`);
+
+  h.runner.mustGet(thread.id).rec.title = 'Try [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))';
+  const queuedParen = h.runner.send(thread.id, 'One more', [], { queue: true });
+  const madeParen = h.runner.splitQueued(thread.id, queuedParen.turnId);
+  const noteParen = h.events(madeParen.thread.id).find((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(noteParen?.text, 'Split from Try Mercury: this message was queued behind another turn there.');
+
+  // Text after a run of whitespace still makes the excerpt.
+  const queuedPad = h.runner.send(thread.id, `${'\n'.repeat(5000)}do the thing`, [], { queue: true });
+  h.runner.splitQueued(thread.id, queuedPad.turnId);
+  const notePad = h.events(thread.id).findLast((e) => e.type === 'system.note' && e.split === true);
+  assert.equal(notePad?.text, 'Split a queued message into its own thread: “do the thing”');
 });
 
 test('splitQueued carries projects and the pool into the new thread', () => {

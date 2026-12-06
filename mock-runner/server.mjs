@@ -1412,8 +1412,17 @@ async function dispatch(client, method, p) {
         effort: t.summary.effort,
         permissionMode: t.summary.permissionMode,
       });
-      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${safeSlice(queued.text, 0, 80)}”`, split: true });
-      const sourceTitle = t.summary.title;
+      // The notes go out as plain words like the real runner's: any link
+      // in the excerpt or the title shows as its label.
+      const linkLabel = (s) => {
+        for (;;) {
+          const t = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+          if (t === s) return s;
+          s = t;
+        }
+      };
+      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${linkLabel(safeSlice(queued.text, 0, 80))}”`, split: true });
+      const sourceTitle = linkLabel(t.summary.title);
       setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true }, made.turnId), 30);
       return made;
     }

@@ -2010,6 +2010,12 @@ test("a queued message's split notes go up as note rows", () => {
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 7, ts: at, threadId: 't', text: 'Moved to [alex](thread:x): the 5-hour limit hit.', login: true } as never), { threadId: 't', seq: 7, role: 'note', text: 'Moved to alex: the 5-hour limit hit.', at });
   // Words that only hold the marks — no real target — stay as written.
   assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 8, ts: at, threadId: 't', text: 'Back in; see handlers[0](event) for it.', login: true } as never), { threadId: 't', seq: 8, role: 'note', text: 'Back in; see handlers[0](event) for it.', at });
+  // Other link shapes flatten: a file path, a bare host, a paren inside
+  // the target. A scheme's colon followed by a space, a spread `...arg`,
+  // aren't links and stay.
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 9, ts: at, threadId: 't', text: 'See [the guide](docs/guide.md) and [it](www.example.com).', login: true } as never), { threadId: 't', seq: 9, role: 'note', text: 'See the guide and it.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 10, ts: at, threadId: 't', text: 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.', login: true } as never), { threadId: 't', seq: 10, role: 'note', text: 'See Mercury now.', at });
+  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 11, ts: at, threadId: 't', text: 'As [1](note: see above) says, handlers[0](...args) does it.', login: true } as never), { threadId: 't', seq: 11, role: 'note', text: 'As [1](note: see above) says, handlers[0](...args) does it.', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
