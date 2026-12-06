@@ -1705,20 +1705,24 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     // `[label](` plus its mark — drop the stub when something was cut;
     // `f[0](x` words left unclosed aren't one, so an uncut row keeps
     // its ending.
-    const bound = safeEnd(want, NOTE_CHARS * 8);
-    const masked = scrub(want.slice(0, bound + 8 * 1024));
-    const bounded = masked.slice(0, bound);
+    const win = safeEnd(want, NOTE_CHARS * 8 + 8 * 1024);
+    const masked = scrub(want.slice(0, win));
+    // The bound is judged on the masked words — a mask can run longer
+    // than the value it hides, so a cut at the raw bound could split
+    // one or shave the note's own end.
+    const bounded = masked.slice(0, safeEnd(masked, NOTE_CHARS * 8));
     const flat = (e.flat ? bounded : scrub(linkLabels(bounded, masked))).trim();
     const cut = cutSafely(flat, NOTE_CHARS, '…');
-    const wasCut = cut.length < flat.length || bounded.length < masked.length || bound < want.length;
+    const wasCut = cut.length < flat.length || bounded.length < masked.length || win < want.length;
     // Code spans and escapes are judged on `flat` while it still shares
     // the row's positions — the cut mark isn't `flat`'s, so compare
     // without it, and a scrub fallback that rewrites them doesn't match.
     const base = cut.endsWith('…') ? cut.slice(0, -1) : cut;
     const stub = wasCut ? linkStubEnd(cut, flat.startsWith(base) ? flat : undefined) : -1;
     // A stub at the row's own start still drops to the cut mark, the
-    // same as the preview does — and a cut that left no mark gets one.
-    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() + '…' : wasCut && !cut.endsWith('…') ? cut + '…' : cut;
+    // same as the preview does — and a cut that left no mark gets one
+    // inside the bound, so the row never runs a char over the limit.
+    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() + '…' : wasCut && !cut.endsWith('…') ? (cut.length >= NOTE_CHARS ? cut.slice(0, safeEnd(cut, NOTE_CHARS - 1)).trimEnd() + '…' : cut + '…') : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {

@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { codeSpans, linkLabels, linkStubEnd, openCodeRun } from './linear-text.ts';
+import { codeSpans, linkLabels, linkStubEnd } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6428,12 +6428,27 @@ export class Runner {
       : trimmed;
     // A cut through a code span closes it, so the same backticks guard
     // the same words on every surface — but only where something was
-    // cut, and only when the run really opens a span: one that starts at
-    // the same place in the uncut text. The rewrite stays inside the
-    // mask check like every other.
-    const tail = cut ? openCodeRun(stubbed) : undefined;
-    const closed = tail !== undefined && inside !== undefined && codeSpans(inside).some(([a]) => a === tail[0])
-      ? safeTransform(stubbed, (s) => s.slice(0, Math.max(0, LIMITS.previewChars - tail[1] - 1)).trimEnd() + '`'.repeat(tail[1]) + '…')
+    // cut, and only when the run really opens a span: one straddling
+    // the cut in the uncut text. The mark stays inside the bound and
+    // the rewrite stays inside the mask check like every other.
+    const spanAtCut = cut && inside !== undefined
+      ? codeSpans(inside).find(([a, b]) => a < rowBase.length && rowBase.length < b)
+      : undefined;
+    let run = 0;
+    if (spanAtCut !== undefined) while (inside![spanAtCut[0] + run] === '`') run++;
+    const closed = run
+      ? safeTransform(stubbed, (s) => {
+          const head = s.endsWith('…') ? s.slice(0, -1) : s;
+          const a = spanAtCut![0];
+          const room = LIMITS.previewChars - run - 1;
+          // The open run stays whole and inside the bound — one that
+          // can't take the plain cut, which holds no half-shown run a
+          // trailing mark would only read as opening.
+          if (a + run > head.length || a + run > room) return head.slice(0, safeEnd(head, Math.min(head.length, LIMITS.previewChars - 1))).trimEnd() + '…';
+          let end = Math.max(a + run, safeEnd(head, Math.min(head.length, room)));
+          if (end > 0 && end < head.length && (head.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+          return head.slice(0, end).trimEnd() + '`'.repeat(run) + '…';
+        })
       : stubbed;
     // Sync flattens the row it gets, so give it a fixed point: a link a
     // half-shown code span still held flattens here, not there — another
@@ -6521,9 +6536,14 @@ export class Runner {
     // Both notes are plain words: every app's note row is plain text, so a
     // markdown link would show its markup rather than open anywhere — the
     // title and the excerpt go in with their links flattened to the label.
-    this.emit(st, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true, flat: true });
+    // `flat` tells sync the words are the fixed point already — a note a
+    // refused mask check left link-shaped goes without it, so sync still
+    // flattens it the way it always has.
+    const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
+    const noteFrom = `Split from ${title}: this message was queued behind another turn there.`;
+    this.emit(st, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true as const } : {}) });
     this.kickQueue(split);
-    this.emit(split, { type: 'system.note', text: `Split from ${title}: this message was queued behind another turn there.`, split: true, flat: true }, made.turnId);
+    this.emit(split, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true as const } : {}) }, made.turnId);
     return { thread: this.summary(split), turnId: made.turnId };
   }
 

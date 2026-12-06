@@ -1418,18 +1418,22 @@ async function dispatch(client, method, p) {
       // same way before the excerpt's cut, and a link a bound or the cut
       // left half-written drops its stub — but only where something was
       // cut, so a never-closed link that fits stays as written.
-      const bounded = safeSlice(queued.text, 0, 64 * 1024);
+      const bounded = safeSlice(queued.text.trimStart(), 0, 64 * 1024);
       const one = bounded.replace(/\s+/g, ' ');
       const squashed = safeSlice(one, 0, 4 * 1024);
       const flat = linkLabels(squashed, one);
-      // The real runner's excerpt keeps up to LIMITS.previewChars (140).
+      // The real runner's excerpt keeps up to LIMITS.previewChars (140),
+      // the cut mark inside the bound, not after it.
       const row = safeSlice(flat, 0, 140);
-      const cut = bounded.length < queued.text.length || squashed.length < bounded.replace(/\s+/g, ' ').length || row.length < flat.length;
+      const cut = bounded.length < queued.text.trimStart().length || squashed.length < bounded.replace(/\s+/g, ' ').length || row.length < flat.length;
       const stubAt = cut ? linkStubEnd(row, flat) : -1;
-      const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? row + '…' : row;
-      persist(t.summary.id, { type: 'system.note', text: `Split a queued message into its own thread: “${excerpt}”`, split: true, flat: true });
-      const sourceTitle = linkLabels(t.summary.title.replace(/\s+/g, ' ')).trim() || 'the other thread';
-      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: `Split from ${sourceTitle}: this message was queued behind another turn there.`, split: true, flat: true }, made.turnId), 30);
+      const excerpt = stubAt >= 0 ? row.slice(0, stubAt).trimEnd() + '…' : cut && !row.endsWith('…') ? (row.length >= 140 ? safeSlice(row, 0, 139).trimEnd() : row) + '…' : row;
+      const noteTo = `Split a queued message into its own thread: “${excerpt}”`;
+      persist(t.summary.id, { type: 'system.note', text: noteTo, split: true, ...(linkLabels(noteTo) === noteTo ? { flat: true } : {}) });
+      const oneTitle = t.summary.title.replace(/\s+/g, ' ');
+      const sourceTitle = linkLabels(safeSlice(oneTitle, 0, 4 * 1024), oneTitle).trim() || 'the other thread';
+      const noteFrom = `Split from ${sourceTitle}: this message was queued behind another turn there.`;
+      setTimeout(() => persist(made.thread.id, { type: 'system.note', text: noteFrom, split: true, ...(linkLabels(noteFrom) === noteFrom ? { flat: true } : {}) }, made.turnId), 30);
       return made;
     }
     case 'threads.edit': {

@@ -176,11 +176,13 @@ function linkTargetEnd(
     i = from;
     for (let depth = 0; ; i++) {
       const c = text[i];
-      if (c === undefined) return -1;
+      // A quote inside the run is just a character — a title only starts
+      // after a blank — and a candidate this long is no link anyway.
+      if (c === undefined || i - from > 8 * 1024) return -1;
       if (skip?.(i)) continue;
       if (c === '(') depth++;
       else if (c === ')') { if (depth === 0) break; depth--; }
-      else if (depth === 0 && (c === '"' || c === "'" || c === '\\' || isSpace(c))) break;
+      else if (depth === 0 && (c === '\\' || isSpace(c))) break;
     }
   }
   // An optional title: space or tab, then a quoted or (…) run, then ')'
@@ -221,15 +223,16 @@ function pairMatch(text: string, open: string, close: string, skip?: (i: number)
 
 // Positions inside `` ` `` runs, sorted and not overlapping: a run
 // opens a span only a run of the same length closes; one left open is
-// ordinary text, not code. An escaped backtick can't open one. The
-// runs are listed once, so an unmatched run never asks the rest of the
-// text to be read again.
+// ordinary text, not code. An escaped backtick can't OPEN a span — but
+// a backslash inside one is a plain character, so an escaped run still
+// closes one. The runs are listed once, so an unmatched run never asks
+// the rest of the text to be read again.
 export function codeSpans(text: string): Array<[number, number]> {
   const esc = escapedMask(text);
   const starts: number[] = [];
   const ends: number[] = [];
   for (let i = 0; i < text.length; ) {
-    if (text[i] !== '`' || esc[i]) { i++; continue; }
+    if (text[i] !== '`') { i++; continue; }
     let j = i;
     while (j < text.length && text[j] === '`') j++;
     starts.push(i);
@@ -245,6 +248,7 @@ export function codeSpans(text: string): Array<[number, number]> {
   }
   const spans: Array<[number, number]> = [];
   for (let k = 0; k < starts.length; k++) {
+    if (esc[starts[k]!]) continue; // escaped runs can close, never open
     const list = byLen.get(ends[k]! - starts[k]!)!;
     // The next run of the same length is this one's closer — a binary
     // search finds it in the list these runs already sit in.
@@ -529,10 +533,38 @@ const LINK_LABELS_MAX = 16 * 1024;
 export function linkLabels(text: string, inside?: string): string {
   const head = text.length > LINK_LABELS_MAX ? text.slice(0, LINK_LABELS_MAX) : text;
   const tail = text.slice(head.length);
-  // Text that already carries the sentinel letters can't park escapes
-  // behind them — rare custom-glyph input falls back to unescaping a
-  // label as it flattens, whose marks may then re-parse.
-  const parked = !/[\uE000-\uE002]/.test(head);
+  // Text that already carries the sentinel letters can't park behind
+  // them — rare custom-glyph input falls back to unescaping a label as
+  // it flattens and to seeing its spans only for the one aligned pass.
+  const parked = !/[\uE000-\uF8FF]/.test(head);
+  // Code in the input stays code however the flatten rewrites around
+  // it: every letter inside a span — as `inside` sees the spans, so a
+  // closer past the bound still counts — parks behind a sentinel until
+  // the whole loop settles, and its marks can't re-parse as links on a
+  // later pass (whose positions no longer line up with `inside`).
+  let work = head;
+  const codeBack: string[] = [];
+  if (parked) {
+    const judged = inside ? inside.slice(0, head.length + 8 * 1024) : head;
+    const mask = new Uint8Array(head.length);
+    for (const [a, b] of codeSpans(judged)) mask.fill(1, a, Math.min(b, head.length));
+    const sent = new Map<string, number>();
+    const chars = head.split('');
+    let ok = true;
+    for (let i = 0; i < chars.length && ok; i++) {
+      if (!mask[i]) continue;
+      let s = sent.get(chars[i]!);
+      if (s === undefined) {
+        s = codeBack.length;
+        if (s > 0xf8ff - 0xe100) { ok = false; break; }
+        sent.set(chars[i]!, s);
+        codeBack.push(chars[i]!);
+      }
+      chars[i] = String.fromCharCode(0xe100 + s);
+    }
+    if (ok) work = chars.join('');
+  }
+  const unCode = (s: string): string => (codeBack.length ? s.replace(/[\uE100-\uF8FF]/g, (c) => codeBack[c.charCodeAt(0) - 0xe100] ?? c) : s);
   const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true, honorEscapes: true };
   const once = (s: string, judge?: string): string => {
     let cur = s;
@@ -571,17 +603,17 @@ export function linkLabels(text: string, inside?: string): string {
       cur = t;
     }
   };
-  let cur = head;
+  let cur = work;
   for (let reps = 0; ; ) {
     // `inside` only aligns while the words still do — a rewritten pass
-    // shifts positions, so only the first one judges against it, and a
-    // window ahead of the input bounds that judging's work. Restoring
-    // sentinels can hand back a readable link (`[b](c)`), so run again
-    // until the words stop changing and the result is flat wherever
-    // it's flattened next.
+    // shifts positions, so only the first one judges escapes against it
+    // (the spans it saw are already parked). Restoring sentinels can
+    // hand back a readable link (`[b](c)`), so run again until the
+    // words stop changing and the result is flat wherever it's
+    // flattened next; the parked code letters come back only then.
     const judge = reps === 0 && inside ? inside.slice(0, cur.length + 8 * 1024) : undefined;
     const next = once(cur, judge);
-    if (next === cur || ++reps === 16) return next + tail;
+    if (next === cur || ++reps === 16) return unCode(next) + tail;
     cur = next;
   }
 }
