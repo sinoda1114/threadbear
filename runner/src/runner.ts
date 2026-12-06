@@ -134,7 +134,7 @@ import { networkPart, type NetworkPart } from './runner/network.ts';
 import { poolsPart, type PoolsPart } from './runner/pools.ts';
 import { handoversPart, type HandoversPart } from './runner/handovers.ts';
 import { movesPart, type MovesPart } from './runner/moves.ts';
-import { linkLabels } from './linear-text.ts';
+import { linkLabels, linkStubEnd } from './linear-text.ts';
 import { movingFreezes, movingPacked, PACKED_REFUSAL, type ThreadMoving } from './moves.ts';
 import { stoppedWorkPart, type StoppedWorkPart } from './runner/stopped-work.ts';
 import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.ts';
@@ -6406,10 +6406,17 @@ export class Runner {
     const source = flattened || q.text;
     const row = oneLine(source, LIMITS.previewChars);
     // A link the bounds or the cut left half-written ends the excerpt as
-    // `[label](` plus its mark: drop the stub when something was cut —
-    // `f[0](x` words left unclosed aren't one.
-    const stub = (bounded.length < words.length || source.length > row.length) ? /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/.exec(row) : null;
-    const excerpt = (stub ? row.slice(0, stub.index).trimEnd() + '…' : row) || 'Picture';
+    // `[label](` plus its mark: drop the stub — but only where something
+    // was really cut (oneLine's own trim doesn't count), and only where
+    // cutting there wouldn't split a secret, which the plain cut never
+    // did.
+    const cut = bounded.length < words.length || source.replace(/\s+/g, ' ').trim().length > LIMITS.previewChars;
+    const stubAt = cut ? linkStubEnd(row) : -1;
+    const stubbed = stubAt > 0 && safeEnd(row, stubAt) === stubAt ? row.slice(0, stubAt).trimEnd() + '…' : row;
+    // Sync flattens the row it gets, so give it a fixed point: a link a
+    // half-shown code span still held flattens here, not there — another
+    // Mac's and the phone's note then match this one's.
+    const excerpt = safeTransform(stubbed, (s) => linkLabels(s)) || 'Picture';
     // The title's flattening too, worked out before any record changes:
     // a failure there shouldn't leave the split half-made.
     const title = safeTransform(st.rec.title, (s) => linkLabels(s.replace(/\s+/g, ' '))).trim() || 'the other thread';

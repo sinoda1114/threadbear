@@ -122,14 +122,19 @@ export type LinkShape = {
   targetNestsParens?: boolean;
   // A `[…](…)` inside a `` `…` `` run is code, not a link: skip it.
   skipCodeSpans?: boolean;
+  // A `<…>` target runs to its `>` then `)`; parens inside it aren't the
+  // pair table's business. Off for callers that don't write that form.
+  targetAngleBrackets?: boolean;
 };
 
 // For each '(' its ')' and each ')' its '(' — one stack pass, so a
-// question after it is a lookup. -1 where unmatched.
-function pairMatch(text: string, open: string, close: string): Int32Array {
+// question after it is a lookup. -1 where unmatched. A `skip` position
+// (code, say) counts for neither side.
+function pairMatch(text: string, open: string, close: string, skip?: (i: number) => boolean): Int32Array {
   const match = new Int32Array(text.length).fill(-1);
   const stack: number[] = [];
   for (let i = 0; i < text.length; i++) {
+    if (skip?.(i)) continue;
     if (text[i] === open) stack.push(i);
     else if (text[i] === close && stack.length) {
       const o = stack.pop()!;
@@ -169,10 +174,6 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
   // its own open, so the open's answer is just its match (one pass
   // builds the table). An unmatched open is no link: skip to the next
   // "[".
-  let brackets: Int32Array | undefined;
-  let parens: Int32Array | undefined;
-  const titleEnd = shape.titleNestsBrackets ? (from: number) => (brackets ??= pairMatch(text, '[', ']'))[from - 1]! : titleStops;
-  const targetEnd = shape.targetNestsParens ? (from: number) => (parens ??= pairMatch(text, '(', ')'))[from - 1]! : targetStops;
   let inCode: ((p: number) => boolean) | undefined;
   if (shape.skipCodeSpans) {
     const spans = codeSpans(text);
@@ -182,6 +183,11 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
       return s < spans.length && spans[s]![0] <= p;
     };
   }
+  let brackets: Int32Array | undefined;
+  let parens: Int32Array | undefined;
+  const titleEnd = shape.titleNestsBrackets ? (from: number) => (brackets ??= pairMatch(text, '[', ']', inCode))[from - 1]! : titleStops;
+  const targetEnd = shape.targetNestsParens ? (from: number) => (parens ??= pairMatch(text, '(', ')', inCode))[from - 1]! : targetStops;
+  const gtStops = shape.targetAngleBrackets ? seeker(text, (c) => c === '>') : () => -1;
   let out = '';
   let copied = 0;
   for (let p = text.indexOf('['); p >= 0; ) {
@@ -198,8 +204,8 @@ export function replaceLinks(text: string, shape: LinkShape, replace: (title: st
     // one).
     let r = -1;
     if (text[q] === ']' && text[q + 1] === '(' && titleLen >= shape.titleMin && titleLen <= shape.titleMax) {
-      if (text[q + 2] === '<') {
-        const gt = text.indexOf('>', q + 3);
+      if (shape.targetAngleBrackets && text[q + 2] === '<') {
+        const gt = gtStops(q + 3);
         if (gt > 0 && text[gt + 1] === ')') r = gt + 1;
       } else r = targetEnd(q + 2);
     }
@@ -297,18 +303,22 @@ export function cssUrlCaptures(text: string): string[] {
   return out;
 }
 
-// A link target that means one: a scheme (`thread:`, `https:`) with no
-// space after its colon, a path, an anchor, a bare `?` query, `www.`, a
-// name ending in a known extension (`#fragment` or `?query` may follow
-// it). Without one, `[x](y)` is words that happen to hold the marks —
-// `handlers[0](event)`, `arr[i](see: bug)`, `a[0](event.target)` — and
-// stays as written. An empty target still counts.
-const LINK_TARGET = /^([a-z][a-z0-9+.-]*:\S|\/|#|\?|\.{1,2}\/|www\.|[^.\s]\S*\.(?:md|markdown|txt|html?|json|ya?ml|toml|xml|csv|pdf|png|jpe?g|gif|svg|webp|zip|gz|log|sh|py|js|ts|tsx|jsx|mjs|rs|go|rb|java|kt|swift|c|h|cpp|hpp|cs|sql|ini|cfg|conf|lock|env)(?:[?#]\S*)?$|\S*\/)/i;
+// A target that is plainly a link's: a `//` scheme, a leading `/`, `#`,
+// `?`, `./`, `../`, or `www.`. Those flatten wherever the "[" sits. Any
+// other whitespace-free target (`docs/guide.md`, `LICENSE`, `a:1`, an
+// empty one) flattens only when the "[" stands alone — start or after a
+// non-word character — so `handlers[0](event)`, `arr[i](n/2)` and
+// `fns[0](config.json)` stay written as the calls they are.
+const LINK_STRONG = /^([a-z][a-z0-9+.-]*:\/\/|\/|#|\?|\.{1,2}\/|www\.)/i;
 
-// A bare word (`LICENSE`, `release-2026`) is a target too — but only
-// where the "[" doesn't follow a word character, so `foo [x](LICENSE)`
-// flattens and `handlers[0](event)` stays a call, written as it was.
-const LINK_WORD = /^[\p{L}\p{N}_.~-]+$/u;
+// A note row that was cut can end with a link's half-written stub —
+// `[label](` plus its fragment. Its start, or -1. `[…]` inside the
+// label still counts; a `(` inside the target does.
+const LINK_STUB = /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/;
+export function linkStubEnd(text: string): number {
+  const m = LINK_STUB.exec(text);
+  return m ? m.index : -1;
+}
 
 // Every `[label](target)` link flattened to its label until none are
 // left, nested ones included — a link inside the marks of words kept as
@@ -317,14 +327,17 @@ const LINK_WORD = /^[\p{L}\p{N}_.~-]+$/u;
 // pass is a linear scan over the input, so callers keep it short (a
 // title or an excerpt, a few hundred characters).
 export function linkLabels(text: string): string {
-  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true };
+  const shape: LinkShape = { titleStopsAtNewline: false, titleMin: 1, titleMax: Infinity, targetStopsAtSpace: false, targetMin: 0, targetNestsParens: true, titleNestsBrackets: true, skipCodeSpans: true, targetAngleBrackets: true };
   for (let pass = 0; pass < 64; pass++) {
     const t = replaceLinks(text, shape, (title, target, at) => {
-      // Spaces and <> are marks around the real target.
-      const t2 = target.trim().replace(/^<([\s\S]*)>$/, '$1');
-      if (t2 === '' || LINK_TARGET.test(t2)) return title;
-      if (LINK_WORD.test(t2) && (at === 0 || !/[\p{L}\p{N}_]/u.test(text[at - 1]!))) return title;
-      return null;
+      // Spaces and <> are marks around the real target, and an optional
+      // title (`guide.md "Guide"`) isn't part of it either.
+      const t2 = target.trim();
+      const wrapped = /^<([\s\S]*)>$/.exec(t2);
+      const raw = wrapped ? wrapped[1]! : t2;
+      const tgt = /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
+      const lone = at === 0 || !/[\p{L}\p{N}_]/u.test(text[at - 1]!);
+      return LINK_STRONG.test(tgt) || (lone && (tgt === '' || /^\S+$/.test(tgt))) ? title : null;
     });
     if (t === text) return text;
     text = t;

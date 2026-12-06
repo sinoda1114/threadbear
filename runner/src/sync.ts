@@ -18,7 +18,7 @@ import { moveInfoFrom, type MoveInfo, type MovePreview, type MoveRow, type Moves
 import { START_CARD } from './cross-runner.ts';
 import { asPushFailing, pushFailingText, type PushFailing } from './push-failing.ts';
 import { wakeNote } from './wake-note.ts';
-import { linkLabels } from './linear-text.ts';
+import { linkLabels, linkStubEnd } from './linear-text.ts';
 import type { PoolBackend } from './shared-pools.ts';
 import type { SharedPool } from './pools.ts';
 import type { SharedReading } from './usage.ts';
@@ -1693,18 +1693,19 @@ export function toMessageDoc(threadId: string, e: PersistedEvent, scrub: (text: 
     const want = isNoteForBackend(e) ? scrub(e.text) : '';
     // Note rows are plain text on every surface, so any link the words
     // hold — a title that kept one, a note logged while the split notes
-    // still carried theirs — goes up as its label. The flatten's bound
-    // is wide enough that a link's URL doesn't spend
-    // the note's room: what only the labels would keep stays readable.
-    // A link a bound or the cut left half-written ends the row as
-    // `[label](` plus its mark — drop the stub when something was cut;
-    // `f[0](x` words left unclosed aren't one, so an uncut row keeps its
-    // ending.
+    // still carried theirs — goes up as its label. The runner's own
+    // shaped notes are already flat, so the same pass leaves them as
+    // they stand. The flatten's bound is wide enough that a link's URL
+    // doesn't spend the note's room: what only the labels would keep
+    // stays readable. A link a bound or the cut left half-written ends
+    // the row as `[label](` plus its mark — drop the stub when something
+    // was cut; `f[0](x` words left unclosed aren't one, so an uncut row
+    // keeps its ending.
     const bounded = want.slice(0, safeEnd(want, NOTE_CHARS * 8));
     const flat = linkLabels(bounded).trim();
     const cut = cutSafely(flat, NOTE_CHARS);
-    const stub = cut.length < flat.length || bounded.length < want.length ? /\[(?:[^\][]|\[[^\]]*\])*\]\([^\s)]*$/.exec(cut) : null;
-    const text = stub ? cut.slice(0, stub.index).trimEnd() : cut;
+    const stub = cut.length < flat.length || bounded.length < want.length ? linkStubEnd(cut) : -1;
+    const text = stub >= 0 ? cut.slice(0, stub).trimEnd() : cut;
     return text ? { threadId, seq: e.seq, role: 'note', text, ...turn, at: e.ts } : undefined;
   }
   if (e.type === 'plan.proposed') {
