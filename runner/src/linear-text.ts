@@ -564,6 +564,15 @@ export function linkStubEnd(text: string, inside?: string): number {
     if (esc[p] || code[p]) continue;
     const m = LINK_STUB.exec(text.slice(p)) ?? LINK_STUB_ROOMY.exec(text.slice(p));
     if (!m) continue;
+    // A blank-labelled link is written to stay — cutting it would leave
+    // the row just its mark. And a scrub mask's label before ordinary
+    // parens is words, not a half-written link — the flatten keeps it
+    // (sync.test seq 26), so the stub check does too; before a real
+    // target it's still a stub.
+    if (!m[1]!.trim()) continue;
+    if (/^REDACTED/.test(m[1]!.trim()) && !STUB_STRONG.test(m[2]!)) continue;
+    if (p > 0 && (/[A-Za-z0-9_$\\]/.test(text[p - 1]!) || (text[p - 1] === '.' && text[p - 2] === '?'))
+      && !STUB_STRONG.test(m[2]!) && !loneLabel(m[1]!)) continue;
     // What the row hides can prove it was never a link — a ')' that
     // still isn't one, or a blank at depth 0 ending a bare target.
     // Still open at the window's edge stays a half-written link.
@@ -581,15 +590,6 @@ export function linkStubEnd(text: string, inside?: string): number {
       }
       if (disproved) continue;
     }
-    // A blank-labelled link is written to stay — cutting it would leave
-    // the row just its mark. And a scrub mask's label before ordinary
-    // parens is words, not a half-written link — the flatten keeps it
-    // (sync.test seq 26), so the stub check does too; before a real
-    // target it's still a stub.
-    if (!m[1]!.trim()) continue;
-    if (/^REDACTED/.test(m[1]!.trim()) && !STUB_STRONG.test(m[2]!)) continue;
-    if (p > 0 && (/[A-Za-z0-9_$\\]/.test(text[p - 1]!) || (text[p - 1] === '.' && text[p - 2] === '?'))
-      && !STUB_STRONG.test(m[2]!) && !loneLabel(m[1]!)) continue;
     return p;
   }
   return -1;
@@ -640,7 +640,19 @@ function judgeLink(src: string, title: string, target: string, at: number, parke
   const t2 = target.trim();
   const wrapped = /^<((?:\\[\s\S]|[^>\n\\])*)>(?:\s+["'(][\s\S]*)?$/.exec(t2);
   const raw = wrapped ? wrapped[1]! : t2;
-  const tgt = wrapped ? raw : /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1] ?? raw;
+  const tgt = wrapped ? raw : (() => {
+    // A bare target's own parens can't open a title — the split counts
+    // only where what would be left balances (`a(foo "bar")` keeps its
+    // marks rather than drop its target for a fake title).
+    const t = /^(\S+)\s+["'(][\s\S]*$/.exec(raw)?.[1];
+    if (t === undefined) return raw;
+    let d = 0;
+    for (const c of t) {
+      if (c === '(') d++;
+      else if (c === ')' && --d < 0) return raw;
+    }
+    return d === 0 ? t : raw;
+  })();
   const glued = at > 0 && (/[A-Za-z0-9_$]/.test(src[at - 1]!)
     // `handlers?.[name](event)` — an optional call's index, not marks.
     || (src[at - 1] === '.' && src[at - 2] === '?'));
@@ -709,13 +721,17 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
   // each round exempts the runs inside the links found so far, and a
   // round that finds none is the last.
   const inLink = new Uint8Array(judged.length);
-  const escOnly = (p: number): boolean => esc[p] === 1;
-  const escBrackets = pairMatch(judged, '[', ']', escOnly);
+  // Ticks are exempted only inside a confirmed link's marks: its own label may
+  // hold real code, whose ticks must still pair so the label stays readable.
+  const inMarks = new Uint8Array(judged.length);
   const preSeek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
   const cover = new Int32Array(judged.length);
   for (let rounds = 0; rounds < 8 && fuel.left > 0; rounds++) {
     cover.fill(-1);
-    for (const [a, b] of codeSpans(judged, (p) => inLink[p] === 1)) cover.fill(a, a, Math.min(b, judged.length));
+    for (const [a, b] of codeSpans(judged, (p) => inMarks[p] === 1)) cover.fill(a, a, Math.min(b, judged.length));
+    // The bracket pairing too reads this round's spans — a "[" inside
+    // code isn't the label's mate, nor is a "]" inside it a link's end.
+    const escBrackets = pairMatch(judged, '[', ']', (p) => esc[p] === 1 || cover[p]! >= 0);
     let found = 0;
     for (let i = judged.indexOf(']('); i >= 0 && i < head.length && fuel.left > 0; i = judged.indexOf('](', i + 1)) {
       if (inLink[i]) continue;
@@ -732,13 +748,14 @@ export function linkLabels(text: string, inside?: string, used?: { n: number }):
       fuel.left -= i - open;
       if (end >= 0 && judgeLink(judged, judged.slice(open + 1, i), judged.slice(i + 2, end), open, false) !== null) {
         for (let p = open; p <= end; p++) inLink[p] = 1;
+        for (let p = i; p <= end; p++) inMarks[p] = 1;
         found++;
       }
     }
     if (found === 0) break;
   }
   const code = new Uint8Array(judged.length);
-  for (const [a, b] of codeSpans(judged, (p) => inLink[p] === 1)) code.fill(1, a, b);
+  for (const [a, b] of codeSpans(judged, (p) => inMarks[p] === 1)) code.fill(1, a, b);
   const skip = (p: number): boolean => esc[p] === 1 || code[p] === 1;
   const seek = { gt: seeker(judged, (c) => c === '>'), dq: seeker(judged, (c) => c === '"'), sq: seeker(judged, (c) => c === "'"), pc: seeker(judged, (c) => c === ')') };
   const brackets = pairMatch(judged, '[', ']', skip);
@@ -904,14 +921,25 @@ export function splitExcerpt(text: string, limit: number): { excerpt: string } {
   const words = text.trimStart();
   const bounded = words.slice(0, safeEnd(words, LINK_LABELS_MAX));
   const usage = { n: 0 };
-  const flattened = safeTransform(bounded, (s) => flatWords(s, words, usage));
+  let firstFlat = true;
+  const flattened = safeTransform(bounded, (s) => {
+    const u = { n: 0 };
+    const out = flatWords(s, words, u);
+    // safeTransform can run the rewrite again on the masked text, whose
+    // reach reports a shorter read — only the first call's count is
+    // this input's.
+    if (firstFlat) { usage.n = u.n; firstFlat = false; }
+    return out;
+  });
   // A flatten that left only blanks keeps the written words as the
   // preview, not a "Picture" — the safe prefix of them, never a raw
   // slice that could end mid-secret. When nothing was safe to keep the
   // row comes out as the cut's mark alone.
   const source = flattened.trim() ? flattened : bounded;
   const squashed = safeTransform(source, squashWords).trim();
-  const row = cutSafely(squashed, limit, '…');
+  // Nothing safe to keep can still preview as the words' own start —
+  // the cut below has the masked fallback that knows them.
+  const row = cutSafely(squashed || squashWords(words.slice(0, LINK_LABELS_MAX)).trim(), limit, '…');
   // A link the bounds or the cut left half-written ends the excerpt as
   // `[label](` plus its mark: drop the stub — but only where something
   // was really cut (the cut's own mark doesn't count), and only where
@@ -1003,7 +1031,11 @@ export function splitNotes(text: string, title: string, limit: number): { excerp
   // The same mask check guards it: a refused rewrite keeps the
   // link-shaped words, `flat` stays off, and sync flattens them in the
   // masked context like it always has.
-  const noteTo = safeTransform(`Split a queued message into its own thread: “${excerpt}”`, linkLabels);
+  // A fence that opens the excerpt keeps its line edge in the quote —
+  // off the line's edge it stops being a fence, and the code inside it
+  // would read as links to flatten.
+  const quoted = /^(`{3,}|~{3,})/.test(excerpt) ? `“\n${excerpt}”` : `“${excerpt}”`;
+  const noteTo = safeTransform(`Split a queued message into its own thread: ${quoted}`, linkLabels);
   const noteFrom = safeTransform(`Split from ${t}: this message was queued behind another turn there.`, linkLabels);
   return { excerpt, noteTo, noteFrom, flatTo: linkLabels(noteTo) === noteTo, flatFrom: linkLabels(noteFrom) === noteFrom };
 }
