@@ -657,6 +657,8 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     // or digits and a dot — earns the hand-back too, and whitespace
     // before the separator is scanned however long the run is.
     assert.equal(scrub("note: longprefix:.refresh_token: AbCd0123!xyZ"), "note: longprefix:.refresh_token: [REDACTED]");
+    assert.equal(scrub("env: cfg-aaaa:2024-refresh_token: ZQW8secretvalue12345"), "env: cfg-aaaa:2024-refresh_token: [REDACTED]");
+    assert.equal(scrub("env: cfg-aaaa:2024-refresh_token = ZQW8secretvalue12345"), "env: cfg-aaaa:2024-refresh_token = [REDACTED]");
     assert.equal(scrub("note: REFRESH_TOKEN" + " ".repeat(200) + "= AbCd0123!xyZ"), "note: REFRESH_TOKEN" + " ".repeat(200) + "= [REDACTED]");
     // The tail scan reads the whole run, not a window: a name behind
     // hundreds of modifier letters still earns the hand-back.

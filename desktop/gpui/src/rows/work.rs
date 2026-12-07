@@ -941,8 +941,22 @@ fn note_fold_line(note: &str) -> String {
             .take(300)
             .collect()
     } else {
-        let joined = lines.join(" ");
-        joined.chars().take(300).collect()
+        // Join only as much as the cap can show: a note's first paragraph
+        // has no length limit, and this line is shaped every frame.
+        let mut out = String::new();
+        let mut count = 0usize;
+        for line in &lines {
+            if !out.is_empty() {
+                out.push(' ');
+                count += 1;
+            }
+            out.push_str(line);
+            count += line.chars().count();
+            if count >= 300 {
+                break;
+            }
+        }
+        out.chars().take(300).collect()
     }
 }
 
@@ -996,6 +1010,6 @@ mod gap_tip_tests {
         assert_eq!(super::note_fold_line("  \n  "), "");
         // The fold caps its length: the row shapes it every frame.
         let long = super::note_fold_line(&"word ".repeat(200));
-        assert!(long.len() <= 300);
+        assert!(long.chars().count() <= 300);
     }
 }

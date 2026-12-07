@@ -337,6 +337,18 @@ const secretRules: SecretRule[] = [
         core = bare.slice(0, end);
         if (end === bare.length) {
           const nameShape = /^(?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80}$/;
+          // The rule's own lookbehind doesn't exclude a dash, so it can
+          // open a match mid-run right after one: a run the shape drops
+          // as a whole (`2024-refresh_token`) can still end in a name it
+          // would catch alone. One retry past the run's last dash stays
+          // linear, and the rescan reads the longest name there itself.
+          const secretTailLen = (run: string): number => {
+            if (run && nameShape.test(run) && nameHoldsSecret(run)) return run.length;
+            const dash = run.lastIndexOf("-");
+            if (dash < 0) return 0;
+            const suffix = run.slice(dash + 1);
+            return suffix && nameShape.test(suffix) && nameHoldsSecret(suffix) ? suffix.length : 0;
+          };
           let sepLen = 0;
           if (core.endsWith(":=")) sepLen = 2;
           else if (/[:=]$/.test(core) && !core.endsWith("==")) sepLen = 1;
@@ -344,7 +356,8 @@ const secretRules: SecretRule[] = [
             let runStart = core.length - sepLen;
             while (runStart > 0 && isNameChar(core[runStart - 1]!)) runStart--;
             const run = core.slice(runStart, core.length - sepLen);
-            if (nameShape.test(run) && nameHoldsSecret(run)) handBack = core.length - runStart;
+            const tailLen = secretTailLen(run);
+            if (tailLen) handBack = tailLen + sepLen;
           } else {
             // A spaced separator sits past the match: scan the
             // whitespace run by hand — a regex's greedy "\s+" would
@@ -358,7 +371,8 @@ const secretRules: SecretRule[] = [
               let runStart = core.length;
               while (runStart > 0 && isNameChar(core[runStart - 1]!)) runStart--;
               const run = core.slice(runStart);
-              if (run && nameShape.test(run) && nameHoldsSecret(run)) handBack = core.length - runStart;
+              const tailLen = secretTailLen(run);
+              if (tailLen) handBack = tailLen;
             }
           }
         }
