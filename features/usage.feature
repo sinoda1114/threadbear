@@ -22,9 +22,18 @@ Feature: The Usage panel and its honey pot
   Scenario: A card for each pool, with what each login has left
     When I click the honey pot in the activity bar
     Then the Usage panel has a card for each pool: "Claude, Work, Codex, Personal, Weekends"
-    And in the "Claude" card, "alex@example.com" has "Weekly 78% left, Weekly Fable 71% left"
-    And in the "Claude" card, "alex+4@example.com" says "Limit reached"
-    And the "Personal" card names each login's provider: "Codex: alex@example.com, Claude: alex+3@example.com"
+    And in the "Claude" card, "alex" has "Weekly 78% left, Weekly Fable 71% left"
+    And in the "Claude" card, "alex+4" says "Limit reached"
+    And the "Personal" card names each login's provider: "Codex: Codex, Claude: alex+3"
+
+  # sinoda, 6 Dec 2026: two Claude folders signed in to one address both
+  # showed the address, twice. They go by their ids, as the composer chips do.
+  @usage.pools
+  Scenario: Two logins on one email go by their ids
+    When "claude-4" shares the email of "claude-main"
+    And I click the honey pot in the activity bar
+    Then in the "Claude" card, "claude-main" has "Weekly 78% left, Weekly Fable 71% left"
+    And in the "Claude" card, "claude-4" says "Limit reached"
 
   # Option B of Mike's 17 Nov review: a card per login with its logo, a ring
   # with its week, and one line where "Limit reached" sat over "Used up". A
@@ -32,9 +41,9 @@ Feature: The Usage panel and its honey pot
   @usage.pools
   Scenario: Each login's card has its logo, a ring and one line saying how it stands
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com" has the "claude" logo and a ring at 78%
-    And in the "Claude" card, "alex+4@example.com" has the "claude" logo and a ring at 31%
-    And in the "Claude" card, "alex+4@example.com"'s line starts "Used up, back"
+    Then in the "Claude" card, "alex" has the "claude" logo and a ring at 78%
+    And in the "Claude" card, "alex+4" has the "claude" logo and a ring at 31%
+    And in the "Claude" card, "alex+4"'s line starts "Used up, back"
     When a Grok login with no reading is added
     Then in the "Not in a pool" card, "Grok" has the "grok" logo and no ring
     And in the "Not in a pool" card, "Grok" says why: "Not read yet"
@@ -70,12 +79,12 @@ Feature: The Usage panel and its honey pot
   @usage.pools
   Scenario: A login's row opens to its charts and buttons when clicked, and shuts again
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com" is shut
+    Then in the "Claude" card, "alex" is shut
     When I click "claude-main"'s row in the Usage panel
-    Then in the "Claude" card, "alex@example.com" is open
-    And in the "Claude" card, "alex+4@example.com" is shut
+    Then in the "Claude" card, "alex" is open
+    And in the "Claude" card, "alex+4" is shut
     When I click "claude-main"'s row in the Usage panel
-    Then in the "Claude" card, "alex@example.com" is shut
+    Then in the "Claude" card, "alex" is shut
 
   # Ville Lahdenvuo-Malta, 30 Nov: a Monday-to-Friday week was run on
   # around the clock, so a busy Friday said it ran out on Sunday. The demo
@@ -86,7 +95,7 @@ Feature: The Usage panel and its honey pot
     Given "alex@example.com" has two weeks of tokens on weekdays only
     And it is Friday noon with 40% of its week left, after four weekdays
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com"'s line doesn't say it runs out
+    Then in the "Claude" card, "alex"'s line doesn't say it runs out
     And its ring's tooltip says "15% a day on weekdays, with quiet weekends"
     And its week chart's dashed line goes flat from Saturday to Monday
 
@@ -99,13 +108,13 @@ Feature: The Usage panel and its honey pot
     When I press "A login's own limit on one model" in Settings
     Then Settings' "Show Weekly Fable" switch is off
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com" has "Weekly 78% left"
+    Then in the "Claude" card, "alex" has "Weekly 78% left"
     # The GPUI app writes its settings at most every 300 ms, and the spec's
     # quit doesn't wait for that.
     When I wait a moment
     And the app is quit and opened again
     And I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com" has "Weekly 78% left"
+    Then in the "Claude" card, "alex" has "Weekly 78% left"
 
   # Mike, 3 Dec 2026: Show Weekly Fable was off, nothing in the panel said
   # so, and he asked for the meter as a new feature. Option B of that day's
@@ -121,7 +130,7 @@ Feature: The Usage panel and its honey pot
     And the open menu offers "Tell me when a week's about to go unused"
     When I choose "Show Weekly Fable" in Usage's settings menu
     Then Usage's settings menu has "Show Weekly Fable" unticked
-    And in the "Claude" card, "alex@example.com" has "Weekly 78% left"
+    And in the "Claude" card, "alex" has "Weekly 78% left"
     When I press "Usage settings" in the Usage panel
     And I choose "Tell me when a week's about to go unused" in Usage's settings menu
     Then Usage's settings menu has "Tell me when a week's about to go unused" unticked
@@ -133,9 +142,9 @@ Feature: The Usage panel and its honey pot
   @usage.pools
   Scenario: A login whose week will go unused offers Find work for it, which opens a thread on it
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com"'s line starts "About"
-    And in the "Claude" card, "alex@example.com" offers Find work for it
-    And in the "Claude" card, "alex+4@example.com" doesn't offer Find work for it
+    Then in the "Claude" card, "alex"'s line starts "About"
+    And in the "Claude" card, "alex" offers Find work for it
+    And in the "Claude" card, "alex+4" doesn't offer Find work for it
     When I press Find work for it on "claude-main"
     Then the open thread is "Ideas for alex@example.com's spare week"
     When I press Find work for it on "claude-main"
@@ -198,11 +207,11 @@ Feature: The Usage panel and its honey pot
     Then the honey pot has no dot
     When "claude-3"'s sign-in ends in 50 hours
     And I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex+3@example.com" warns its sign-in ends
+    Then in the "Claude" card, "alex+3" warns its sign-in ends
     And the honey pot has a dot
     And a line of the honey pot's tooltip starts "claude-3 (alex+3@example.com): sign-in ends"
     When "claude-4" is signed out
-    Then in the "Claude" card, "alex+4@example.com" says "Signed out"
+    Then in the "Claude" card, "alex+4" says "Signed out"
     And the honey pot's tooltip says "claude-4 (alex+4@example.com) is signed out"
     When "claude-4" is signed in again
     Then confetti was thrown for "claude-4" signing back in
@@ -213,9 +222,9 @@ Feature: The Usage panel and its honey pot
   @usage.sign-in
   Scenario: Each Claude login offers a year-long token, and one on a token says until when
     When I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex+3@example.com" offers a year-long token
+    Then in the "Claude" card, "alex+3" offers a year-long token
     When "claude-3" runs on a year-long token made today
-    Then in the "Claude" card, "alex+3@example.com" says it has a year-long token
+    Then in the "Claude" card, "alex+3" says it has a year-long token
     And confetti was thrown from "claude-3"'s Usage row
     And the honey pot has no dot
 
@@ -226,7 +235,7 @@ Feature: The Usage panel and its honey pot
     When "claude-3"'s sign-in ends in 50 hours
     And "claude-3"'s plan has ended
     And I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex+3@example.com" says "Plan ended"
+    Then in the "Claude" card, "alex+3" says "Plan ended"
     And the honey pot has no dot
 
 
@@ -240,14 +249,14 @@ Feature: The Usage panel and its honey pot
     Then the honey pot has no dot
     When "codex-main" is out of room with 2 resets left
     And I click the honey pot in the activity bar
-    Then in the "Codex" card, "alex@example.com" offers a reset, saying "2 resets left, the next expires"
+    Then in the "Codex" card, "Codex" offers a reset, saying "2 resets left, the next expires"
     And the honey pot has a dot
     And a line of the honey pot's tooltip starts "codex-main (alex@example.com): out of room, 2 resets left"
     When a usage thread "Codex work" uses "codex-main" in pool "codex"
     And I open the thread "Codex work"
     Then the "model" menu has a line ending "[2 resets left: Use a reset]"
     When I use a reset on "codex-main" in the Usage panel
-    Then in the "Codex" card, "alex@example.com" offers no reset
+    Then in the "Codex" card, "Codex" offers no reset
     And the honey pot has no dot
     And the "model" menu has no line ending "[2 resets left: Use a reset]"
 
@@ -255,20 +264,20 @@ Feature: The Usage panel and its honey pot
   Scenario: A Claude reset opens Claude Usage for confirmation
     When "claude-main" is out of room with 2 resets left
     And I click the honey pot in the activity bar
-    Then in the "Claude" card, "alex@example.com" offers "Open Claude Usage"
+    Then in the "Claude" card, "alex" offers "Open Claude Usage"
     When a usage thread "Claude work" uses "claude-main" in pool "claude"
     And I open the thread "Claude work"
     Then the "model" menu has a line ending "[2 resets left: Open Claude Usage]"
     When I open Claude Usage for "alex@example.com"
     Then "https://claude.ai/settings/usage" was opened through the app
-    And in the "Claude" card, "alex@example.com" offers "Open Claude Usage"
+    And in the "Claude" card, "alex" offers "Open Claude Usage"
 
   @usage.resets
   Scenario: A reset about to expire on a login that has used its week says so, and one with room to spare doesn't
     When "codex-main" has a reset expiring in 2 days
     And I click the honey pot in the activity bar
-    Then in the "Codex" card, "alex@example.com" offers a reset, saying "1 reset left, one expires"
+    Then in the "Codex" card, "Codex" offers a reset, saying "1 reset left, one expires"
     And a line of the honey pot's tooltip starts "codex-main (alex@example.com): a reset expires"
     When "codex-main"'s reset hint goes
-    Then in the "Codex" card, "alex@example.com" offers no reset
+    Then in the "Codex" card, "Codex" offers no reset
     And the honey pot has no dot

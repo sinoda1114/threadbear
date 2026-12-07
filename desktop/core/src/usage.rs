@@ -2123,7 +2123,7 @@ pub struct WeekChart {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoginRow {
     pub id: String,
-    /// Its email, or its title.
+    /// The name other login rows know it by (`AccountName.login`).
     pub name: String,
     pub note: Option<String>,
     /// "86M today" and its breakdown, once the stats have come and it's spent
@@ -2900,6 +2900,7 @@ pub fn cards_named<Tz: TimeZone>(
                             .accounts
                             .iter()
                             .map(|a| LoginRow {
+                                name: login_name(&a.id, accounts),
                                 reset: reset_line(a, accounts, now, zone),
                                 ..login_row(
                                     a,
@@ -2963,18 +2964,18 @@ fn login_row<Tz: TimeZone>(
     let spend = (status == Some(LoginStatus::NothingKnown))
         .then(|| spend_summary(stats, &account.id, now, zone))
         .flatten();
-    let name = account.name();
+    let full_name = account.name();
     LoginRow {
         id: account.id.clone(),
         tip: [
-            Some(name.clone()),
+            Some(full_name.clone()),
             account.plan.clone().filter(|_| !account.plan_ended),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(", "),
-        name,
+        name: full_name,
         note: account.note.clone().filter(|n| !n.is_empty()),
         today: spent_today(stats, &[account.id.as_str()], now, zone),
         dot: stats.is_some(),
@@ -4568,7 +4569,7 @@ mod tests {
             vec!["Claude", "Personal", "Weekends", "Not in a pool"]
         );
         let main = &c[0].sections[0].logins[0];
-        assert_eq!(main.name, "alex@example.com");
+        assert_eq!(main.name, "alex");
         assert_eq!(main.tip, "alex@example.com, Max");
         assert_eq!(
             main.meters
@@ -4601,6 +4602,8 @@ mod tests {
         );
         assert_eq!(c[0].sections[0].title, None);
         let codex = &c[1].sections[0].logins[0];
+        assert_eq!(codex.name, "Codex");
+        assert_eq!(codex.tip, "alex@example.com");
         assert_eq!(
             codex.more,
             vec!["64,390 credits · 2 limit resets available"],
@@ -4620,6 +4623,27 @@ mod tests {
         );
         assert!(!needs_newer_runner(&l.accounts));
         assert!(needs_newer_runner(&l.accounts[4..]));
+    }
+
+    #[test]
+    fn rows_tell_two_logins_with_one_email_apart() {
+        let a = |id: &str, note: Option<&str>| Account {
+            id: id.into(),
+            provider: "claude".into(),
+            email: Some("alex@example.com".into()),
+            note: note.map(Into::into),
+            usage: Some(
+                json!({ "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 80 }] }),
+            ),
+            ..Default::default()
+        };
+        let accounts = vec![a("claude-main", None), a("claude-2", Some("Hooks"))];
+        let pools = [pool("claude", "Claude", &["claude-main", "claude-2"])];
+        let c = cards(&pools, &accounts, None, true, at(13, 0), &zone());
+        let rows = &c[0].sections[0].logins;
+        assert_eq!(rows[0].name, "claude-main");
+        assert_eq!(rows[1].name, "Hooks");
+        assert_eq!(rows[0].tip, "alex@example.com");
     }
 
     #[test]

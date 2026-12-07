@@ -4,7 +4,7 @@
 // in DetailView.swift, AccountName, AccountUsageText). The Swift types' names
 // are in the comments; `desktop/gpui/src/new_thread.rs` draws what's here.
 use crate::inbox::{folder_name, parse_ms};
-use crate::logins::{provider_title, short_account_name, Account, Pool, RunnerLogins};
+use crate::logins::{provider_title, short_account_name, twin_label, Account, Pool, RunnerLogins};
 use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -241,6 +241,9 @@ pub fn login_name(id: &str, accounts: &[Account]) -> String {
     let Some(account) = accounts.iter().find(|a| a.id == id) else {
         return id.to_owned();
     };
+    if let Some(label) = twin_label(account, accounts) {
+        return label;
+    }
     if account.provider_id() == "codex" {
         return short_account_name(id, accounts);
     }
@@ -272,6 +275,9 @@ pub fn account_label(id: &str, accounts: &[Account]) -> String {
     let Some(account) = accounts.iter().find(|a| a.id == id) else {
         return id.to_owned();
     };
+    if let Some(label) = twin_label(account, accounts) {
+        return label;
+    }
     if account.provider_id() == "codex" {
         return short_account_name(id, accounts);
     }
@@ -1831,6 +1837,22 @@ mod tests {
         assert_eq!(account_label("claude-3", &l.accounts), "studio");
         assert_eq!(account_label("codex-main", &l.accounts), "Codex");
         assert_eq!(login_name("claude-2", &l.accounts), "work");
+    }
+
+    #[test]
+    fn login_names_tell_two_logins_with_one_email_apart() {
+        let a = |id: &str, note: Option<&str>| Account {
+            id: id.into(),
+            provider: "claude".into(),
+            email: Some("alex@example.com".into()),
+            note: note.map(Into::into),
+            ..Default::default()
+        };
+        let accounts = vec![a("claude-main", None), a("claude-2", Some("Hooks"))];
+        assert_eq!(login_name("claude-main", &accounts), "claude-main");
+        assert_eq!(login_name("claude-2", &accounts), "Hooks");
+        assert_eq!(account_label("claude-main", &accounts), "claude-main");
+        assert_eq!(account_label("claude-2", &accounts), "Hooks");
     }
 
     #[test]

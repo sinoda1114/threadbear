@@ -107,6 +107,13 @@ Then('in the {string} card, {string} says why: {string}', async function (this: 
   await this.until(`${name} in ${card} saying ${why}`, (d) => login(d, card, name)?.why === why);
 });
 
+When('{string} shares the email of {string}', async function (this: ThreadbearWorld, id: string, other: string) {
+  const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: { id: string; email?: string; title?: string }[] };
+  const email = accounts.find((a) => a.id === other)?.email;
+  assert.ok(email, `${other} has no email in the mock`);
+  await this.app.do({ cmd: 'mock', method: 'accounts', params: { accounts: accounts.map((a) => (a.id === id ? { ...a, email, title: email } : a)) } });
+});
+
 /** A Grok login with no usage, as the runner lists one it can't read a limit for. */
 When('a Grok login with no reading is added', async function (this: ThreadbearWorld) {
   const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: object[] };
