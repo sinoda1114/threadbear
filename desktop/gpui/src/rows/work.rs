@@ -930,12 +930,16 @@ fn note_fold_line(note: &str) -> String {
         lines.push(t);
     }
     if lines.is_empty() {
-        // All blanks: the first line stands for it — never a break in a
-        // one-line row.
+        // All blanks: the first line stands for it, trimmed and capped
+        // like the rest — the row shapes whatever this returns every
+        // frame, and a stray \r is a break in a one-line row.
         note.split(['\n', '\u{2028}', '\u{2029}'])
             .next()
             .unwrap_or("")
-            .to_owned()
+            .trim()
+            .chars()
+            .take(300)
+            .collect()
     } else {
         let joined = lines.join(" ");
         joined.chars().take(300).collect()
@@ -989,7 +993,7 @@ mod gap_tip_tests {
         assert_eq!(super::note_fold_line("\n\n  body"), "body");
         // A note of only blanks folds to its first line — never a
         // break in a one-line row.
-        assert_eq!(super::note_fold_line("  \n  "), "  ");
+        assert_eq!(super::note_fold_line("  \n  "), "");
         // The fold caps its length: the row shapes it every frame.
         let long = super::note_fold_line(&"word ".repeat(200));
         assert!(long.len() <= 300);
