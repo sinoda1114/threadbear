@@ -658,6 +658,18 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     // before the separator is scanned however long the run is.
     assert.equal(scrub("note: longprefix:.refresh_token: AbCd0123!xyZ"), "note: longprefix:.refresh_token: [REDACTED]");
     assert.equal(scrub("note: REFRESH_TOKEN" + " ".repeat(200) + "= AbCd0123!xyZ"), "note: REFRESH_TOKEN" + " ".repeat(200) + "= [REDACTED]");
+    // The tail scan reads the whole run, not a window: a name behind
+    // hundreds of modifier letters still earns the hand-back.
+    assert.equal(scrub("note: " + "0".repeat(83) + ".password: AbCd0123!xyZ"), "note: " + "0".repeat(83) + ".password: [REDACTED]");
+    assert.equal(scrub("note: x:" + "1".repeat(200) + ".password: AbCd0123!xyZ"), "note: x:" + "1".repeat(200) + ".password: [REDACTED]");
+    // A masked value's tail hides a name the same as a benign one's:
+    // the name goes back and its own value is read.
+    assert.equal(scrub("secret:myapp-db-password: hunter2hunter2"), "secret:[REDACTED]myapp-db-password: [REDACTED]");
+    // The call purse is a nested scan's: a long benign top-level value
+    // doesn't spend it, so later siblings keep their own budget.
+    const drain = `note: ${"A".repeat(2 * 1024 * 1024)} `;
+    const sibling = "note: a:bbbbbbbbbbbbbbbbbbbbbbbb";
+    assert.ok(scrub(drain + sibling).endsWith(sibling));
     // The tail goes back whether or not the rescan redacted anything:
     // a second secret's name at the end still gets its own scan.
     const mixed = scrub("note:x_token=aaaaaaaaaaaabbb:password: topsecretvalue123");

@@ -154,10 +154,20 @@ type BareFuel = { chain: number; call: number };
 const BARE_VALUE_FUEL = 1 << 18;
 const BARE_CALL_FUEL = BARE_VALUE_FUEL * 8;
 const freshFuel = (): BareFuel => ({ chain: BARE_VALUE_FUEL, call: BARE_CALL_FUEL });
+const isNameChar = (ch: string): boolean =>
+  (ch >= "a" && ch <= "z") ||
+  (ch >= "A" && ch <= "Z") ||
+  (ch >= "0" && ch <= "9") ||
+  ch === "_" ||
+  ch === "." ||
+  ch === "-";
 function rescanBare(value: string, fuel: BareFuel): string {
   const outer = fuel.chain;
   fuel.chain = outer - value.length;
-  fuel.call -= value.length;
+  // The call purse is only consulted inside a rescan, so only a nested
+  // scan spends it — a top-level value's scan is its share of the text,
+  // and spending here would starve the nested scans of later siblings.
+  if (outer < BARE_VALUE_FUEL) fuel.call -= value.length;
   try {
     return redactSecrets(value, true, fuel).text;
   } finally {
@@ -302,7 +312,81 @@ const secretRules: SecretRule[] = [
       const [doubleQuoted, singleQuoted, escapedQuoted, bare] = values;
       const value = doubleQuoted ?? singleQuoted ?? escapedQuoted ?? bare ?? "";
       let emit = match;
-      if (!nameHoldsSecret(name) || refersToSecret(value, bare === undefined)) {
+      // A bare value's tail can be a name whose own value sits past
+      // this match, in two shapes: glued to its separator (`a:password:
+      // <secret>`) or alone with a spaced separator past the match
+      // (`KEY = <x>` — the class can't hold the space). Hand the tail
+      // back so the scan tries it as a name of its own — whichever
+      // branch the match itself takes, since a masked value's tail can
+      // hide a name just as a benign one's can. The tail is found by
+      // scanning back over the run's own letters, not a fixed window:
+      // the name part is 81 letters at most, but the leading modifiers
+      // the rule allows (`.password`, `1_.token`) have no cap, and a
+      // window cut mid-run both misses the true tail and invents a word
+      // boundary that isn't in the text. Runs don't overlap, so the
+      // backward scans of a text's matches stay linear in all. Only a
+      // secret's name earns the hand-back — a benign `a:` tail would
+      // re-try every level of a chain.
+      let end = 0, core = "", handBack = 0;
+      if (bare !== undefined) {
+        // A trailing close-quote is the sentence's own — the class
+        // takes it as part of the value — so scan the value without
+        // it and hand it back rather than drop it.
+        end = bare.length;
+        while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
+        core = bare.slice(0, end);
+        if (end === bare.length) {
+          const nameShape = /^(?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80}$/;
+          let sepLen = 0;
+          if (core.endsWith(":=")) sepLen = 2;
+          else if (/[:=]$/.test(core) && !core.endsWith("==")) sepLen = 1;
+          if (sepLen) {
+            let runStart = core.length - sepLen;
+            while (runStart > 0 && isNameChar(core[runStart - 1]!)) runStart--;
+            const run = core.slice(runStart, core.length - sepLen);
+            if (nameShape.test(run) && nameHoldsSecret(run)) handBack = core.length - runStart;
+          } else {
+            // A spaced separator sits past the match: scan the
+            // whitespace run by hand — a regex's greedy "\s+" would
+            // backtrack off every space when no separator comes.
+            let ahead = m.index + match.length;
+            while (ahead < text.length && /\s/.test(text[ahead]!)) ahead++;
+            if (
+              ahead > m.index + match.length &&
+              (text[ahead] === ":" || (text[ahead] === "=" && text[ahead + 1] !== "="))
+            ) {
+              let runStart = core.length;
+              while (runStart > 0 && isNameChar(core[runStart - 1]!)) runStart--;
+              const run = core.slice(runStart);
+              if (run && nameShape.test(run) && nameHoldsSecret(run)) handBack = core.length - runStart;
+            }
+          }
+        }
+      }
+      const scanCore = handBack ? core.slice(0, core.length - handBack) : core;
+      // Fuel out means the chain kept matching past the bound —
+      // over-mask rather than pass a value its tail never read. The
+      // purses bind nested scans only: a top-level value's one scan
+      // is its share of the text, linear however long it is, and
+      // masking a long benign value whole loses stored words. Inside
+      // a rescan the chain purse bounds one chain and the call purse
+      // the total, so a text of chains stays linear too.
+      const nested = fuel.chain < BARE_VALUE_FUEL;
+      const fuelOut = nested && (fuel.chain < scanCore.length || fuel.call < scanCore.length);
+      const benign = !nameHoldsSecret(name) || refersToSecret(value, bare === undefined);
+      if (handBack) {
+        if (benign) {
+          const inner = fuelOut ? REDACTED : rescanBare(scanCore, fuel);
+          out += text.slice(from, m.index) + match.slice(0, match.length - bare.length) + inner;
+        } else {
+          const named = quote === undefined ? `${lead ?? ""}${name}` : `${quote}${name}${quote}`;
+          out += text.slice(from, m.index) + `${named}${separator}${REDACTED}`;
+        }
+        from = m.index + match.length - handBack;
+        re.lastIndex = from;
+        continue;
+      }
+      if (benign) {
         // Not a secret's name, but a value may hold one of its own
         // (options="user=alice password=...", or a bare `note: KEY=...`):
         // taking the whole match left it unread. Each quoted level down
@@ -311,65 +395,6 @@ const secretRules: SecretRule[] = [
         // (`a:a:a:...`), so its rescans spend fuel or a long chain
         // went quadratic.
         if (bare !== undefined) {
-          // A trailing close-quote is the sentence's own — the class
-          // takes it as part of the value — so scan the value without
-          // it and hand it back rather than drop it.
-          let end = bare.length;
-          while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
-          const core = bare.slice(0, end);
-          // The value's tail can be a name whose own value sits past
-          // this match, in two shapes: the name glued to its separator
-          // (`a:password: <secret>`, `a:password= <x>`), or the name
-          // alone with a spaced separator past the match (`KEY = <x>` —
-          // the class can't hold the space, so the name ends the value).
-          // Hand the tail back so the scan tries it as a name of its
-          // own, whatever else the rescan did. Only a secret's name
-          // earns it — a benign `a:` tail would re-try every level of a
-          // chain. The scan reads only the tail's own window: a name is
-          // 81 letters at most, and an anchored scan of the whole value
-          // backtracks from every position — quadratic on a long run
-          // ending in "==". A stripped quote means the tail isn't where
-          // the match puts it, so the hand-back is off — skip it.
-          let handBack = 0;
-          if (end === bare.length) {
-            const probe = core.length > 92 ? core.slice(-92) : core;
-            if (/[:=]$/.test(core)) {
-              const tail =
-                /(?<![A-Za-z0-9_.-])((?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80})(?::=?|=(?!=))$/.exec(probe);
-              if (tail && nameHoldsSecret(tail[1]!)) handBack = tail[0].length;
-            } else {
-              const tail = /(?<![A-Za-z0-9_.-])((?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80})$/.exec(probe);
-              if (tail && nameHoldsSecret(tail[1]!)) {
-                // A spaced separator sits past the match: scan the
-                // whitespace run by hand — a regex's greedy "\s+" would
-                // backtrack off every space when no separator comes.
-                let ahead = m.index + match.length;
-                while (ahead < text.length && /\s/.test(text[ahead]!)) ahead++;
-                if (
-                  ahead > m.index + match.length &&
-                  (text[ahead] === ":" || (text[ahead] === "=" && text[ahead + 1] !== "="))
-                )
-                  handBack = tail[0].length;
-              }
-            }
-          }
-          const scanCore = handBack ? core.slice(0, core.length - handBack) : core;
-          // Fuel out means the chain kept matching past the bound —
-          // over-mask rather than pass a value its tail never read. The
-          // purses bind nested scans only: a top-level value's one scan
-          // is its share of the text, linear however long it is, and
-          // masking a long benign value whole loses stored words. Inside
-          // a rescan the chain purse bounds one chain and the call purse
-          // the total, so a text of chains stays linear too.
-          const nested = fuel.chain < BARE_VALUE_FUEL;
-          const fuelOut = nested && (fuel.chain < scanCore.length || fuel.call < scanCore.length);
-          if (handBack) {
-            const inner = fuelOut ? REDACTED : rescanBare(scanCore, fuel);
-            out += text.slice(from, m.index) + match.slice(0, match.length - bare.length) + inner;
-            from = m.index + match.length - handBack;
-            re.lastIndex = from;
-            continue;
-          }
           if (!fuelOut) {
             const inner = rescanBare(scanCore, fuel);
             if (inner !== scanCore)
