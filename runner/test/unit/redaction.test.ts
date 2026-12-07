@@ -649,6 +649,20 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     assert.equal(scrub("note: x:status: abcdefghijklmnop"), "note: x:status: abcdefghijklmnop");
     assert.equal(scrub("note: x:status= abcdefghijklmnop"), "note: x:status= abcdefghijklmnop");
     assert.equal(scrub("note: a:token==abcdefghijklmnop"), "note: a:token==abcdefghijklmnop");
+    // A spaced separator sits past the match — the name alone goes
+    // back, and the scan reads `KEY = value` as an assignment.
+    assert.equal(scrub("note: AWS_SECRET_ACCESS_KEY = AbCd0123!xyZ"), "note: AWS_SECRET_ACCESS_KEY = [REDACTED]");
+    assert.equal(scrub("note: x_password : AbCd0123!xyZ"), "note: x_password : [REDACTED]");
+    // The tail goes back whether or not the rescan redacted anything:
+    // a second secret's name at the end still gets its own scan.
+    const mixed = scrub("note:x_token=aaaaaaaaaaaabbb:password: topsecretvalue123");
+    assert.ok(!mixed.includes("topsecretvalue123") && !mixed.includes("aaaaaaaaaaaabbb"), mixed);
+    // A direct mask of a bare value keeps the sentence's close-quote.
+    assert.equal(scrub("thread: “foo:x:password: AbCd0123!xyZ”"), "thread: “foo:x:password: [REDACTED]”");
+    // A top-level benign value is its share of the text, however long:
+    // the purses bind nested scans only, so no amount of it masks whole.
+    const huge = `note: ${"A".repeat(2_200_000)}`;
+    assert.equal(scrub(huge), huge);
   }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();

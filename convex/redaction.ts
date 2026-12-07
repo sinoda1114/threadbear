@@ -317,42 +317,56 @@ const secretRules: SecretRule[] = [
           let end = bare.length;
           while (end > 0 && (bare[end - 1] === "”" || bare[end - 1] === "’")) end--;
           const core = bare.slice(0, end);
+          // The value's tail can be a name whose own value sits past
+          // this match, in two shapes: the name glued to its separator
+          // (`a:password: <secret>`, `a:password= <x>`), or the name
+          // alone with a spaced separator past the match (`KEY = <x>` —
+          // the class can't hold the space, so the name ends the value).
+          // Hand the tail back so the scan tries it as a name of its
+          // own, whatever else the rescan did. Only a secret's name
+          // earns it — a benign `a:` tail would re-try every level of a
+          // chain. The scan reads only the tail's own window: a name is
+          // 81 letters at most, and an anchored scan of the whole value
+          // backtracks from every position — quadratic on a long run
+          // ending in "==". A stripped quote means the tail isn't where
+          // the match puts it, so the hand-back is off — skip it.
+          let handBack = 0;
+          if (end === bare.length) {
+            const probe = core.length > 90 ? core.slice(-90) : core;
+            if (/[:=]$/.test(core)) {
+              const tail = /(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,80})(?::=?|=(?!=))$/.exec(probe);
+              if (tail && nameHoldsSecret(tail[1]!)) handBack = tail[0].length;
+            } else {
+              const tail = /(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,80})$/.exec(probe);
+              if (
+                tail &&
+                nameHoldsSecret(tail[1]!) &&
+                /^\s+(?::=?|=(?!=))/.test(text.slice(m.index + match.length, m.index + match.length + 64))
+              )
+                handBack = tail[0].length;
+            }
+          }
+          const scanCore = handBack ? core.slice(0, core.length - handBack) : core;
           // Fuel out means the chain kept matching past the bound —
           // over-mask rather than pass a value its tail never read. The
-          // chain purse is full outside a rescan, so the first level of
-          // a chain always gets its one scan however long it is: one scan
-          // is linear, and masking a long benign value whole loses stored
-          // words. The call purse bounds the total a call's rescans do —
-          // a text of enough chains runs it out mid-way, and what can't
-          // be scanned is masked then too: over-masked, never under.
-          const fuelOut =
-            (fuel.chain < core.length && fuel.chain < BARE_VALUE_FUEL) ||
-            fuel.call < core.length;
+          // purses bind nested scans only: a top-level value's one scan
+          // is its share of the text, linear however long it is, and
+          // masking a long benign value whole loses stored words. Inside
+          // a rescan the chain purse bounds one chain and the call purse
+          // the total, so a text of chains stays linear too.
+          const nested = fuel.chain < BARE_VALUE_FUEL;
+          const fuelOut = nested && (fuel.chain < scanCore.length || fuel.call < scanCore.length);
+          if (handBack) {
+            const inner = fuelOut ? REDACTED : rescanBare(scanCore, fuel);
+            out += text.slice(from, m.index) + match.slice(0, match.length - bare.length) + inner;
+            from = m.index + match.length - handBack;
+            re.lastIndex = from;
+            continue;
+          }
           if (!fuelOut) {
-            const inner = rescanBare(core, fuel);
-            if (inner !== core)
+            const inner = rescanBare(scanCore, fuel);
+            if (inner !== scanCore)
               emit = match.slice(0, match.length - bare.length) + inner + bare.slice(end);
-            else {
-              // The value's tail can be a name whose own value sits past
-              // this match (`a:password: <secret>`, `a:password= <x>`):
-              // hand the tail back so the scan tries it as a name of
-              // its own. Only a secret's name earns it — a benign `a:`
-              // tail would re-try every level of a chain. The guard
-              // keeps the anchored scan off long runs with no tail:
-              // without a ":" or "=" at the end it backtracks from every
-              // position. A stripped quote means the tail isn't where
-              // the match puts it, so the hand-back is off — skip it.
-              const tail =
-                end === bare.length && /[:=]$/.test(core)
-                  ? /([A-Za-z][A-Za-z0-9_.-]*)(?::=?|=(?!=))$/.exec(core)
-                  : null;
-              if (tail && nameHoldsSecret(tail[1]!)) {
-                out += text.slice(from, m.index) + match.slice(0, match.length - tail[0].length);
-                from = m.index + match.length - tail[0].length;
-                re.lastIndex = from;
-                continue;
-              }
-            }
           } else
             emit = match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
         } else {
@@ -363,6 +377,15 @@ const secretRules: SecretRule[] = [
           }
         }
       } else {
+        // A bare value can end on the sentence's own close-quote — the
+        // class takes it as part of the value — so the mask hands it
+        // back rather than eat it.
+        let bareQuotes = "";
+        if (bare !== undefined) {
+          let qEnd = bare.length;
+          while (qEnd > 0 && (bare[qEnd - 1] === "”" || bare[qEnd - 1] === "’")) qEnd--;
+          bareQuotes = bare.slice(qEnd);
+        }
         const redactedValue =
           doubleQuoted !== undefined
             ? `"${REDACTED}"`
@@ -370,7 +393,7 @@ const secretRules: SecretRule[] = [
               ? `'${REDACTED}'`
               : escapedQuoted !== undefined
                 ? `\\"${REDACTED}\\"`
-                : REDACTED;
+                : REDACTED + bareQuotes;
         const named = quote === undefined ? `${lead ?? ""}${name}` : `${quote}${name}${quote}`;
         emit = `${named}${separator}${redactedValue}`;
       }

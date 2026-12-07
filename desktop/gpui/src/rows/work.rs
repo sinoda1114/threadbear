@@ -914,10 +914,12 @@ fn clamp_lines(text: &str, count: usize) -> String {
 // A note folds to its first paragraph: a fenced excerpt's own breaks
 // are single, so its words still come through, while a note of
 // paragraphs shows its head, as it always did. A blank line — empty or
-// all blanks, \r included — ends the paragraph.
+// all blanks, \r included — ends the paragraph. The row shapes the
+// string every frame, so the fold caps its length rather than hand it
+// a whole fenced excerpt.
 fn note_fold_line(note: &str) -> String {
     let mut lines: Vec<&str> = vec![];
-    for line in note.split(['\n', '\u{2028}', '\u{2029}']) {
+    for line in note.split(['\n', '\r', '\u{2028}', '\u{2029}']) {
         let t = line.trim();
         if t.is_empty() {
             if !lines.is_empty() {
@@ -928,9 +930,15 @@ fn note_fold_line(note: &str) -> String {
         lines.push(t);
     }
     if lines.is_empty() {
-        note.to_owned()
+        // All blanks: the first line stands for it — never a break in a
+        // one-line row.
+        note.split(['\n', '\r', '\u{2028}', '\u{2029}'])
+            .next()
+            .unwrap_or("")
+            .to_owned()
     } else {
-        lines.join(" ")
+        let joined = lines.join(" ");
+        joined.chars().take(300).collect()
     }
 }
 
@@ -979,7 +987,11 @@ mod gap_tip_tests {
         assert_eq!(super::note_fold_line("head\r\n\r\ntail"), "head");
         assert_eq!(super::note_fold_line("head\n  \n tail"), "head");
         assert_eq!(super::note_fold_line("\n\n  body"), "body");
-        // A note of only blanks has nothing to fold to.
-        assert_eq!(super::note_fold_line("  \n  "), "  \n  ");
+        // A note of only blanks folds to its first line — never a
+        // break in a one-line row.
+        assert_eq!(super::note_fold_line("  \n  "), "  ");
+        // The fold caps its length: the row shapes it every frame.
+        let long = super::note_fold_line(&"word ".repeat(200));
+        assert!(long.len() <= 300);
     }
 }

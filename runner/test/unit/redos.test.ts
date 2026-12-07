@@ -6,6 +6,7 @@
 // must now take well under 100 ms.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { redactSecrets } from '../../src/redaction.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -633,4 +634,15 @@ test('linkStubEnd stays quick on a row of stubs over a wide inside', () => {
   const inside = row + 'w'.repeat(20000) + ')';
   // Only the last "[a](" reads as a stub — the rest close mid-fragment.
   assert.equal(cheap('a row of stubs over a wide inside', () => linkStubEnd(row, inside)), 496);
+});
+
+test('a benign assignment of padded base64url stays linear', () => {
+  // base64url is all name-class letters, and a trailing "==" fails the
+  // assignment separator's "(?!=)" — an anchored tail scan of the whole
+  // value backtracked from every position: quadratic. The tail scan
+  // reads only the name's own window now.
+  const started = performance.now();
+  redactSecrets('payload=' + 'ABab12-_'.repeat(12_500) + '==');
+  const ms = performance.now() - started;
+  assert.ok(ms < 5_000, `took ${ms}ms`);
 });
