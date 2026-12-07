@@ -641,10 +641,14 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     assert.equal(scrub(blob), blob);
     // A value ending on a secret's name reads the name but not the value
     // past the match — the tail goes back to the scan, which takes the
-    // name for its own. A benign tail stays.
+    // name for its own. A benign tail stays, and == is a comparison.
     assert.equal(scrub("thread: “a:password: AbCd0123!xyZ"), "thread: “a:password: [REDACTED]");
     assert.equal(scrub("note: x:token: abcdefghijklmnop"), "note: x:token: [REDACTED]");
+    assert.equal(scrub("thread: “foo:x:password= AbCd0123!xyZ"), "thread: “foo:x:password= [REDACTED]");
+    assert.equal(scrub("thread: “foo:x:password:= AbCd0123!xyZ"), "thread: “foo:x:password:= [REDACTED]");
     assert.equal(scrub("note: x:status: abcdefghijklmnop"), "note: x:status: abcdefghijklmnop");
+    assert.equal(scrub("note: x:status= abcdefghijklmnop"), "note: x:status= abcdefghijklmnop");
+    assert.equal(scrub("note: a:token==abcdefghijklmnop"), "note: a:token==abcdefghijklmnop");
   }
   for (const unit of ['a="', "a='b=\"", "x://a:b@c", "a====", 'k="b=\'']) {
     const started = performance.now();

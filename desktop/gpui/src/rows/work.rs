@@ -917,7 +917,7 @@ fn clamp_lines(text: &str, count: usize) -> String {
 // all blanks, \r included — ends the paragraph.
 fn note_fold_line(note: &str) -> String {
     let mut lines: Vec<&str> = vec![];
-    for line in note.split('\n') {
+    for line in note.split(['\n', '\u{2028}', '\u{2029}']) {
         let t = line.trim();
         if t.is_empty() {
             if !lines.is_empty() {

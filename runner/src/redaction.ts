@@ -21,7 +21,7 @@ type SecretRule =
       pattern: RegExp;
       replace: (match: string, ...groups: string[]) => string;
     }
-  | ((text: string) => string);
+  | ((text: string, fuel: BareFuel) => string);
 
 // The last word of a variable or field name that holds a credential, as in
 // AGENT_ARCHIVE_ENROLLMENT_SECRET, refreshToken or "password". Names that only
@@ -143,26 +143,25 @@ function redactPemBlocks(text: string): string {
 
 // A bare value's tail can match the assignment rule again (`a:a:a:...`),
 // so a rescan draws on a purse: each level spends its length, and an
-// unbounded chain stops instead of running quadratic. The purse bounds
-// one chain, not the call — a match's rescans spend against the level it
-// came from and hand it back when done, so siblings leave with what they
-// brought. Real chains are short, so they always finish.
+// unbounded chain stops instead of running quadratic. The purse is one
+// object's, handed down the call — a match's rescans spend against the
+// level they came from and hand it back when done, so siblings leave
+// with what they brought. Real chains are short, so they always finish.
+// `call` bounds what a whole call's rescans do, so a text of many chains
+// stays linear too: each chain still gets its own budget, but their work
+// comes out of one allowance.
+type BareFuel = { chain: number; call: number };
 const BARE_VALUE_FUEL = 1 << 18;
-let bareValueFuel = BARE_VALUE_FUEL;
-// The call purse bounds what a whole call's rescans can do, so a text of
-// many chains stays linear: each chain still gets its own budget, but
-// their work comes out of one allowance. It refills at a top-level call
-// only — a rescan can't top it up.
 const BARE_CALL_FUEL = BARE_VALUE_FUEL * 8;
-let bareCallFuel = BARE_CALL_FUEL;
-function rescanBare(value: string): string {
-  const outer = bareValueFuel;
-  bareValueFuel = outer - value.length;
-  bareCallFuel -= value.length;
+const freshFuel = (): BareFuel => ({ chain: BARE_VALUE_FUEL, call: BARE_CALL_FUEL });
+function rescanBare(value: string, fuel: BareFuel): string {
+  const outer = fuel.chain;
+  fuel.chain = outer - value.length;
+  fuel.call -= value.length;
   try {
-    return redactSecrets(value, true).text;
+    return redactSecrets(value, true, fuel).text;
   } finally {
-    bareValueFuel = outer;
+    fuel.chain = outer;
   }
 }
 
@@ -288,7 +287,7 @@ const secretRules: SecretRule[] = [
   // cross-lab review, 4 Dec; "1Password" stays a word). Those and the name's
   // first letter can't overlap, so a run is tried once: still linear. "=="
   // is a comparison, not an assignment (token===expected); ":=" is one.
-  (text: string): string => {
+  (text: string, fuel: BareFuel): string => {
     // The match is walked by hand rather than through .replace: a bare
     // value can end on a secret's name (`a:password:`), which leaves the
     // name read but its value past the match unread — the walker can
@@ -320,28 +319,34 @@ const secretRules: SecretRule[] = [
           const core = bare.slice(0, end);
           // Fuel out means the chain kept matching past the bound —
           // over-mask rather than pass a value its tail never read. The
-          // chain purse is full outside a rescan, so a top-level value
-          // always gets its one scan however long it is: one scan is
-          // linear, and masking a long benign value whole loses stored
-          // words. The call purse still bounds the total a call's
-          // rescans do, whichever level runs it out.
+          // chain purse is full outside a rescan, so the first level of
+          // a chain always gets its one scan however long it is: one scan
+          // is linear, and masking a long benign value whole loses stored
+          // words. The call purse bounds the total a call's rescans do —
+          // a text of enough chains runs it out mid-way, and what can't
+          // be scanned is masked then too: over-masked, never under.
           const fuelOut =
-            (bareValueFuel < core.length && bareValueFuel < BARE_VALUE_FUEL) ||
-            bareCallFuel < core.length;
+            (fuel.chain < core.length && fuel.chain < BARE_VALUE_FUEL) ||
+            fuel.call < core.length;
           if (!fuelOut) {
-            const inner = rescanBare(core);
+            const inner = rescanBare(core, fuel);
             if (inner !== core)
               emit = match.slice(0, match.length - bare.length) + inner + bare.slice(end);
             else {
               // The value's tail can be a name whose own value sits past
-              // this match (`a:password: <secret>`): hand the tail back
-              // so the scan tries it as a name of its own. Only a
-              // secret's name earns it — a benign `a:` tail would re-try
-              // every level of a chain. The endsWith guard keeps the
-              // anchored scan off long runs with no tail: without a ":"
-              // at the end it backtracks from every position.
-              const tail = core.endsWith(":") ? /[A-Za-z][A-Za-z0-9_.-]*:$/.exec(core) : null;
-              if (tail && nameHoldsSecret(tail[0].slice(0, -1))) {
+              // this match (`a:password: <secret>`, `a:password= <x>`):
+              // hand the tail back so the scan tries it as a name of
+              // its own. Only a secret's name earns it — a benign `a:`
+              // tail would re-try every level of a chain. The guard
+              // keeps the anchored scan off long runs with no tail:
+              // without a ":" or "=" at the end it backtracks from every
+              // position. A stripped quote means the tail isn't where
+              // the match puts it, so the hand-back is off — skip it.
+              const tail =
+                end === bare.length && /[:=]$/.test(core)
+                  ? /([A-Za-z][A-Za-z0-9_.-]*)(?::=?|=(?!=))$/.exec(core)
+                  : null;
+              if (tail && nameHoldsSecret(tail[1]!)) {
                 out += text.slice(from, m.index) + match.slice(0, match.length - tail[0].length);
                 from = m.index + match.length - tail[0].length;
                 re.lastIndex = from;
@@ -351,7 +356,7 @@ const secretRules: SecretRule[] = [
           } else
             emit = match.slice(0, match.length - bare.length) + REDACTED + bare.slice(end);
         } else {
-          const inner = redactSecrets(value, true).text;
+          const inner = redactSecrets(value, true, fuel).text;
           if (inner !== value) {
             const close = escapedQuoted !== undefined ? 2 : 1;
             emit = match.slice(0, match.length - close - value.length) + inner + match.slice(match.length - close);
@@ -426,17 +431,17 @@ secretRules.push(cutShort);
 export function redactSecrets(
   value: string,
   inside = false,
+  fuel: BareFuel = freshFuel(),
 ): {
   text: string;
   redacted: boolean;
 } {
-  if (!inside) bareCallFuel = BARE_CALL_FUEL;
   let text = value;
   for (const rule of secretRules) {
     if (inside && rule === cutShort) continue;
     text =
       typeof rule === "function"
-        ? rule(text)
+        ? rule(text, fuel)
         : rule instanceof RegExp
           ? text.replace(rule, REDACTED)
           : text.replace(rule.pattern, rule.replace);

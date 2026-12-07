@@ -435,7 +435,8 @@ the mirror back as state. The Mac app doesn't use it.
   plain text on every surface — any marks they keep are letters, not
   links — so a markdown link in one goes up flattened to
   its label (runner/src/linear-text.ts). A few shapes stay written on
-  purpose — a label that is all blanks, a bare target holding a space (a `<…>` run and the apps' own schemes keep theirs), marks
+  purpose — a label that is all blanks, a bare target holding a space (a
+  `<…>` run and the apps' own schemes keep theirs), marks
   glued to a word unless the target is plainly a link's or the label
   reads as prose, a mask run like `[REDACTED](prod)`, and a note sent
   with `flat` already settled.
