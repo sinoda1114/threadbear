@@ -2939,6 +2939,7 @@ fn login_row<Tz: TimeZone>(
     };
     let mut meters = Vec::new();
     let mut more = Vec::new();
+    let mut old_reading = None;
     if let Some(u) = &usage {
         let model_weeks = if show_model_weeks {
             model_weeks(u)
@@ -2947,16 +2948,25 @@ fn login_row<Tz: TimeZone>(
         };
         // Whether this login keeps its weekends quiet, from its tokens.
         let weekends = stats.and_then(|s| quiet_weekends(s.hours(&account.id), now, zone));
+        old_reading = u.read_at.filter(|at| u.stale || now - at > OLD_READING_MS);
+        let out_of_date = u.stale || old_reading.is_some();
         for window in main_windows(u).into_iter().chain(model_weeks) {
             let samples = stats.map_or(&[][..], |s| {
                 s.samples(&account.id, &window.kind, Some(&window.title))
             });
-            meters.push(Meter::new(window, samples, weekends, u.stale, now, zone));
+            meters.push(Meter::new(
+                window,
+                samples,
+                weekends,
+                out_of_date,
+                now,
+                zone,
+            ));
         }
         // When the numbers are old, since when. Check the clock as well as
         // stale: without Token Stats, the runner doesn't flag old readings
         // stale, so hours-old numbers would otherwise look live.
-        if let Some(read_at) = u.read_at.filter(|at| u.stale || now - at > OLD_READING_MS) {
+        if let Some(read_at) = old_reading {
             more.push(format!("Numbers from {}", when(read_at, now, zone)));
         }
         more.extend(extra_lines(u, notice, now, zone));
@@ -2964,6 +2974,23 @@ fn login_row<Tz: TimeZone>(
     let spend = (status == Some(LoginStatus::NothingKnown))
         .then(|| spend_summary(stats, &account.id, now, zone))
         .flatten();
+    let mut headline = headline(status, &meters);
+    if let Some(read_at) = old_reading {
+        let words = format!("Numbers from {}", when(read_at, now, zone));
+        headline = Some(match headline {
+            Some(v) => {
+                let tone = v.tone;
+                Verdict {
+                    text: format!("{words} · {}", v.text),
+                    tone,
+                }
+            }
+            None => Verdict {
+                text: words,
+                tone: Tone::Fine,
+            },
+        });
+    }
     let full_name = account.name();
     LoginRow {
         id: account.id.clone(),
@@ -2993,7 +3020,7 @@ fn login_row<Tz: TimeZone>(
         year_token: year_token_words(account, zone),
         provider: account.provider.clone(),
         ring: ring(&meters),
-        headline: headline(status, &meters),
+        headline,
         five_hour: five_hour_chip(&meters),
         unknown: (status == Some(LoginStatus::NothingKnown) && spend.is_none())
             .then(|| unknown_reason(&account.provider, provider_name)),
@@ -4846,12 +4873,16 @@ mod tests {
     fn an_old_reading_says_since_when_even_when_not_stale() {
         let mut l = logins();
         l.accounts[0].usage = Some(
-            json!({ "source": "live", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40 }] }),
+            json!({ "source": "live", "readAt": iso_time(at(11, 55)), "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 40, "resetsAt": iso_time(at(13, 0) + 5 * DAY) }] }),
         );
         let c = cards(&l.pools, &l.accounts, None, true, at(13, 0), &zone());
-        assert_eq!(
-            c[0].sections[0].logins[0].more,
-            vec!["Numbers from 11:55 am"]
+        let row = &c[0].sections[0].logins[0];
+        assert_eq!(row.more, vec!["Numbers from 11:55 am"]);
+        let line = &row.headline.as_ref().unwrap().text;
+        assert!(line.starts_with("Numbers from 11:55 am"), "{line}");
+        assert!(
+            !line.contains("Runs out"),
+            "an old reading gets no pace: {line}"
         );
     }
 

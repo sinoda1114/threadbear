@@ -107,6 +107,12 @@ Then('in the {string} card, {string} says why: {string}', async function (this: 
   await this.until(`${name} in ${card} saying ${why}`, (d) => login(d, card, name)?.why === why);
 });
 
+When('{string} has a Usage reading {int} hours old', async function (this: ThreadbearWorld, id: string, hours: number) {
+  const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: { id: string; usage?: { readAt?: string } }[] };
+  const readAt = new Date(Date.now() - hours * 3_600_000).toISOString();
+  await this.app.do({ cmd: 'mock', method: 'accounts', params: { accounts: accounts.map((a) => (a.id === id && a.usage ? { ...a, usage: { ...a.usage, readAt, source: 'live' } } : a)) } });
+});
+
 When('{string} shares the email of {string}', async function (this: ThreadbearWorld, id: string, other: string) {
   const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: { id: string; email?: string; title?: string }[] };
   const email = accounts.find((a) => a.id === other)?.email;

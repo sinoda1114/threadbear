@@ -2112,8 +2112,9 @@ uses reset times from the provider, without burn-rate predictions.
 Threadbear learns these numbers from the threads it runs, so a login's bars
 fill in once it has run something. When the newest reading behind a row is
 more than fifteen minutes old, the row says when it was taken ("Numbers from
-11:55 am"). Without Token Stats polling in the background, a reading only
-moves when one of the login's own turns runs, so usage spent in other apps
+11:55 am") and doesn't guess where that old pace would lead. Without Token
+Stats polling in the background, a reading only moves when one of the login's
+own turns runs, so usage spent in other apps
 shows up here only at the next one. Codex, Grok, Gemini and Cursor logins
 can be read without a turn: opening Usage reads any not read in the last
 minute, and the refresh button beside the settings button at the top reads

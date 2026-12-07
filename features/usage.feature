@@ -35,6 +35,15 @@ Feature: The Usage panel and its honey pot
     Then in the "Claude" card, "claude-main" has "Weekly 78% left, Weekly Fable 71% left"
     And in the "Claude" card, "claude-4" says "Limit reached"
 
+  # sinoda, 7 Dec 2026: a Claude reading over a day old still paced itself
+  # and said most of the week would go unused. Old numbers are dated on the
+  # row and don't get a pace.
+  @usage.pools
+  Scenario: An old reading is dated on its row
+    When "claude-main" has a Usage reading 2 hours old
+    And I click the honey pot in the activity bar
+    Then in the "Claude" card, "alex"'s line starts "Numbers from"
+
   # Option B of Mike's 17 Nov review: a card per login with its logo, a ring
   # with its week, and one line where "Limit reached" sat over "Used up". A
   # login with no number says why. The frozen Swift app has none of it.
