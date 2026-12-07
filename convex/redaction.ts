@@ -332,18 +332,25 @@ const secretRules: SecretRule[] = [
           // the match puts it, so the hand-back is off — skip it.
           let handBack = 0;
           if (end === bare.length) {
-            const probe = core.length > 90 ? core.slice(-90) : core;
+            const probe = core.length > 92 ? core.slice(-92) : core;
             if (/[:=]$/.test(core)) {
-              const tail = /(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,80})(?::=?|=(?!=))$/.exec(probe);
+              const tail =
+                /(?<![A-Za-z0-9_.-])((?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80})(?::=?|=(?!=))$/.exec(probe);
               if (tail && nameHoldsSecret(tail[1]!)) handBack = tail[0].length;
             } else {
-              const tail = /(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_.-]{0,80})$/.exec(probe);
-              if (
-                tail &&
-                nameHoldsSecret(tail[1]!) &&
-                /^\s+(?::=?|=(?!=))/.test(text.slice(m.index + match.length, m.index + match.length + 64))
-              )
-                handBack = tail[0].length;
+              const tail = /(?<![A-Za-z0-9_.-])((?:[0-9_.]*[_.])?[A-Za-z][A-Za-z0-9_.-]{0,80})$/.exec(probe);
+              if (tail && nameHoldsSecret(tail[1]!)) {
+                // A spaced separator sits past the match: scan the
+                // whitespace run by hand — a regex's greedy "\s+" would
+                // backtrack off every space when no separator comes.
+                let ahead = m.index + match.length;
+                while (ahead < text.length && /\s/.test(text[ahead]!)) ahead++;
+                if (
+                  ahead > m.index + match.length &&
+                  (text[ahead] === ":" || (text[ahead] === "=" && text[ahead + 1] !== "="))
+                )
+                  handBack = tail[0].length;
+              }
             }
           }
           const scanCore = handBack ? core.slice(0, core.length - handBack) : core;

@@ -919,7 +919,7 @@ fn clamp_lines(text: &str, count: usize) -> String {
 // a whole fenced excerpt.
 fn note_fold_line(note: &str) -> String {
     let mut lines: Vec<&str> = vec![];
-    for line in note.split(['\n', '\r', '\u{2028}', '\u{2029}']) {
+    for line in note.split(['\n', '\u{2028}', '\u{2029}']) {
         let t = line.trim();
         if t.is_empty() {
             if !lines.is_empty() {
@@ -932,7 +932,7 @@ fn note_fold_line(note: &str) -> String {
     if lines.is_empty() {
         // All blanks: the first line stands for it — never a break in a
         // one-line row.
-        note.split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        note.split(['\n', '\u{2028}', '\u{2029}'])
             .next()
             .unwrap_or("")
             .to_owned()

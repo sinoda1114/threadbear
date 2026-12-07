@@ -653,6 +653,11 @@ test("ordinary text near a URL or a comparison isn't taken for a secret", async 
     // back, and the scan reads `KEY = value` as an assignment.
     assert.equal(scrub("note: AWS_SECRET_ACCESS_KEY = AbCd0123!xyZ"), "note: AWS_SECRET_ACCESS_KEY = [REDACTED]");
     assert.equal(scrub("note: x_password : AbCd0123!xyZ"), "note: x_password : [REDACTED]");
+    // A name with the assignment rule's own leading modifiers — a dot
+    // or digits and a dot — earns the hand-back too, and whitespace
+    // before the separator is scanned however long the run is.
+    assert.equal(scrub("note: longprefix:.refresh_token: AbCd0123!xyZ"), "note: longprefix:.refresh_token: [REDACTED]");
+    assert.equal(scrub("note: REFRESH_TOKEN" + " ".repeat(200) + "= AbCd0123!xyZ"), "note: REFRESH_TOKEN" + " ".repeat(200) + "= [REDACTED]");
     // The tail goes back whether or not the rescan redacted anything:
     // a second secret's name at the end still gets its own scan.
     const mixed = scrub("note:x_token=aaaaaaaaaaaabbb:password: topsecretvalue123");
