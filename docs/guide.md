@@ -2109,16 +2109,16 @@ reset. Signed-out logins and ended plans do not count; unknown usage contributes
 no honey. The tooltip distinguishes a short block from an empty week and
 uses reset times from the provider, without burn-rate predictions.
 
-Threadbear learns these numbers from the threads it runs, so a login's bars
-fill in once it has run something. When the newest reading behind a row is
-more than fifteen minutes old, the row says when it was taken ("Numbers from
-11:55 am") and doesn't guess where that old pace would lead. Without Token
-Stats polling in the background, a reading only moves when one of the login's
-own turns runs, so usage spent in other apps
-shows up here only at the next one. Codex, Grok, Gemini and Cursor logins
-can be read without a turn: opening Usage reads any not read in the last
-minute, and the refresh button beside the settings button at the top reads
-them now, along with the token counts.
+Threadbear learns these numbers from the threads it runs and, for logins
+whose CLIs can say, reads them again without spending a turn. A readable Claude login is
+read every 10 minutes through the official Claude CLI (free, no model
+turn), so usage spent in other apps shows up here within minutes. When the
+newest reading behind a row is more than fifteen minutes old, the row says
+when it was taken ("Numbers from 11:55 am") and doesn't guess where that
+old pace would lead. Codex, Grok, Gemini and Cursor logins can be read
+without a turn too: opening Usage reads any not read in the last minute,
+and the refresh button beside the settings button at the top reads them
+now, along with the token counts.
 
 At the top it shows what you've spent: tokens today (and what a usual day
 had spent by this time), in the last hour and over the last 7 days, with a
@@ -2166,10 +2166,10 @@ on a Mac), readable only by you. Threadbear only uses it to read your usage.
 Without one, the Cursor row says "Needs a Cursor API key".
 
 A login with no number yet says why on its row, with a dashed ring: a
-Claude login that hasn't run a turn here yet; a Codex or Grok login
-Threadbear hasn't read yet (it reads one a minute after it starts); Gemini,
-before its first reading; Cursor, with no API key; or OpenCode, before any
-spend is recorded. Once
+Claude login Threadbear hasn't read yet (it reads one a minute after it
+starts), or one whose sign-in can't report usage; a Codex or Grok login
+Threadbear hasn't read yet; Gemini, before its first reading; Cursor, with
+no API key; or OpenCode, before any spend is recorded. Once
 OpenCode has run turns, its row replaces the dashed ring with today's
 rounded dollar badge, shows today's and this week's estimated API spend
 inline, and opens to a 7-day daily dollar bar chart with a breakdown by

@@ -540,3 +540,60 @@ test('refreshNow reads eligible logins in parallel, respects soft vs force coold
   await r.refreshNow({ force: true });
   assert.deepEqual(reads, ['codex-stale', 'codex-fresh', 'codex-stale', 'codex-fresh']);
 });
+
+
+test("a polled provider whose turns carry readings isn't read again after every turn", async () => {
+  const clock = new FakeClock(T0);
+  const account = {
+    id: 'claude-main',
+    provider: 'claude',
+    title: 'claude-main',
+    configDir: '/tmp/claude-main',
+    usage: { windows: [{ kind: 'weekly', title: 'Weekly', remainingPercent: 80 }], readAt: new Date(T0).toISOString(), source: 'live' },
+  } as Account;
+  const reads: string[] = [];
+  const adapter = {
+    provider: 'claude',
+    limitsPollMs: POLL,
+    limitsPollAfterTurn: false,
+    readLimits: async (a: Account) => (reads.push(a.id), { kind: 'limits', windows: [], blocked: false }),
+  } as unknown as AgentAdapter;
+  const r = new LimitRecheck({ clock, log: nullLogger, accounts: () => [account], adapters: { claude: adapter }, record: () => {} });
+  r.start();
+  r.afterTurn('claude-main');
+  clock.advance(AFTER_TURN_DELAY_MS + 1_000);
+  await settle();
+  assert.deepEqual(reads, [], 'the turn already brought Claude a reading');
+  clock.advance(FIRST_RECHECK_MS);
+  await settle();
+  assert.deepEqual(reads, [], 'the first regular pass is too soon after the reading');
+  clock.advance(POLL);
+  await settle();
+  assert.deepEqual(reads, ['claude-main'], 'the interval still keeps it current');
+  r.stop();
+});
+
+
+test("a recheck reading of one Claude login also reads its twin on this runner", () => {
+  const h = makeHarness();
+  const clock = new FakeClock(T0);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'limit-recheck-twins-'));
+  try {
+    const store = new UsageStore({ limitsFile: path.join(dir, 'limits.json'), dataDir: dir, clock, log: nullLogger });
+    const main: Account = { id: 'claude-main', provider: 'claude', title: 'main', email: 'same@example.com', configDir: path.join(dir, 'main') };
+    const year: Account = { id: 'claude-1', provider: 'claude', title: 'year', email: 'same@example.com', configDir: path.join(dir, 'year') };
+    const other: Account = { id: 'claude-2', provider: 'claude', title: 'other', email: 'other@example.com', configDir: path.join(dir, 'other') };
+    h.runner.accounts = { list: () => [main, year, other] } as never;
+    h.runner.recordReading(store, 'claude-main', {
+      email: 'same@example.com',
+      plan: 'Max',
+      blocked: false,
+      windows: [{ kind: 'weekly', title: 'Weekly', remainingPercent: 42.1, resetsAt: '2026-11-23T16:00:00Z' }],
+    });
+    assert.equal(store.usageFor(year)?.windows[0]?.remainingPercent, 42.1, "the year-token login can't read the usage endpoint itself, but it is the same subscription");
+    assert.equal(store.usageFor(year)?.readAt, new Date(T0).toISOString());
+    assert.equal(store.usageFor(other)?.windows.length ?? 0, 0, 'another email is another subscription');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

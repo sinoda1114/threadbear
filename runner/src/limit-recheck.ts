@@ -23,6 +23,12 @@
 // a Gemini login is read whenever its reading is that old, whatever its
 // room, and soon after each of its turns ends, at most every
 // AFTER_TURN_GAP_MS.
+//
+// Claude's turns do carry rate_limit_event, but only when Threadbear runs
+// one. Since 8 Dec 2026 the adapter also asks the official CLI's get_usage
+// control read in a promptless process (claude/usage.ts) every limitsPollMs,
+// so usage spent outside Threadbear shows too. Its own turn reading is newer,
+// so a Claude turn doesn't bring an extra read (limitsPollAfterTurn false).
 import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
 import type { Account } from './protocol.ts';
@@ -64,8 +70,8 @@ const POLL_SLACK_MS = 60_000;
 // dry: a turn ran it dry and the runner still holds it out (ranDry); then
 // only our own last try counts, as a turn's readings (on another model, or
 // the 402's own) keep coming and say nothing about whether it's back.
-// pollMs: the provider's turns bring no reading (Gemini), so it's read when
-// the last reading, or try, is that old, out of room or not.
+// pollMs: the provider is kept current by polling (Gemini, Claude), so it's
+// read when the last reading, or try, is that old, out of room or not.
 export function dueForRecheck(account: Account, canRead: boolean, now: number, lastTried: number | undefined, o: { dry?: boolean; pollMs?: number } = {}): boolean {
   if (!canRead || account.signedOut || account.planEnded) return false;
   if (o.dry) return lastTried === undefined || now - lastTried >= RECHECK_MS - POLL_SLACK_MS;
@@ -133,7 +139,7 @@ export class LimitRecheck {
     if (this.stopped) return;
     const account = this.deps.accounts().find((a) => a.id === accountId);
     const adapter = account ? this.deps.adapters[account.provider] : undefined;
-    if (!adapter?.limitsPollMs || !adapter.readLimits) return;
+    if (!adapter?.limitsPollMs || adapter.limitsPollAfterTurn === false || !adapter.readLimits) return;
     const at = this.deps.clock.now() + AFTER_TURN_DELAY_MS;
     this.wanted.set(accountId, Math.max(at, this.wanted.get(accountId) ?? 0));
     this.soonFor(accountId);

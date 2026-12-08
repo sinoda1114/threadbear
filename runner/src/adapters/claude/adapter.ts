@@ -11,7 +11,7 @@ import type { HookInput, McpServerConfig, ModelInfo, Options, PermissionResult, 
 import type { Account, ContextUsage, EffortLevel, ModelChoice, PermissionMode, Question, QueuedAnswers, QueuedCall } from '../../protocol.ts';
 import { isEffortLevel } from '../../protocol.ts';
 import fs from 'node:fs';
-import type { AgentAdapter, AgentSession, RewindRequest, RewindResult, SessionSink, StartSessionOptions, UserInput } from '../types.ts';
+import type { AdapterOutput, AgentAdapter, AgentSession, RewindRequest, RewindResult, SessionSink, StartSessionOptions, UserInput } from '../types.ts';
 import { MODEL_LIST_TIMEOUT_MS, RewindRefusedError } from '../types.ts';
 import type { SlashCommand } from '../../slash-commands.ts';
 import { frontmatter } from '../../claude-trust.ts';
@@ -31,6 +31,7 @@ import { END_TURN_FULL_NAME, END_TURN_NUDGE, endTurnMessageStands, endTurnWantsR
 import { missingFileLinks } from '../../highlights.ts';
 import { CLAUDE_COORDINATOR_BUILTINS, HELPER_REPORT, coordinatorTool, isHelperQuestionTool } from './coordinator.ts';
 import { shareClaudeHome } from '../../claude-home-share.ts';
+import { limitsFromUsage } from './usage.ts';
 
 // Variables a parent Claude Code session sets for its own children. If the
 // runner was started from inside one (tests, a terminal in T3), they would
@@ -169,6 +170,12 @@ export type ClaudeAdapterDeps = {
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly provider = 'claude';
+  // Claude's turns do carry rate_limit_event, but those only arrive when a
+  // Threadbear turn runs. The CLI's get_usage control read costs no tokens,
+  // so the login is polled like Gemini's; unlike Gemini's, it needs no extra
+  // read after each turn, whose event is already newer.
+  readonly limitsPollMs = 10 * 60_000;
+  readonly limitsPollAfterTurn = false;
   private deps: ClaudeAdapterDeps;
 
   constructor(deps: ClaudeAdapterDeps) {
@@ -208,6 +215,47 @@ export class ClaudeAdapter implements AgentAdapter {
       return modelChoices(init.models ?? []);
     } finally {
       signal.removeEventListener('abort', onAbort);
+      try {
+        q.close();
+      } catch {
+        // already closed
+      }
+      abort.abort();
+    }
+  }
+
+  // Reads the login's current plan usage without a turn. The official CLI
+  // owns its OAuth login; Threadbear only starts it with no prompt and asks
+  // the get_usage control method, as its own /usage screen does. No settings
+  // or tools load, and skipBehaviors keeps the read off local transcripts.
+  async readLimits(account: Account): Promise<Extract<AdapterOutput, { kind: 'limits' }> | null> {
+    const { deps } = this;
+    const never = { async *[Symbol.asyncIterator]() { await new Promise<never>(() => {}); } } as AsyncIterable<SDKUserMessage>;
+    const abort = new AbortController();
+    const options: Options = {
+      cwd: os.tmpdir(),
+      pathToClaudeCodeExecutable: deps.claudePath,
+      env: cliEnv(account),
+      settingSources: [],
+      tools: [],
+      abortController: abort,
+      spawnClaudeCodeProcess: groupSpawner(deps.registry, deps.log, () => {}, `limits:${account.id}`),
+    };
+    const queryFn = deps.queryFn ?? sdkQuery;
+    const q = queryFn({ prompt: never, options });
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('get_usage took too long')), 30_000);
+    });
+    try {
+      const work = Promise.all([
+        q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+        q.accountInfo().catch(() => undefined),
+      ]);
+      const [usage, info] = await Promise.race([work, deadline]);
+      return limitsFromUsage(usage, info);
+    } finally {
+      if (timer) clearTimeout(timer);
       try {
         q.close();
       } catch {

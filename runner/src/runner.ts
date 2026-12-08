@@ -1488,6 +1488,19 @@ export class Runner {
       if (reading.blocked === false) reading = { ...reading, blocked: true, blockedUntil: dryUntil };
     }
     usage.record(accountId, reading);
+    // A subscription is one limit however many times this Mac signs in to it.
+    // Copy the recheck to its other logins with the same provider and email:
+    // a year-token Claude login can't read the usage endpoint itself (the
+    // token only runs models), but it is the same subscription as the login
+    // that just read it.
+    const source = this.safeAccounts().find((a) => a.id === accountId);
+    const email = (reading.email ?? source?.email)?.toLowerCase();
+    if (source && email) {
+      for (const twin of this.safeAccounts()) {
+        if (twin.id === accountId || twin.provider !== source.provider || twin.email?.toLowerCase() !== email) continue;
+        usage.record(twin.id, { ...reading, email });
+      }
+    }
     // A thread waiting on that login hears now, not at the reset it named.
     this.armRoomTimer();
   }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { ClaudeAdapter, OUTSIDE_SEND_REASON, OUTSIDE_TB_REASON, PLAN_RULES_REASON, alwaysAllow, planFileWrite, planOtherMatcher, planRuleCovers, modelChoices, sdkPermissionMode, sendsOut, terminalMcpTools } from '../../src/adapters/claude/adapter.ts';
+import { limitsFromUsage } from '../../src/adapters/claude/usage.ts';
 import type { SessionSink, AdapterOutput, ToolApprovalAnswer, ToolApprovalRequest } from '../../src/adapters/types.ts';
 import { ProcessRegistry } from '../../src/proc.ts';
 import { nullLogger } from '../../src/log.ts';
@@ -1496,4 +1497,116 @@ test('superseded mode acknowledgements never reopen a restricted shell', async (
   assert.deepEqual(await hook({ tool_name: 'Bash', tool_input: { command: 'echo hello' } }), {});
   state.close!();
   await session.end();
+});
+
+
+// The get_usage control reply's server rows (2.1.339): the current weekly
+// meter is 57.5% used, so 42.5% left; Fable's scoped week beside it. The
+// rows are authoritative over the older top-level fields, which round 57.5
+// to 58.
+test("Claude's usage answer becomes windows from the server's own rows", () => {
+  const reading = limitsFromUsage({
+    subscription_type: 'max',
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: null,
+      seven_day: { utilization: 58, resets_at: '2026-12-12T16:00:00.663533+00:00' },
+      limits: [
+        { kind: 'weekly_all', group: 'weekly', percent: 58, percent_precise: 57.5, severity: 'normal', resets_at: '2026-12-12T16:00:00.663533+00:00', scope: null, is_active: true },
+        { kind: 'weekly_scoped', group: 'weekly', percent: 0, percent_precise: 0, severity: 'normal', resets_at: '2026-12-12T16:00:00+00:00', scope: { model: { display_name: 'Fable' }, surface: null }, is_active: false },
+      ],
+      extra_usage: { is_enabled: false, monthly_limit: 1000, used_credits: 0, utilization: 0, currency: 'USD' },
+    },
+  }, { email: 'someone@example.com', subscriptionType: 'max' });
+  assert.ok(reading);
+  assert.equal(reading.kind, 'limits');
+  assert.equal(reading.email, 'someone@example.com');
+  assert.equal(reading.plan, 'Max');
+  assert.equal(reading.blocked, false);
+  assert.deepEqual(reading.windows, [
+    { kind: 'weekly', title: 'Weekly', remainingPercent: 42.5, resetsAt: '2026-12-12T16:00:00.663533+00:00' },
+    { kind: 'weekly_model', title: 'Weekly Fable', remainingPercent: 100, resetsAt: '2026-12-12T16:00:00+00:00' },
+  ]);
+});
+
+// Older answers have no server rows: the top-level windows still read, with
+// utilization as a percent used (unlike rate_limit_event's fraction).
+test("Claude's usage answer falls back to its top-level windows", () => {
+  const reading = limitsFromUsage({
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 25, resets_at: '2026-12-08T17:00:00Z' },
+      seven_day: { utilization: 57.5, resets_at: '2026-12-12T16:00:00Z' },
+      seven_day_sonnet: { utilization: 10, resets_at: '2026-12-12T16:00:00Z' },
+    },
+  });
+  assert.ok(reading);
+  assert.deepEqual(reading.windows, [
+    { kind: 'five_hour', title: '5-hour', remainingPercent: 75, resetsAt: '2026-12-08T17:00:00Z' },
+    { kind: 'weekly', title: 'Weekly', remainingPercent: 42.5, resetsAt: '2026-12-12T16:00:00Z' },
+    { kind: 'weekly_model', title: 'Weekly Sonnet', remainingPercent: 90, resetsAt: '2026-12-12T16:00:00Z' },
+  ]);
+});
+
+test("Claude's usage answer blocks a main window at zero, except while extra usage carries it", () => {
+  const atZero = {
+    rate_limits_available: true,
+    rate_limits: {
+      limits: [{ kind: 'weekly_all', group: 'weekly', percent: 100, severity: 'critical', resets_at: '2026-12-12T16:00:00Z', scope: null, is_active: true }],
+      extra_usage: { is_enabled: false, spend_limit_reached: false, credits_can_pay: 'no' },
+    },
+  };
+  assert.equal(limitsFromUsage(atZero)?.blocked, true);
+  const extra = JSON.parse(JSON.stringify(atZero));
+  extra.rate_limits.extra_usage = { is_enabled: true, spend_limit_reached: false, credits_can_pay: 'yes' };
+  assert.equal(limitsFromUsage(extra)?.blocked, false);
+  // A model's own zero doesn't block the login's other models.
+  const fable = {
+    rate_limits_available: true,
+    rate_limits: { limits: [
+      { kind: 'weekly_all', group: 'weekly', percent: 20, severity: 'normal', resets_at: '2026-12-12T16:00:00Z', scope: null, is_active: true },
+      { kind: 'weekly_scoped', group: 'weekly', percent: 100, severity: 'critical', resets_at: '2026-12-12T16:00:00Z', scope: { model: { display_name: 'Fable' } }, is_active: false },
+    ] },
+  };
+  assert.equal(limitsFromUsage(fable)?.blocked, false);
+});
+
+test("Claude's usage answer says nothing when plan limits don't apply", () => {
+  assert.equal(limitsFromUsage({ subscription_type: null, rate_limits_available: false, rate_limits: null }), null);
+  assert.equal(limitsFromUsage({ rate_limits_available: true, rate_limits: null }), null);
+});
+
+test('Claude readLimits asks a promptless CLI for get_usage and polls without an after-turn read', async () => {
+  const dir = tmpDir();
+  const answer = {
+    rate_limits_available: true,
+    rate_limits: { limits: [{ kind: 'weekly_all', group: 'weekly', percent: 58, severity: 'normal', resets_at: '2026-12-12T16:00:00Z', scope: null, is_active: true }] },
+  };
+  const state: { options?: any; usageArgs?: any; closed: boolean } = { closed: false };
+  const fn = ((args: { prompt: AsyncIterable<any>; options: any }) => {
+    state.options = args.options;
+    return {
+      async *[Symbol.asyncIterator]() {},
+      initializationResult: async () => ({ models: [] }),
+      accountInfo: async () => ({ email: 'someone@example.com', subscriptionType: 'max' }),
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (opts: unknown) => {
+        state.usageArgs = opts;
+        return answer;
+      },
+      close: () => { state.closed = true; },
+    };
+  }) as any;
+  const adapter = new ClaudeAdapter({ claudePath: '/nonexistent', registry: new ProcessRegistry(dir, nullLogger), log: nullLogger, queryFn: fn, sandboxProblem: () => undefined });
+  const reading = await adapter.readLimits!({ id: 'claude-3', provider: 'claude', title: 'x', configDir: dir });
+  assert.equal(reading?.blocked, false);
+  assert.equal(reading?.email, 'someone@example.com');
+  assert.equal(reading?.plan, 'Max');
+  assert.deepEqual(reading?.windows.map((w: { kind: string; title: string; remainingPercent: number }) => [w.kind, w.title, w.remainingPercent]), [['weekly', 'Weekly', 42]]);
+  assert.deepEqual(state.usageArgs, { skipBehaviors: true });
+  assert.deepEqual(state.options.tools, []);
+  assert.deepEqual(state.options.settingSources, []);
+  assert.equal(state.options.env.CLAUDE_CONFIG_DIR, dir);
+  assert.equal(state.closed, true);
+  assert.equal(adapter.limitsPollMs, 10 * 60_000);
+  assert.equal(adapter.limitsPollAfterTurn, false);
 });

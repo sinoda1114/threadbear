@@ -1,8 +1,10 @@
-// How much room each account has left. Token Stats is the only program that
-// reads Keychain logins, renews them or calls Anthropic's usage endpoint;
-// Threadbear reads the limits.json it writes as a baseline and adds the
-// readings it gets for free from its own turns (Claude's rate_limit_event,
-// Codex's account/rateLimits). It never runs `token-stats limits`.
+// How much room each account has left. Threadbear never reads Keychain
+// logins or OAuth tokens itself and never runs `token-stats limits`. It reads
+// Token Stats' limits.json as a baseline when that app is installed, adds the
+// readings its own turns bring (Claude's rate_limit_event, Codex's
+// account/rateLimits), and asks the official CLIs for plan usage without a
+// turn where they allow it (limit-recheck.ts). Only the CLI itself uses the
+// login's credentials for that read.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

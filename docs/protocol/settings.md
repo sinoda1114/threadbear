@@ -863,17 +863,26 @@ thread to another login when the one it's on runs out of room.
   moment a reset comes within 3 days of expiring and when it expires, so the
   usage store wakes then and clients get `accounts.updated`.
 - **Rechecking a login that's out** (since 17 Nov 2026). Readings only
-  come from turns, and pools skip a login that reads as out, so a login
+  came from turns, and pools skip a login that reads as out, so a login
   reset outside Threadbear (a reset used in Codex) read 0% until its old
   reset time. Every 10 minutes (the first a minute after start) the runner
   reads each login whose reading says blocked or under 1% again, if that
   reading is 10 minutes old or more and its provider can read without a
   turn (Codex: `account/rateLimits/read` in a short-lived app-server;
   Grok: `_x.ai/billing` in a short-lived `grok agent`, since 24 Nov 2026;
-  `runner/src/limit-recheck.ts`). Gemini is read this way all the time, not
-  only when it's out (ACP agents, "Gemini's plan usage"). The answer goes into the usage store
+  Claude: the official CLI's `get_usage` control read in a promptless
+  process, since 8 Dec 2026; `runner/src/limit-recheck.ts`). Gemini and
+  Claude are read this way all the time, not only when they're out
+  (ACP agents, "Gemini's plan usage"): Gemini's turns carry no reading,
+  and Claude's only arrive when Threadbear itself runs one. Claude is not
+  read again after each turn, whose `rate_limit_event` is already newer.
+  The answer goes into the usage store
   like a turn's, so room lifts the block and threads waiting for room
-  carry on by themselves. A recheck that finds room in every window it
+  carry on by themselves. When the reading names an email, the runner
+  records it for its other logins of the same provider and email too: one
+  subscription is one limit however many times it is signed in, and a
+  year-token Claude login can't read the usage endpoint itself (that
+  token only runs models). A recheck that finds room in every window it
   names (but Gemini's other groups, which never decide: "Gemini's plan
   usage") also ends the block a turn that ran dry put on the login, and a
   pool thread waiting on that same login carries on there before the reset
