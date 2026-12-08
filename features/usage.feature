@@ -26,6 +26,14 @@ Feature: The Usage panel and its honey pot
     And in the "Claude" card, "alex+4" says "Limit reached"
     And the "Personal" card names each login's provider: "Codex: Codex, Claude: alex+3"
 
+  # sinoda, 9 Dec 2026: with the backup Claude login deleted, its one row
+  # read "gmail" from the address's domain. One Claude login is just Claude.
+  @usage.pools
+  Scenario: One Claude login is named Claude
+    When only "claude-main" is a Claude login
+    And I click the honey pot in the activity bar
+    Then in the "Claude" card, "Claude" has "Weekly 78% left, Weekly Fable 71% left"
+
   # sinoda, 6 Dec 2026: two Claude folders signed in to one address both
   # showed the address, twice. They go by their ids, as the composer chips do.
   @usage.pools

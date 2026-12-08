@@ -113,6 +113,11 @@ When('{string} has a Usage reading {int} hours old', async function (this: Threa
   await this.app.do({ cmd: 'mock', method: 'accounts', params: { accounts: accounts.map((a) => (a.id === id && a.usage ? { ...a, usage: { ...a.usage, readAt, source: 'live' } } : a)) } });
 });
 
+When('only {string} is a Claude login', async function (this: ThreadbearWorld, id: string) {
+  const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: { id: string; provider?: string }[] };
+  await this.app.do({ cmd: 'mock', method: 'accounts', params: { accounts: accounts.filter((a) => (a.provider ?? 'claude') !== 'claude' || a.id === id) } });
+});
+
 When('{string} shares the email of {string}', async function (this: ThreadbearWorld, id: string, other: string) {
   const { accounts } = answer(await this.app.do({ cmd: 'mock', method: 'accounts', params: {} })) as { accounts: { id: string; email?: string; title?: string }[] };
   const email = accounts.find((a) => a.id === other)?.email;

@@ -234,9 +234,10 @@ fn domain_part(address: &str) -> Option<String> {
     (!first.is_empty()).then(|| first.to_owned())
 }
 
-/// `AccountName.login`: the first part of its email's domain ("acme" for
-/// sam@acme.io), or the part before the @ when another login shares that
-/// domain, else the whole address. Codex reads as `short` has it.
+/// `AccountName.login`: one Claude login is "Claude". With several, the
+/// first part of its email's domain ("acme" for sam@acme.io), or the part
+/// before the @ when another login shares that domain, else the whole
+/// address. Codex reads as `short` has it.
 pub fn login_name(id: &str, accounts: &[Account]) -> String {
     let Some(account) = accounts.iter().find(|a| a.id == id) else {
         return id.to_owned();
@@ -246,6 +247,13 @@ pub fn login_name(id: &str, accounts: &[Account]) -> String {
     }
     if account.provider_id() == "codex" {
         return short_account_name(id, accounts);
+    }
+    if account.provider_id() == "claude"
+        && !accounts
+            .iter()
+            .any(|a| a.id != id && a.provider_id() == account.provider_id())
+    {
+        return provider_title(account.provider_id());
     }
     let full = account.name();
     let Some(domain) = domain_part(&full) else {

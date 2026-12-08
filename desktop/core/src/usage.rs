@@ -4653,6 +4653,23 @@ mod tests {
     }
 
     #[test]
+    fn one_claude_login_is_named_claude() {
+        let accounts = vec![Account {
+            id: "claude-main".into(),
+            provider: "claude".into(),
+            email: Some("alex@gmail.com".into()),
+            usage: Some(
+                json!({ "windows": [{ "kind": "weekly", "title": "Weekly", "remainingPercent": 80 }] }),
+            ),
+            ..Default::default()
+        }];
+        let pools = [pool("claude", "Claude", &["claude-main"])];
+        let c = cards(&pools, &accounts, None, true, at(13, 0), &zone());
+        assert_eq!(c[0].sections[0].logins[0].name, "Claude");
+        assert_eq!(c[0].sections[0].logins[0].tip, "alex@gmail.com");
+    }
+
+    #[test]
     fn rows_tell_two_logins_with_one_email_apart() {
         let a = |id: &str, note: Option<&str>| Account {
             id: id.into(),
