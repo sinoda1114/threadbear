@@ -664,8 +664,8 @@ test("models() asks a promptless CLI for its picker; the 'default' row is left o
     { id: 'claude-fable-5-1[1m]', model: 'claude-fable-5-1', title: 'Fable 5.1', effortLevels: ['low'] },
     { id: 'claude-haiku-4-5-20251001', model: 'claude-haiku-4-5-20251001', title: 'Haiku 4.5', description: 'Fastest' },
   ]);
-  assert.deepEqual(state.options.tools, []);
-  assert.equal(state.options.env.CLAUDE_CONFIG_DIR, dir);
+  assert.deepEqual(state.options!.tools, []);
+  assert.equal(state.options!.env.CLAUDE_CONFIG_DIR, dir);
   assert.deepEqual(modelChoices([{ value: '', displayName: '' } as never]), []);
 });
 
@@ -1582,9 +1582,10 @@ test('Claude readLimits asks a promptless CLI for get_usage and polls without an
     rate_limits_available: true,
     rate_limits: { limits: [{ kind: 'weekly_all', group: 'weekly', percent: 58, severity: 'normal', resets_at: '2026-12-12T16:00:00Z', scope: null, is_active: true }] },
   };
-  const state: { options?: any; usageArgs?: any; closed: boolean } = { closed: false };
-  const fn = ((args: { prompt: AsyncIterable<any>; options: any }) => {
-    state.options = args.options;
+  type QueryOptions = { tools?: unknown[]; settingSources?: unknown[]; env: Record<string, string | undefined> };
+  const state: { options?: QueryOptions; usageArgs?: unknown; closed: boolean } = { closed: false };
+  const fn = ((args: { prompt: AsyncIterable<unknown>; options: unknown }) => {
+    state.options = args.options as QueryOptions;
     return {
       async *[Symbol.asyncIterator]() {},
       initializationResult: async () => ({ models: [] }),
@@ -1595,7 +1596,7 @@ test('Claude readLimits asks a promptless CLI for get_usage and polls without an
       },
       close: () => { state.closed = true; },
     };
-  }) as any;
+  }) as never;
   const adapter = new ClaudeAdapter({ claudePath: '/nonexistent', registry: new ProcessRegistry(dir, nullLogger), log: nullLogger, queryFn: fn, sandboxProblem: () => undefined });
   const reading = await adapter.readLimits!({ id: 'claude-3', provider: 'claude', title: 'x', configDir: dir });
   assert.equal(reading?.blocked, false);
@@ -1603,9 +1604,9 @@ test('Claude readLimits asks a promptless CLI for get_usage and polls without an
   assert.equal(reading?.plan, 'Max');
   assert.deepEqual(reading?.windows.map((w: { kind: string; title: string; remainingPercent: number }) => [w.kind, w.title, w.remainingPercent]), [['weekly', 'Weekly', 42]]);
   assert.deepEqual(state.usageArgs, { skipBehaviors: true });
-  assert.deepEqual(state.options.tools, []);
-  assert.deepEqual(state.options.settingSources, []);
-  assert.equal(state.options.env.CLAUDE_CONFIG_DIR, dir);
+  assert.deepEqual(state.options!.tools, []);
+  assert.deepEqual(state.options!.settingSources, []);
+  assert.equal(state.options!.env.CLAUDE_CONFIG_DIR, dir);
   assert.equal(state.closed, true);
   assert.equal(adapter.limitsPollMs, 10 * 60_000);
   assert.equal(adapter.limitsPollAfterTurn, false);
