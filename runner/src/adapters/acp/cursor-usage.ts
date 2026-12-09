@@ -219,7 +219,7 @@ export async function readCursorUsage(o: CursorReadOptions): Promise<Limits | un
 //    Included        5% used             ████░
 //    On-Demand       $0 / $30            ░░░░░
 //
-export type CursorUsage = { windows: UsageWindow[]; blocked?: boolean; plan?: string };
+type CursorUsage = { windows: UsageWindow[]; blocked?: boolean; plan?: string };
 
 // As devin-usage.ts: the panel comes in one draw wrapped in escape codes.
 function stripScreen(text: string): string {
@@ -241,7 +241,7 @@ const RESETS = /\bResets\s+([^\n\r]{1,40})/;
 const INCLUDED = /^ {0,2}(?:Included|Plan)\s+(\d+(?:\.\d+)?)\s*%\s*used/m;
 const ON_DEMAND = /^ {0,2}On-Demand\s+\$(\d+(?:\.\d+)?)\s*\/\s*\$(\d+(?:\.\d+)?)/m;
 
-export function parseCursorUsage(text: string): CursorUsage | undefined {
+function parseCursorUsage(text: string): CursorUsage | undefined {
   if (typeof text !== 'string' || !text) return undefined;
   const clean = stripScreen(text);
   const included = INCLUDED.exec(clean);

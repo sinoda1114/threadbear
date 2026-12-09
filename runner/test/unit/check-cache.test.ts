@@ -408,6 +408,10 @@ function checkout() {
   put('app/Tools/ok.mjs', '');
   put('mock-runner/ok.mjs', '');
   put('mock-runner/node_modules/.package-lock.json', '{}');
+  // check.sh's unused-exports step runs scripts/unused-exports.mjs when any
+  // code changed; a stand-in, as check-only.test.ts gives it (the real one
+  // needs runner/'s oxc-parser, which a throwaway checkout doesn't have).
+  put('scripts/unused-exports.mjs', '');
   put('desktop/.keep', '');
   put('bin/swift', '#!/bin/bash\n', 0o755);
   // rustc beside cargo, where its version is asked before the PATH's

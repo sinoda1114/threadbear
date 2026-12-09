@@ -15,7 +15,7 @@ import fs from 'node:fs';
 // deadline, or the program's own end stops it; it always kills the child it
 // forked. If the helper itself is killed, the closed master hangs the
 // child's terminal up, which ends it too.
-export const PTY_WATCHER = String.raw`
+const PTY_WATCHER = String.raw`
 import fcntl, json, os, pty, re, select, signal, struct, sys, termios, time
 binary, steps_json = sys.argv[1], sys.argv[2]
 args, seconds = sys.argv[3:-1], float(sys.argv[-1])
