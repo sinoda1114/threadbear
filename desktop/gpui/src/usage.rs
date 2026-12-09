@@ -989,7 +989,7 @@ fn palette(cx: &App) -> Palette {
     }
 }
 
-/// A login's colour (`LoginColours`), grey past the palette's eight.
+/// A login's colour (`LoginColours`); grey once the brand steps and the palette's free slots are all used up.
 fn login_colour(id: &str, accounts: &[Account], dark: bool) -> Hsla {
     match rules::login_colour(id, accounts, dark) {
         Some(hex) => rgb(hex).into(),
