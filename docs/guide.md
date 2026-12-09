@@ -2122,7 +2122,9 @@ now, along with the token counts.
 
 At the top it shows what you've spent: tokens today (and what a usual day
 had spent by this time), in the last hour and over the last 7 days, with a
-chart by the hour or by the day, each login in its own colour. Hover a bar
+chart by the hour or by the day, each login in its provider's colour: Claude orange, Codex purple, two
+logins on one provider a step apart in lightness, and other providers (or
+logins past those steps) in the palette's remaining colours. Hover a bar
 to see who spent what. The tokens are read from the Claude, Codex and
 OpenCode transcripts on your Mac, so work done outside Threadbear counts
 too; the first read takes a minute or so after the runner updates.

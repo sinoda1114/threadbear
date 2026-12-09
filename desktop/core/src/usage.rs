@@ -1706,13 +1706,82 @@ const DARK: [u32; 8] = [
     0x3987E5, 0xD95926, 0x199E70, 0xC98500, 0xD55181, 0x008300, 0x9085E9, 0xE66767,
 ];
 
-/// A login's colour in the charts: the palette's slots in the logins' own
-/// order, so a login keeps its colour whichever card or chart it's in. A
-/// ninth login gets None (grey) rather than repeating a colour. Text never
-/// wears them; a dot beside a name does.
+/// Mix two 0xRRGGBB colours: frac of `toward` over base.
+fn mix_rgb(base: u32, toward: u32, frac: f32) -> u32 {
+    let ch = |shift: u32| {
+        let b = ((base >> shift) & 0xFF) as f32;
+        let t = ((toward >> shift) & 0xFF) as f32;
+        (b + (t - b) * frac).round() as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// The providers with a palette slot of their own: Claude wears orange and
+/// Codex purple, the colours their logos carry, so a ring reads as its
+/// provider at a glance. The one list behind both the brand lookup and the
+/// slots the categorical path skips.
+const BRAND: [(&str, usize); 2] = [("claude", 1), ("codex", 6)];
+
+fn provider_brand_slot(provider: &str) -> Option<usize> {
+    BRAND.iter().find(|(p, _)| *p == provider).map(|(_, s)| *s)
+}
+
+/// How far one login's shade steps from its provider's base colour, and how
+/// many steps there are: at most 0.44 toward black or white (two steps in),
+/// which keeps a stepped shade visibly in its colour family.
+const STEP: f32 = 0.22;
+const STEPS: usize = 3;
+
+/// The account's place among its provider's logins.
+fn provider_ordinal(acc: &Account, accounts: &[Account]) -> usize {
+    accounts
+        .iter()
+        .filter(|a| a.provider_id() == acc.provider_id())
+        .position(|a| a.id == acc.id)
+        .unwrap_or(0)
+}
+
+/// Whether the account wears a branded shade or draws a categorical slot:
+/// anything past its provider's steps, and every unbranded provider, draws
+/// one.
+fn draws_categorical(acc: &Account, accounts: &[Account]) -> bool {
+    match provider_brand_slot(acc.provider_id()) {
+        Some(_) => provider_ordinal(acc, accounts) >= STEPS,
+        None => true,
+    }
+}
+
+/// A login's colour in the charts: its provider's where the provider has one
+/// (Claude orange, Codex purple), with logins sharing a provider stepping
+/// apart in lightness -- light themes darken, dark themes lighten, so the
+/// step stays readable on either. Everything else -- other providers, and
+/// brand logins past the steps -- draws the palette's remaining slots in
+/// order (six, the two branded ones skipped). Past those a login gets None
+/// (grey) rather than repeating a colour. Text never wears them; a dot
+/// beside a name does.
 pub fn login_colour(account: &str, accounts: &[Account], dark: bool) -> Option<u32> {
-    let slot = accounts.iter().position(|a| a.id == account)?;
-    (if dark { DARK } else { LIGHT }).get(slot).copied()
+    let acc = accounts.iter().find(|a| a.id == account)?;
+    let palette = if dark { DARK } else { LIGHT };
+    if let Some(slot) = provider_brand_slot(acc.provider_id()) {
+        let k = provider_ordinal(acc, accounts);
+        if k < STEPS {
+            let base = palette[slot];
+            if k == 0 {
+                return Some(base);
+            }
+            let toward = if dark { 0xFFFFFF } else { 0x000000 };
+            return Some(mix_rgb(base, toward, STEP * k as f32));
+        }
+    }
+    let before = accounts
+        .iter()
+        .take_while(|a| a.id != account)
+        .filter(|a| draws_categorical(a, accounts))
+        .count();
+    (0..palette.len())
+        .filter(|s| BRAND.iter().all(|(_, b)| b != s))
+        .nth(before)
+        .map(|s| palette[s])
 }
 
 // ---- What the panel shows ----
@@ -4573,16 +4642,119 @@ mod tests {
     }
 
     #[test]
-    fn each_login_keeps_its_colour() {
+    fn a_logins_label_is_its_email_or_title() {
         let l = logins();
-        assert_eq!(
-            login_colour("claude-main", &l.accounts, true),
-            Some(0x3987E5)
-        );
-        assert_eq!(login_colour("claude-2", &l.accounts, false), Some(0xEB6834));
-        assert_eq!(login_colour("nobody", &l.accounts, false), None);
         assert_eq!(login_label("claude-main", &l.accounts), "alex");
         assert_eq!(login_label("codex-main", &l.accounts), "Codex");
+    }
+
+    // A login wears its provider's colour, so the ring reads as the provider
+    // at a glance: Claude orange, Codex purple. Two logins on one provider
+    // share the hue and step apart in lightness.
+    #[test]
+    fn a_logins_colour_is_its_providers() {
+        let l = logins();
+        assert_eq!(
+            login_colour("claude-main", &l.accounts, false),
+            Some(0xEB6834),
+            "claude is the palette's orange"
+        );
+        assert_eq!(
+            login_colour("claude-main", &l.accounts, true),
+            Some(0xD95926),
+            "the dark theme's orange"
+        );
+        assert_eq!(
+            login_colour("codex-main", &l.accounts, false),
+            Some(0x6250D6),
+            "codex is purple"
+        );
+        assert_eq!(login_colour("nobody", &l.accounts, false), None);
+    }
+
+    #[test]
+    fn same_provider_logins_step_apart_in_lightness() {
+        let l = logins();
+        let first = login_colour("claude-main", &l.accounts, false).unwrap();
+        let second = login_colour("claude-2", &l.accounts, false).unwrap();
+        let third = login_colour("claude-4", &l.accounts, false).unwrap();
+        assert_ne!(first, second, "two claude logins can't wear one colour");
+        assert_ne!(second, third);
+        let channel = |rgb: u32, shift: u32| (rgb >> shift) & 0xFF;
+        let dark_first = login_colour("claude-main", &l.accounts, true).unwrap();
+        let dark_second = login_colour("claude-2", &l.accounts, true).unwrap();
+        for shift in [16, 8, 0] {
+            assert!(
+                channel(first, shift) >= channel(second, shift),
+                "light theme steps darken: {first:x} vs {second:x}"
+            );
+            assert!(
+                channel(dark_first, shift) <= channel(dark_second, shift),
+                "dark theme steps lighten: {dark_first:x} vs {dark_second:x}"
+            );
+        }
+        let fourth = login_colour("new", &l.accounts, false);
+        assert!(
+            fourth.is_some(),
+            "the fourth claude login is past the steps but still coloured"
+        );
+        assert_ne!(
+            fourth,
+            Some(0xEB6834),
+            "from the categorical slots, not the brand hue"
+        );
+    }
+
+    #[test]
+    fn an_empty_provider_is_a_claude_login_for_colour() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "old-style", "email": "a@x" },
+                { "id": "explicit", "provider": "claude", "email": "b@x" }
+            ]
+        }));
+        assert_eq!(
+            login_colour("old-style", &l.accounts, false),
+            Some(0xEB6834),
+            "no provider field reads as claude, as the row's own logo does"
+        );
+        let first = login_colour("old-style", &l.accounts, false).unwrap();
+        let second = login_colour("explicit", &l.accounts, false).unwrap();
+        assert_ne!(first, second, "and steps with the explicit claude logins");
+    }
+
+    #[test]
+    fn other_providers_keep_the_categorical_palette_without_brand_slots() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "c1", "provider": "claude", "email": "a@x" },
+                { "id": "cur", "provider": "cursor", "email": "b@x" },
+                { "id": "dev", "provider": "devin", "email": "c@x" }
+            ]
+        }));
+        let cursor = login_colour("cur", &l.accounts, false).unwrap();
+        let devin = login_colour("dev", &l.accounts, false).unwrap();
+        assert_ne!(cursor, devin);
+        for branded in [0xEB6834, 0x6250D6] {
+            assert_ne!(cursor, branded, "no collision with a brand colour");
+            assert_ne!(devin, branded);
+        }
+    }
+
+    #[test]
+    fn past_the_categorical_slots_a_login_is_grey() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": (0..7).map(|i| json!({ "id": format!("x{i}"), "provider": "cursor", "email": "a@x" })).collect::<Vec<_>>()
+        }));
+        assert!(
+            login_colour("x5", &l.accounts, false).is_some(),
+            "the sixth unbranded login still has a slot"
+        );
+        assert_eq!(
+            login_colour("x6", &l.accounts, false),
+            None,
+            "the seventh falls to grey rather than repeating"
+        );
     }
 
     #[test]
