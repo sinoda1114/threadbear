@@ -561,7 +561,12 @@ thread to another login when the one it's on runs out of room.
   `poolId` if given, else the pool whose `folders` holds `cwd` (the
   longest match), else `defaults.poolId` (`runner.json`'s, the pool last
   named in a `threads.create`; failing that, the pool holding
-  `defaults.accountId`). When a `model` is named, the runner looks for
+  `defaults.accountId`). A pool with `folders` is never that default, and
+  naming it isn't saved as `defaults.poolId` (nor a login only such pools
+  hold as `defaults.accountId`, nor picked as the default login): it's
+  for its folders' threads and the one it was named for, and a named
+  `model` doesn't spill over into it from another folder. The Mac app
+  keeps the same rule for its own last pool, its synced `lastPicker` and for Unpin. Runner heartbeats carry `folderKept: true` on `usagePools` entries with `folders` (backend API 130) so phones skip them when falling back and never remember them as `lastPicker.poolId` either. When a `model` is named, the runner looks for
   logins listing that model. With a named pool it looks inside that pool,
   using `provider` if given. Otherwise it tries the preferred pool first,
   then the other pools in order, looking for a matching login with room.
@@ -898,6 +903,14 @@ thread to another login when the one it's on runs out of room.
   refused), or when Grok says a prepaid or on-demand balance is carrying it.
   Signed-out and plan-ended logins aren't read. A login with no reading at
   all is read once, so a Grok login shows its room before its first turn.
+  A Codex read refused with a sign-in error (an expired access token, which
+  this read doesn't renew) asks Codex to refresh it (`account/read` with
+  `refreshToken`) and reads once more. A refresh refused for a spent
+  refresh token, or a read refused again, counts the login signed out, as
+  after a refused turn, with no warning (since 8 Dec 2026). Not when the
+  refresh failed another way (offline), when a turn's reading landed while
+  the read was out, or when `codex login` wrote auth.json since the read
+  started.
 - **Grok's readings** (`runner/src/adapters/acp/grok-billing.ts`). Grok's
   `_x.ai/billing` gives the share of the plan's period used
   (`creditUsagePercent`) and the period (`USAGE_PERIOD_TYPE_WEEKLY`, its
@@ -922,20 +935,24 @@ thread to another login when the one it's on runs out of room.
 - **A turn that lost the network.** Not only pool threads: any turn
   that ends `failed` with `errorKind: "network"` (the CLI couldn't reach
   the API at all, after its own retries: DNS, no route, a dropped or
-  refused connection) waits, with a `system.note` ("Lost the connection
-  to the API partway through that turn. This thread carries on by itself
-  once it's back."). The runner probes the provider's API host (a TCP
-  connection to api.anthropic.com or chatgpt.com on 443, or a CONNECT
-  through `HTTPS_PROXY`, over TLS with its certificate checked when that's
-  an `https://` URL; each probe gets 5 seconds in all and reads at most
-  1 KB of the proxy's answer) 5, 10, 20, 40 seconds apart and then every
-  minute, and once it answers sends a runner-origin message: "The
-  connection to the API dropped partway through that turn and is back
-  now. Carry on from where you left off." A carry-on that can't get
-  through either waits again, with no new note; after five carry-ons, or
-  six hours from the first failure, it stops with a note saying to send
-  a message. A message already queued goes instead of a carry-on, and
-  any turn ends the wait. The thread's summary has
+  refused connection, a TLS/captive-portal failure, or an ACP turn whose
+  silence watchdog fired while offline or after laptop sleep) waits, with
+  a `system.note` ("Lost the connection to the API partway through that
+  turn. This thread carries on by itself once it's back."). The runner
+  probes the provider's API host (a verified TLS handshake to the host on
+  443 — for OpenCode, the selected model vendor's API host when known,
+  otherwise `opencode.ai` — or a CONNECT through `HTTPS_PROXY`, over TLS
+  with its certificate checked when that's an `https://` URL; each probe
+  gets 5 seconds in all and reads at most 1 KB of the proxy's answer) 5,
+  10, 20, 40 seconds apart and then every minute (resetting to 5 seconds
+  when the Mac wakes from sleep), and once it answers sends a
+  runner-origin message: "The connection to the API dropped partway
+  through that turn and is back now. Carry on from where you left off."
+  A carry-on that can't get through either waits again, with no new note;
+  after five carry-ons, or 24 hours from the first failure, it stops with
+  a note saying to send a message. A message already queued goes instead
+  of a carry-on, saved unread messages stay for the user's next message,
+  and any turn ends the wait. The thread's summary has
   `waitingForNetwork: { since }` while it waits, kept in `thread.json`
   so it survives a restart. Other failures never
   retry by themselves.

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { AcpAdapter, AcpSession, ACP_LOCAL_TOOL_STALL_MS, ACP_TURN_SILENCE_MS, ANTIGRAVITY_QUOTA_GRACE_MS, ANTIGRAVITY_QUOTA_TOOL_GRACE_MS, EDIT_RULE, EXECUTOR_DIAGNOSTIC_GRACE_MS, LIMITS_POLL_MS, modelChoices } from '../../src/adapters/acp/adapter.ts';
+import { AcpAdapter, AcpSession, ACP_LOCAL_TOOL_STALL_MS, ACP_NETWORK_TEXT, ACP_STOP_GRACE_MS, ACP_TURN_SILENCE_MS, ANTIGRAVITY_QUOTA_GRACE_MS, ANTIGRAVITY_QUOTA_TOOL_GRACE_MS, EDIT_RULE, EXECUTOR_DIAGNOSTIC_GRACE_MS, LIMITS_POLL_MS, modelChoices } from '../../src/adapters/acp/adapter.ts';
 import type { OpencodeSubagentProbe } from '../../src/adapters/acp/opencode-subagents.ts';
 import type { AcpTimings } from '../../src/adapters/acp/connection.ts';
 import { ACP_AGENTS, acpAccounts, antigravityInput, cursorMcpToolName, folderPlugins, isCursorBinary, isGoogleSigned, opencodeEnv } from '../../src/adapters/acp/agents.ts';
@@ -19,7 +19,7 @@ import { remoteCardShowsAll } from '../../src/tools.ts';
 import { buildThreadbearTools } from '../../src/threadbear-mcp.ts';
 import { FakeAccounts, makeHarness } from '../helpers/fakes.ts';
 import type { AdapterOutput, QuestionAnswer, QuestionRequest, SessionSink, StartSessionOptions, ToolApprovalAnswer, ToolApprovalRequest } from '../../src/adapters/types.ts';
-import { SessionUsageLimitError } from '../../src/adapters/types.ts';
+import { SessionNetworkError, SessionUsageLimitError } from '../../src/adapters/types.ts';
 import type { Account, PermissionMode } from '../../src/protocol.ts';
 import { nullLogger } from '../../src/log.ts';
 import { ProcessRegistry } from '../../src/proc.ts';
@@ -51,7 +51,7 @@ afterEach(async () => {
   for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function rig(o: { mode?: PermissionMode; agent?: AcpAgent; env?: Record<string, string>; opts?: Partial<StartSessionOptions>; timings?: Partial<AcpTimings>; toolsFor?: (threadId: string) => ToolDefinition[]; mcpServers?: () => Record<string, { command: string; args: string[] }>; shellPidAlive?: (pid: number) => boolean; probeSubagents?: (ids: string[]) => OpencodeSubagentProbe; backgroundShellPollMs?: number; turnStallMs?: { localTool?: number; idle?: number }; processStartedSince?: (pid: number, since: number) => Promise<boolean | undefined>; deny?: boolean; answer?: (r: ToolApprovalRequest) => ToolApprovalAnswer | Promise<ToolApprovalAnswer>; question?: (r: QuestionRequest) => QuestionAnswer | Promise<QuestionAnswer>; onOutput?: (output: AdapterOutput) => void } = {}) {
+function rig(o: { mode?: PermissionMode; agent?: AcpAgent; env?: Record<string, string>; opts?: Partial<StartSessionOptions>; timings?: Partial<AcpTimings>; toolsFor?: (threadId: string) => ToolDefinition[]; mcpServers?: () => Record<string, { command: string; args: string[] }>; shellPidAlive?: (pid: number) => boolean; probeSubagents?: (ids: string[]) => OpencodeSubagentProbe; backgroundShellPollMs?: number; turnStallMs?: { localTool?: number; idle?: number; openWork?: number; stop?: number }; processStartedSince?: (pid: number, since: number) => Promise<boolean | undefined>; deny?: boolean; answer?: (r: ToolApprovalRequest) => ToolApprovalAnswer | Promise<ToolApprovalAnswer>; question?: (r: QuestionRequest) => QuestionAnswer | Promise<QuestionAnswer>; onOutput?: (output: AdapterOutput) => void } = {}) {
   const root = tmp();
   made.push(root);
   const cwd = path.join(root, 'work');
@@ -62,6 +62,7 @@ function rig(o: { mode?: PermissionMode; agent?: AcpAgent; env?: Record<string, 
   const cards: ToolApprovalRequest[] = [];
   const questions: QuestionRequest[] = [];
   let exitedWith: Error | undefined | null = null;
+  let unreceivedAtExit: string[] | undefined;
   let exitWaiters: (() => void)[] = [];
   const results: (() => void)[] = [];
   const sink: SessionSink = {
@@ -78,8 +79,9 @@ function rig(o: { mode?: PermissionMode; agent?: AcpAgent; env?: Record<string, 
       questions.push(req);
       return o.question ? o.question(req) : { answers: null };
     },
-    exited(e) {
+    exited(e, unreceived) {
       exitedWith = e;
+      unreceivedAtExit = unreceived;
       exitWaiters.splice(0).forEach((f) => f());
     },
   };
@@ -111,7 +113,7 @@ function rig(o: { mode?: PermissionMode; agent?: AcpAgent; env?: Record<string, 
   const nextResult = () => new Promise<void>((r) => results.push(r));
   const exited = () => (exitedWith !== null ? Promise.resolve() : new Promise<void>((r) => exitWaiters.push(r)));
   const log = (): Record<string, unknown>[] => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { root, cwd, adapter, start, cards, questions, outputs, nextResult, exited, log, account, exitError: () => exitedWith };
+  return { root, cwd, adapter, start, cards, questions, outputs, nextResult, exited, log, account, exitError: () => exitedWith, unreceivedAtExit: () => unreceivedAtExit };
 }
 
 async function until(cond: () => boolean, ms = 3000): Promise<void> {
@@ -4072,6 +4074,91 @@ test('ACP stall watchdog: does NOT fire while waiting on user approval or user q
   assert.match(r.exitError()?.message ?? '', /stopped responding while running edit/);
 });
 
+// Hole (a), 6 Dec 2026: OpenCode opening a turn by itself with a shell open
+// waited forever; a shell with nothing behind it stops it, as in a prompted turn.
+test('ACP turn watch: a wake whose shell has nothing running stops after the silence window', { timeout: 5000 }, async (t) => {
+  const r = rig({ mode: 'full', processStartedSince: async () => false });
+  const s = r.start();
+  await ready(r, s);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  frame(s, { toolCallId: 'wake-sh', name: 'shell', title: 'shell', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 900' } });
+  assert.equal((s as unknown as { turn?: { unsolicited?: boolean } }).turn?.unsolicited, true, 'the frame opened a wake');
+  t.mock.timers.tick(ACP_TURN_SILENCE_MS - 1);
+  assert.equal(r.exitError(), null);
+  t.mock.timers.tick(1);
+  await r.exited();
+  assert.match(r.exitError()?.message ?? '', /OpenCode stopped responding while running shell \(20 minutes with no update and no command running\)/);
+});
+
+// Hole (b), 6 Dec 2026: a sub-agent running a shell (or any tool that isn't
+// local) kept the turn waiting forever.
+test('ACP turn watch: a sub-agent\'s shell with nothing running behind it stops the turn', { timeout: 5000 }, async (t) => {
+  const r = rig({
+    mode: 'full',
+    backgroundShellPollMs: 1000,
+    processStartedSince: async () => false,
+    probeSubagents: (ids) => ({ available: true, sessions: new Map(ids.map((id) => [id, { id, timeBusy: 100, toolUses: 1, activeTools: ['bash'] }])) }),
+  });
+  const s = r.start();
+  await startHangingTurn(r, s);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  (s as unknown as { proc: { onNotification: (m: string, p: unknown) => void } }).proc.onNotification('session/update', {
+    sessionId: s['sessionId'],
+    update: { sessionUpdate: 'tool_call', toolCallId: 'ses_child_1:sh1', name: 'bash', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 60' }, _meta: { 'opencode/child-session': { id: 'ses_child_1', parentID: s['sessionId'], depth: 1, title: 'Researcher' } } },
+  });
+  // The first poll reads its activeTools, which counts as its progress.
+  t.mock.timers.tick(1000);
+  t.mock.timers.tick(ACP_TURN_SILENCE_MS - 1);
+  assert.equal(r.exitError(), null);
+  t.mock.timers.tick(1);
+  await r.exited();
+  assert.match(r.exitError()?.message ?? '', /stopped responding while running Researcher: bash \(20 minutes with no update and no command running\)/);
+});
+
+test('ACP turn watch: a Stop the agent never answers stops the session after its grace', { timeout: 5000 }, async (t) => {
+  const r = rig({ mode: 'full' });
+  const s = r.start();
+  await startHangingTurn(r, s);
+  const proc = (s as unknown as { proc: { notify: (m: string, p: unknown) => void } }).proc;
+  const notify = proc.notify.bind(proc);
+  proc.notify = (m, p) => (m === 'session/cancel' ? undefined : notify(m, p));
+  s.send({ id: 'typed-2', text: 'and the tests', images: [] });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await s.interrupt();
+  t.mock.timers.tick(ACP_STOP_GRACE_MS - 1);
+  assert.equal(r.exitError(), null);
+  t.mock.timers.tick(1);
+  await r.exited();
+  assert.match(r.exitError()?.message ?? '', /OpenCode didn't stop when asked \(8 seconds with no answer\)/);
+  assert.deepEqual(r.unreceivedAtExit(), ['typed-2'], 'what Stop dropped is named for the runner to save');
+});
+
+test('ACP turn watch: an agent whose input closed but still runs stops the turn and names the unwritten message', { timeout: 5000 }, async () => {
+  const r = rig({ mode: 'full' });
+  const s = r.start();
+  await ready(r, s);
+  (s as unknown as { proc: { child: { stdin: { destroy: () => void } } } }).proc.child.stdin.destroy();
+  s.send({ id: 'unwritten', text: 'hello', images: [] });
+  await r.exited();
+  assert.match(r.exitError()?.message ?? '', /OpenCode stopped taking input/);
+  assert.deepEqual(r.unreceivedAtExit(), ['unwritten']);
+});
+
+// Hole (c), 6 Dec 2026: a message typed into a turn a stall stop ended was
+// dropped with the held queue; now the exit names it, for the runner to save.
+test('ACP turn watch: a stall stop names the messages it never sent', { timeout: 5000 }, async (t) => {
+  const r = rig({ mode: 'full' });
+  const s = r.start();
+  await startHangingTurn(r, s);
+  s.send({ id: 'typed-1', text: 'also check the logs', images: [] });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  frame(s, { toolCallId: 'read-stuck', name: 'read', kind: 'read', status: 'in_progress', rawInput: { path: '/tmp/a' } });
+  t.mock.timers.tick(ACP_LOCAL_TOOL_STALL_MS);
+  await r.exited();
+  assert.match(r.exitError()?.message ?? '', /stopped responding while running read/);
+  assert.deepEqual(r.unreceivedAtExit(), ['typed-1']);
+});
+
 test('ACP stall watchdog: does NOT fire during external MCP tools (even with kind=read), delegate, fetch, or think/subagent tools', { timeout: 5000 }, async (t) => {
   for (const [label, call] of [
     ['external MCP with kind=read', { toolCallId: 'mcp-1', name: 'read_archive_thread', kind: 'read', status: 'in_progress', _meta: { mcp: { server: 'agent-archive', tool: 'read_archive_thread' } } }],
@@ -4410,4 +4497,185 @@ test('Runner + ACP stall watchdog: a hung OpenCode local read fails cleanly so t
     await h.runner.shutdown();
     await registry.killAll(200);
   }
+});
+
+test('ACP_NETWORK_TEXT matches Bun, undici, TLS and WebSocket drops without matching model parse errors', () => {
+  for (const s of [
+    'Unable to connect. Is the computer able to access the url?',
+    'fetch failed (UND_ERR_CONNECT_TIMEOUT)',
+    'The socket connection was closed unexpectedly',
+    'API Error: Unable to connect to API (EPROTO)',
+    'Harness process exited unexpectedly (WS close code 1006).',
+  ]) {
+    assert.ok(ACP_NETWORK_TEXT.test(s), s);
+  }
+  for (const s of [
+    'Internal error: Model generated a malformed response that could not be parsed. Please retry the request.',
+    'API Error: 500 Internal server error',
+    'Invalid API key',
+  ]) {
+    assert.ok(!ACP_NETWORK_TEXT.test(s), s);
+  }
+});
+
+test('ACP process crash with network words in stderr tail stays a plain crash, while structured network turn.failure still exits as SessionNetworkError', async () => {
+  // 1. Plain crash with EPIPE / ECONNREFUSED / fetch failed in stderr tail -> NOT SessionNetworkError.
+  const r1 = rig();
+  const s1 = r1.start();
+  try {
+    await ready(r1, s1);
+    s1.send({ id: 't-crash', text: 'hang', images: [] });
+    await until(() => Boolean((s1 as unknown as { turn?: { dispatched?: boolean } }).turn?.dispatched), 5000);
+    const stderrCrash = new Error('The agent exited (code 1)\nError: write EPIPE\nconnect ECONNREFUSED 127.0.0.1:8080\nfetch failed');
+    (s1 as unknown as { proc: { onExit?: (e?: Error) => void } }).proc.onExit?.(stderrCrash);
+    await r1.exited();
+    const err1 = r1.exitError();
+    assert.ok(err1, 'exit error recorded');
+    assert.ok(!(err1 instanceof SessionNetworkError), 'stderr network words must not turn a crash into SessionNetworkError');
+    assert.match(err1.message, /The agent exited \(code 1\)/);
+  } finally {
+    (s1 as unknown as { proc: { kill: () => void } }).proc.kill();
+  }
+
+  // 2. Structured network failure recorded on the turn before process exit -> SessionNetworkError.
+  const r2 = rig();
+  const s2 = r2.start();
+  try {
+    await ready(r2, s2);
+    s2.send({ id: 't-net', text: 'hang', images: [] });
+    await until(() => Boolean((s2 as unknown as { turn?: { dispatched?: boolean } }).turn?.dispatched), 5000);
+    (s2 as unknown as { turn: { failure?: { message: string } } }).turn.failure = { message: 'getaddrinfo ENOTFOUND api.example.com' };
+    (s2 as unknown as { proc: { onExit?: (e?: Error) => void } }).proc.onExit?.(new Error('The agent exited (code 1)'));
+    await r2.exited();
+    const err2 = r2.exitError();
+    assert.ok(err2 instanceof SessionNetworkError, 'structured network failure before exit keeps SessionNetworkError');
+    assert.match(err2.message, /ENOTFOUND/);
+  } finally {
+    (s2 as unknown as { proc: { kill: () => void } }).proc.kill();
+  }
+
+  // 3. Stderr quota exhaustion on exit still classifies as SessionUsageLimitError.
+  const r3 = rig();
+  const s3 = r3.start();
+  try {
+    await ready(r3, s3);
+    s3.send({ id: 't-quota', text: 'hang', images: [] });
+    await until(() => Boolean((s3 as unknown as { turn?: { dispatched?: boolean } }).turn?.dispatched), 5000);
+    (s3 as unknown as { proc: { onExit?: (e?: Error) => void } }).proc.onExit?.(new Error('The agent exited (code 1)\nQuota exceeded, upgrade your subscription'));
+    await r3.exited();
+    const err3 = r3.exitError();
+    assert.ok(err3 instanceof SessionUsageLimitError, 'stderr quota exhaustion still exits as SessionUsageLimitError');
+  } finally {
+    (s3 as unknown as { proc: { kill: () => void } }).proc.kill();
+  }
+
+  // 4. Generic turn.failure (e.g. "Internal error") plus stderr quota exit still classifies as SessionUsageLimitError.
+  const r4 = rig();
+  const s4 = r4.start();
+  try {
+    await ready(r4, s4);
+    s4.send({ id: 't-quota-generic', text: 'hang', images: [] });
+    await until(() => Boolean((s4 as unknown as { turn?: { dispatched?: boolean } }).turn?.dispatched), 5000);
+    (s4 as unknown as { turn: { failure?: { message: string } } }).turn.failure = { message: 'Internal error' };
+    (s4 as unknown as { proc: { onExit?: (e?: Error) => void } }).proc.onExit?.(new Error('The agent exited (code 1)\nQuota exceeded, upgrade your subscription'));
+    await r4.exited();
+    const err4 = r4.exitError();
+    assert.ok(err4 instanceof SessionUsageLimitError, 'generic turn.failure must not hide stderr quota exhaustion');
+  } finally {
+    (s4 as unknown as { proc: { kill: () => void } }).proc.kill();
+  }
+});
+
+test('Runner + ACP stall watchdog: an offline or post-sleep OpenCode stall enters waitingForNetwork and carries on once back online', { timeout: 60_000 }, async () => {
+  const root = tmp();
+  made.push(root);
+  const registry = new ProcessRegistry(path.join(root, 'run'), nullLogger);
+  const accounts = new FakeAccounts([{ id: 'opencode-main', provider: 'opencode', title: 'OpenCode', configDir: root }]);
+  let online = false;
+  let runnerRef!: ReturnType<typeof makeHarness>['runner'];
+  const adapter = new AcpAdapter({
+    agent: ACP_AGENTS.opencode,
+    binary: () => FAKE,
+    registry,
+    log: nullLogger,
+    env: { PATH: process.env.PATH, FAKE_ACP_LOG: path.join(root, 'agent.log') },
+    timings: { closeWaitMs: 300 },
+    turnStallMs: { localTool: 120, idle: 200, wakeGrace: 80 },
+    reachable: async () => online,
+    hadNetworkDisruptionSince: (since) => runnerRef.hadNetworkDisruptionSince(since),
+  });
+  const h = makeHarness(path.join(root, 'home'), {}, { accounts, adapters: { opencode: adapter }, reachable: async () => online });
+  runnerRef = h.runner;
+  try {
+    const { thread } = h.runner.create({ text: 'hang', accountId: 'opencode-main', permissionMode: 'full' });
+    await until(() => Boolean(h.runner['threads'].get(thread.id)?.rt.session), 5000);
+    await until(() => Boolean((h.runner['threads'].get(thread.id)?.rt.session as unknown as { turn?: { dispatched?: boolean } })?.turn?.dispatched), 5000);
+
+    // Offline stall triggers SessionNetworkError -> waitingForNetwork instead of staying Failed.
+    await until(() => Boolean(h.store.load(thread.id)?.waitingForNetwork), 5000);
+    const failed = h.events(thread.id).findLast((e) => e.type === 'turn.completed');
+    assert.equal(failed?.outcome, 'failed');
+    assert.equal(failed?.errorKind, 'network');
+    assert.doesNotMatch(failed?.error ?? '', /Send a message to continue/);
+
+    // Internet comes back and the probe fires: the runner sends CARRY_ON_NETWORK automatically.
+    online = true;
+    h.clock.advance(5_000);
+    await until(() => h.events(thread.id).some((e) => e.type === 'user.message' && e.origin === 'runner'), 5000);
+    await until(() => h.runner.get(thread.id).status === 'idle', 5000);
+    assert.equal(h.store.load(thread.id)?.waitingForNetwork, undefined);
+
+    // Online stall with no network disruption or sleep stays Failed and never auto-retries.
+    const { thread: t2 } = h.runner.create({ text: 'hang', accountId: 'opencode-main', permissionMode: 'full' });
+    await until(() => h.runner.get(t2.id).status === 'error', 5000);
+    const plainFail = h.events(t2.id).findLast((e) => e.type === 'turn.completed');
+    assert.equal(plainFail?.outcome, 'failed');
+    assert.equal(plainFail?.errorKind, undefined);
+    assert.equal(h.store.load(t2.id)?.waitingForNetwork, undefined);
+
+    // Post-sleep stall (onClockJump >= 60s) enters waitingForNetwork even when online is already true on wake.
+    const { thread: t3 } = h.runner.create({ text: 'hang', accountId: 'opencode-main', permissionMode: 'full' });
+    await until(() => Boolean((h.runner['threads'].get(t3.id)?.rt.session as unknown as { turn?: { dispatched?: boolean } })?.turn?.dispatched), 5000);
+    h.runner.onClockJump(90_000);
+    await until(() => Boolean(h.store.load(t3.id)?.waitingForNetwork), 5000);
+    h.clock.advance(5_000);
+    await until(() => h.runner.get(t3.id).status === 'idle', 5000);
+    assert.ok(h.events(t3.id).some((e) => e.type === 'user.message' && e.origin === 'runner'));
+  } finally {
+    await h.runner.shutdown();
+    await registry.killAll(200);
+  }
+});
+
+// Session.fullNow (runner/ceiling.ts, raiseEndsCarry): Cursor is at Full
+// only once it's in its agent mode, never after a switch it let go.
+test('fullNow: Cursor is at Full only once it is in its agent mode', async () => {
+  const r = rig({ mode: 'ask', env: { FAKE_ACP_NAME: 'Cursor' }, agent: ACP_AGENTS.cursor });
+  const s = r.start() as unknown as AcpSession;
+  await ready(r, s);
+  assert.equal(s.fullNow(), false);
+  await s.setPermissionMode('full');
+  assert.equal(s.fullNow(), true);
+  await s.setPermissionMode('ask');
+  assert.equal(s.fullNow(), false);
+  const stuck = rig({ mode: 'full', env: { FAKE_ACP_NAME: 'Cursor', FAKE_ACP_NO_SET_MODE: '1' }, agent: ACP_AGENTS.cursor });
+  const t = stuck.start() as unknown as AcpSession;
+  await ready(stuck, t);
+  assert.equal(t.fullNow(), false, 'a switch to its agent mode that failed on Full was let go');
+  // A switch still going: not yet, even back to a mode it was in.
+  const slow = rig({ mode: 'ask', env: { FAKE_ACP_NAME: 'Cursor', FAKE_ACP_SLOW_SET: '60' }, agent: ACP_AGENTS.cursor });
+  const u = slow.start() as unknown as AcpSession;
+  await ready(slow, u);
+  await u.setPermissionMode('full');
+  assert.equal(u.fullNow(), true);
+  const asks = () => slow.log().filter((l) => (l.set as { mode?: string } | undefined)?.mode === 'ask').length;
+  const before = asks();
+  const down = u.setPermissionMode('ask');
+  // Its switch to ask is with the agent now (slow to answer).
+  await until(() => asks() > before);
+  assert.equal(u.fullNow(), false);
+  const up = u.setPermissionMode('full');
+  assert.equal(u.fullNow(), false, 'back to Full while the switch away is still going');
+  await Promise.all([down, up]);
+  assert.equal(u.fullNow(), true);
 });

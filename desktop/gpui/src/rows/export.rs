@@ -3,6 +3,7 @@
 use super::metrics::*;
 use crate::thread::{move_outbox, ThreadPane};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use std::sync::Arc;
 use threadbear_client::runner::RpcError;
@@ -297,6 +298,35 @@ fn split_queued_message(pane: &ThreadPane, row: &Row) -> Option<PendingMessage> 
     Some(pending.clone())
 }
 
+/// The picture file a right press just landed on, in a thread of this Mac's
+/// (another Mac's pictures aren't here to copy).
+fn pressed_picture(
+    pane: &WeakEntity<ThreadPane>,
+    window: &Window,
+    cx: &App,
+) -> Option<std::path::PathBuf> {
+    let url = gpui_kit::base::text::take_pressed_image(window.mouse_position())?;
+    let local = pane
+        .upgrade()
+        .is_some_and(|p| p.read(cx).summary.runner_id.is_none());
+    let path = super::markdown::picture_path(url.as_ref()).filter(|_| local)?;
+    let path = super::markdown::picture_file(&path.to_string_lossy());
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+/// Puts a picture file on the clipboard as its own bytes (a PNG stays a PNG),
+/// as the file viewer's Copy Image does. False when it can't be read.
+fn copy_picture(path: &std::path::Path, cx: &mut App) -> bool {
+    let Some(format) = crate::files::image_format(&path.to_string_lossy()) else {
+        return false;
+    };
+    let Ok(bytes) = super::markdown::checked_picture_bytes(path) else {
+        return false;
+    };
+    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(format, bytes)));
+    true
+}
+
 impl ThreadPane {
     /// `menu(forRow:)`: Copy message, Expand or Collapse, Copy transcript as
     /// Markdown, and what an agent needs to find this row again.
@@ -322,6 +352,20 @@ impl ThreadPane {
             .is_some_and(|p| split_queued_message(p.read(cx), &row).is_some());
         let mut menu = crate::native_text::context_items(menu, pane.clone(), window, cx)
             .min_w(px(CARD_PAD * 16.));
+        // A right click on a picture in the row (a reply's, or one Mike sent).
+        if let Some(picture) = pressed_picture(&pane, window, cx) {
+            menu = menu
+                .item(
+                    PopupMenuItem::new("Copy image")
+                        .icon(crate::icons::symbol("photo"))
+                        .on_click(move |_, window, cx| {
+                            if !copy_picture(&picture, cx) {
+                                window.push_notification("Couldn't read that picture.", cx);
+                            }
+                        }),
+                )
+                .separator();
+        }
         for (title, action) in row_menu(&row, open, split_queued) {
             if action == RowMenuAction::CopyDebugInfo {
                 menu = menu.separator();
