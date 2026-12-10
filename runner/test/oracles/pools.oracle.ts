@@ -112,6 +112,7 @@ const MODEL_PROVIDER_NAMES: Record<Provider, string> = {
   opencode: 'OpenCode',
   grok: 'Grok',
   antigravity: 'Gemini',
+  devin: 'Devin',
 };
 const MODEL_ACP_ACCOUNT_IDS: readonly string[] = ['cursor-main', 'opencode-main', 'grok-main', 'antigravity-main'];
 const MODEL_MIN_ROOM_PERCENT = 1;

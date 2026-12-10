@@ -3051,7 +3051,9 @@ pub fn cards_named<Tz: TimeZone>(
                                     );
                                     let login = login_name(&a.id, accounts);
                                     row.name = match quota {
-                                        Some(q) if login.contains('@') => format!("{} · {}", login, q.name),
+                                        Some(q) if login.contains('@') => {
+                                            format!("{} · {}", login, q.name)
+                                        }
                                         Some(q) => q.name.clone(),
                                         None => login,
                                     };
@@ -3120,7 +3122,14 @@ fn login_row<Tz: TimeZone>(
                 .and_then(|q| q.history(window))
                 .unwrap_or((&window.kind, &window.title));
             let samples = stats.map_or(&[][..], |s| s.samples(&account.id, kind, Some(title)));
-            meters.push(Meter::new(window, samples, weekends, out_of_date, now, zone));
+            meters.push(Meter::new(
+                window,
+                samples,
+                weekends,
+                out_of_date,
+                now,
+                zone,
+            ));
         }
         // When the numbers are old, since when. Check the clock as well as
         // stale: without Token Stats, the runner doesn't flag old readings
