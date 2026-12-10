@@ -5337,10 +5337,14 @@ test('agy usage runs as a group of its own, ended whole at its deadline even whe
   const script = path.join(root, 'agy');
   // Ignores SIGTERM, and leaves a grandchild holding its output open.
   fs.writeFileSync(script, `#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > ${JSON.stringify(kidFile)}\nwait\n`, { mode: 0o755 });
+  // Give the shell time to start its child even when a release build loads the Mac.
+  const deadlineMs = 10_000;
   const started = Date.now();
-  const r = await runUsageCli(script, ['usage', '--json'], { cwd: root, env: process.env, registry, deadlineMs: 300, graceMs: 300 });
+  const running = runUsageCli(script, ['usage', '--json'], { cwd: root, env: process.env, registry, deadlineMs, graceMs: 300 });
+  await until(() => fs.existsSync(kidFile) && fs.readFileSync(kidFile, 'utf8').trim() !== '', deadlineMs);
+  const r = await running;
   assert.ok(r.err, 'gave up on it');
-  assert.ok(Date.now() - started < 5_000, 'settled soon after its deadline');
+  assert.ok(Date.now() - started < deadlineMs + 5_000, 'settled soon after its deadline');
   const kid = Number(fs.readFileSync(kidFile, 'utf8'));
   await until(() => {
     try {
