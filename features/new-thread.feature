@@ -53,6 +53,20 @@ Feature: The new-thread page
     When I pick "Opus 5.5" from the "model" menu
     Then the model chip says "Claude · Opus 5.5"
 
+  @thread.newpage
+  Scenario: A fixed model returns after a one-thread change
+    When I start a new thread
+    And I pick "Opus 5.5" from the "model" menu
+    And I open Settings
+    And I press "Use the current new-thread model and effort as the starting choice on this device" in Settings
+    And I close the Settings window
+    And I pick "Fable 5.1" from the "model" menu
+    And I type "Check the landing copy" in the composer
+    And I press Return
+    Then a thread called "Check the landing copy" opens
+    When I start a new thread
+    Then the model chip says "Claude · Opus 5.5"
+
   @composer.starting
   Scenario: Sending keeps the words, greyed and locked, until the thread exists
     Given the runner takes its time to start threads

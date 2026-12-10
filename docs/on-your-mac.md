@@ -129,7 +129,9 @@ output cannot renew image work. Rejected oversized output imports no images.
   `~/Applications/Threadbear.app`, which stopped updating when its code
   left the repo on 2 Dec 2026; `./threadbear setup` installs the GPUI app
   beside it. The GPUI app keeps its window and panel layout in `desktop-settings.json` and
-  `gpui-prefs.json` in the data folder, what a click on a link in a reply
+  `gpui-prefs.json` in the data folder, including the optional fixed model,
+  effort and pool or login for new threads on this device. While fixed, this
+  app neither sends nor applies synced last-picker choices. It keeps what a click on a link in a reply
   does (its menu's Default) and the kinds of file you said always open in their app in `desktop-links.json` there, the side pane's
   folded headings in `desktop-highlights.json`, and how it shows files and
   folders (Preview or Markdown, list or icons, the sort, hidden files) in

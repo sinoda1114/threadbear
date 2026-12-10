@@ -121,7 +121,7 @@ impl SettingsSection {
     /// row labels and everyday words people look for.
     pub const fn keywords(self) -> &'static str {
         match self {
-            Self::NewThreads => "general new threads default folder directory cwd start path",
+            Self::NewThreads => "general new threads default folder directory cwd start path model effort fixed",
             Self::Usage => {
                 "general usage spare week unused quota weekly fable sonnet opus limits model reset"
             }

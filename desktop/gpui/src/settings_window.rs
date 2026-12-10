@@ -1215,13 +1215,49 @@ impl SettingsWindow {
                 cx,
                 |this, window, cx| this.choose_default_folder(window, cx),
             ));
+        let fixed = self
+            .app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).new_thread.prefs.fixed_picker.is_some());
+        let fixed_switch = self.switch(
+            "settings-fixed-new-thread-model",
+            fixed,
+            "Use the current new-thread model and effort as the starting choice on this device",
+            cx,
+            |this, on, cx| {
+                this.app
+                    .update(cx, |app, cx| {
+                        app.new_thread.prefs.fixed_picker = on.then(|| {
+                            let logins = app.draft_logins();
+                            let (pool, account, provider) = app.with_draft(&logins, |draft| {
+                                let pool = draft.pool_id();
+                                let account = pool.is_none().then(|| draft.account_id());
+                                (pool, account, Some(draft.provider()))
+                            });
+                            threadbear_core::user_prefs::FixedPicker {
+                                choices:
+                                    threadbear_core::user_prefs::LastPickerPrefs::from_remembered(
+                                        &app.new_thread.prefs.remembered,
+                                    ),
+                                pool,
+                                account,
+                                provider,
+                            }
+                        });
+                        app.new_thread.save();
+                        cx.notify();
+                    })
+                    .ok();
+                cx.refresh_windows();
+            },
+        );
         section_in(
             "settings-new-threads",
             "New threads",
-            "Where a new thread starts when you don't pick a folder.",
+            "New threads normally start with the model and effort last picked on the new-thread page. To keep a fixed starting choice on this device, pick a model and effort there, then turn on Fix model and effort. You can still change either for one thread. To change the fixed choice, turn the switch off, pick another and turn it on again.",
             "change it, or anything else about how threads run. Most settings aren't shown here, and your agent edits them in runner.json.",
             crumb,
-            vec![row("Default folder", folder_control, cx)],
+            vec![row("Default folder", folder_control, cx), row("Fix model and effort", fixed_switch, cx)],
             cx,
         )
     }

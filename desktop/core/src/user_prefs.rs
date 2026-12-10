@@ -29,6 +29,29 @@ pub struct LastPickerPrefs {
     pub efforts: BTreeMap<String, String>,
 }
 
+/// A device's fixed starting choice, separate from synced recent choices.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FixedPicker {
+    pub choices: LastPickerPrefs,
+    pub pool: Option<String>,
+    pub account: Option<String>,
+    pub provider: Option<String>,
+}
+
+impl FixedPicker {
+    pub fn apply(
+        &self,
+        remembered: &mut Remembered,
+        picks: &mut crate::new_thread::NewThreadPicks,
+    ) {
+        self.choices.apply_to_remembered(remembered);
+        picks.pool = self.pool.clone();
+        picks.account = self.account.clone();
+        picks.provider = self.provider.clone();
+    }
+}
+
 impl LastPickerPrefs {
     pub fn from_remembered(r: &Remembered) -> Self {
         Self::from_remembered_for_pools(r, |_| false)
@@ -150,6 +173,61 @@ impl LastPickerPrefs {
             obj.insert("efforts".into(), json!(self.efforts));
         }
         Value::Object(obj)
+    }
+}
+
+#[cfg(test)]
+mod fixed_picker_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_choice_restores_model_effort_and_pool_without_changing_other_settings() {
+        let mut remembered = Remembered::default();
+        remembered.last_pool = Some("codex".into());
+        remembered.set_model("codex", Some("model-a"));
+        remembered.set_effort("codex", Some("high"));
+        let fixed = FixedPicker {
+            choices: LastPickerPrefs::from_remembered(&remembered),
+            pool: Some("codex".into()),
+            account: None,
+            provider: Some("codex".into()),
+        };
+        remembered.last_pool = Some("claude".into());
+        remembered.set_model("codex", Some("model-b"));
+        remembered.set_effort("codex", Some("low"));
+        remembered.last_permission = Some("ask".into());
+        let mut picks = crate::new_thread::NewThreadPicks::default();
+        fixed.apply(&mut remembered, &mut picks);
+        assert_eq!(remembered.last_pool.as_deref(), Some("codex"));
+        assert_eq!(picks.pool.as_deref(), Some("codex"));
+        assert_eq!(
+            remembered.last_models.get("codex").map(String::as_str),
+            Some("model-a")
+        );
+        assert_eq!(
+            remembered.last_efforts.get("codex").map(String::as_str),
+            Some("high")
+        );
+        assert_eq!(remembered.last_permission.as_deref(), Some("ask"));
+    }
+
+    #[test]
+    fn fixed_login_replaces_a_temporary_pool_and_survives_serialization() {
+        let fixed = FixedPicker {
+            account: Some("codex-main".into()),
+            provider: Some("codex".into()),
+            ..FixedPicker::default()
+        };
+        let fixed: FixedPicker =
+            serde_json::from_value(serde_json::to_value(fixed).unwrap()).unwrap();
+        let mut remembered = Remembered::default();
+        let mut picks = crate::new_thread::NewThreadPicks {
+            pool: Some("claude".into()),
+            ..Default::default()
+        };
+        fixed.apply(&mut remembered, &mut picks);
+        assert_eq!(picks.account.as_deref(), Some("codex-main"));
+        assert_eq!(picks.pool, None);
     }
 }
 

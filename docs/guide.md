@@ -1963,7 +1963,13 @@ every provider in the chosen pool). Hover any model and click its star to keep
 your favourites under the ★ tab at the top of the provider rail, across all
 providers in the active pool (synced across your Mac and phones, along with
 your last-used pool/model picks, recent slash commands, accent colour and
-dictation words); each provider's default model is marked Default.
+dictation words); each provider's default model is marked Default. On the Mac,
+Settings > General > New threads has **Fix model and effort**. First pick the
+model and effort on the new-thread page, then turn this on to use that choice
+for each new thread on this device. You can change the choice for one thread;
+the next starts from the fixed choice again. To change the fixed choice, turn
+the switch off, pick another and turn it on again. With the switch off, new
+threads use the last choice picked on the new-thread page.
 When any login isn't in a pool, a **No pool**
 tab appears after a divider so you can still pick its models and pin the thread
 directly to it (or choose a specific login from the inline pills at the foot,

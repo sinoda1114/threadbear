@@ -1868,7 +1868,8 @@ impl Threadbear {
         };
         UserPrefsPatch {
             recent_slash: Some(self.new_thread.prefs.recent_slash.clone()),
-            last_picker: (!last_picker.is_empty()).then_some(last_picker),
+            last_picker: (self.new_thread.prefs.fixed_picker.is_none() && !last_picker.is_empty())
+                .then_some(last_picker),
             accent: synced_accent,
             dictation_words: None,
         }
@@ -1901,7 +1902,10 @@ impl Threadbear {
                 prefs_changed = true;
             }
         }
-        if let Some(lp) = patch.last_picker {
+        if let Some(lp) = patch
+            .last_picker
+            .filter(|_| self.new_thread.prefs.fixed_picker.is_none())
+        {
             if lp.apply_to_remembered(&mut self.new_thread.prefs.remembered) {
                 prefs_changed = true;
             }

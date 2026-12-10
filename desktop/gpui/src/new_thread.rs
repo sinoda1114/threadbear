@@ -47,10 +47,15 @@ pub(crate) struct NewThreadState {
 
 impl NewThreadState {
     pub(crate) fn new() -> Self {
+        let mut prefs = prefs::load();
+        let mut picks = NewThreadPicks::default();
+        if let Some(fixed) = &prefs.fixed_picker {
+            fixed.apply(&mut prefs.remembered, &mut picks);
+        }
         NewThreadState {
             composer: None,
-            picks: NewThreadPicks::default(),
-            prefs: prefs::load(),
+            picks,
+            prefs,
             creating: false,
             error: None,
             runner_problem: None,
@@ -64,6 +69,13 @@ impl NewThreadState {
     /// default runner).
     pub(crate) fn save(&self) {
         prefs::save(&self.prefs);
+    }
+
+    pub(crate) fn restore_fixed_picker(&mut self) {
+        if let Some(fixed) = &self.prefs.fixed_picker {
+            fixed.apply(&mut self.prefs.remembered, &mut self.picks);
+            self.save();
+        }
     }
 }
 
@@ -378,6 +390,7 @@ impl Threadbear {
             runner_picked: false,
             ..Default::default()
         };
+        self.new_thread.restore_fixed_picker();
         self.new_thread.runner_problem = None;
         thread.runner_id = runner.clone();
         if runner.is_some() {
@@ -460,7 +473,7 @@ impl Threadbear {
             LastPickerPrefs::from_remembered_for_pools(&self.new_thread.prefs.remembered, |id| {
                 self.logins.pool(id).is_some_and(|p| !p.folders.is_empty())
             });
-        if after_picker != before_picker {
+        if after_picker != before_picker && self.new_thread.prefs.fixed_picker.is_none() {
             self.save_user_prefs(
                 UserPrefsPatch {
                     last_picker: Some(after_picker),

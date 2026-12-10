@@ -13,6 +13,8 @@ use threadbear_core::new_thread::Remembered;
 pub struct Prefs {
     #[serde(flatten)]
     pub remembered: Remembered,
+    /// The choices to restore for each new thread, when fixed on this device.
+    pub fixed_picker: Option<threadbear_core::user_prefs::FixedPicker>,
     /// The commands picked from the slash palette lately, newest first.
     pub recent_slash: Vec<String>,
     /// The size the slash palette and its columns were dragged to
