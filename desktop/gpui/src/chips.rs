@@ -602,7 +602,7 @@ impl ThreadPane {
             ChipKind::Picture(index) if origin != Origin::ThisMac => {
                 let runner = self.summary.runner_id.clone();
                 let images = images.to_vec();
-                chip.tip(crate::viewer::TILE_TIP)
+                chip.tip_own(crate::viewer::TILE_TIP)
                     .on_click(move |_, window, cx| {
                         crate::viewer::open_from_tile(&images, index, runner.as_deref(), window, cx)
                     })
@@ -644,7 +644,7 @@ impl ThreadPane {
                     |app| app.read(cx).runner_name_of(&runner),
                 );
                 chip.cursor_default()
-                    .tip(format!("Not uploaded: this file is on {mac}"))
+                    .tip_own(format!("Not uploaded: this file is on {mac}"))
             }
             ChipKind::File { path, .. } => {
                 let path = threadbear_core::reducer::text::expanding_tilde(&path);

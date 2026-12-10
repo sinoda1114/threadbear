@@ -64,7 +64,7 @@ impl RenderOnce for PhoneMark {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when(!self.open, |d| d.tip(WORDS))
+            .when(!self.open, |d| d.tip_own(WORDS))
             .test_support()
             .role(Role::Button)
             .aria_expanded(self.open)

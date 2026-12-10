@@ -957,7 +957,7 @@ impl Threadbear {
             .test_support()
             .a11y_role(Role::GenericContainer)
             .aria_label(tip.clone())
-            .tip(tip)
+            .tip_own(tip)
             .child(
                 MacSwitch::new(
                     SharedString::from(format!("runner-screen-switch-{}", r.id)),
@@ -1273,7 +1273,7 @@ impl Threadbear {
             .test_support()
             .a11y_role(Role::GenericContainer)
             .aria_label(tip.clone())
-            .tip(tip)
+            .tip_own(tip)
             .child(
                 MacSwitch::new(
                     SharedString::from(format!("runner-share-switch-{}", r.id)),

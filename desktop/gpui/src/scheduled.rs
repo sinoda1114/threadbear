@@ -623,7 +623,7 @@ impl Threadbear {
                     .text_size(px(style::size::SIDEBAR_META))
                     .line_height(px(14.))
                     .text_color(faint)
-                    .tip(full)
+                    .tip_own(full)
                     .child(next)
                     .into_any_element()
             })
@@ -658,7 +658,7 @@ impl Threadbear {
                     .max_w(px(100.))
                     .gap(px(3.))
                     .items_center()
-                    .tip(tip)
+                    .tip_own(tip)
                     .child(icon(
                         self.schedule_runner_symbol(schedule),
                         style::size::SIDEBAR_META,
@@ -698,7 +698,7 @@ impl Threadbear {
                 .text_size(px(style::size::SIDEBAR_META))
                 .line_height(px(14.))
                 .text_color(color)
-                .tip(tip)
+                .tip_own(tip)
                 .child(text)
         });
 

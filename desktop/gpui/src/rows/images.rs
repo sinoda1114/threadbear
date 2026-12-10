@@ -169,7 +169,7 @@ impl ThreadPane {
             let Some(runner) = remote.clone() else {
                 grid = grid.child(
                     tile.cursor_pointer()
-                        .tip(crate::viewer::TILE_TIP)
+                        .tip_own(crate::viewer::TILE_TIP)
                         // The in-app viewer, not the file's default app: only a
                         // real picture opens, and nothing is ever run (viewer.rs).
                         .on_click(move |_, window, cx| {
@@ -214,7 +214,7 @@ impl ThreadPane {
                 crate::remote_pictures::Picture::Ready(bytes) => {
                     let runner = runner.clone();
                     tile.cursor_pointer()
-                        .tip(crate::viewer::TILE_TIP)
+                        .tip_own(crate::viewer::TILE_TIP)
                         .on_click(move |_, window, cx| {
                             crate::viewer::open_from_tile(
                                 &tile_images,

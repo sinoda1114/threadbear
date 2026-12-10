@@ -679,7 +679,7 @@ impl Threadbear {
             .test_support()
             .a11y_role(Role::GenericContainer)
             .aria_label(switch_tip.to_owned())
-            .tip(switch_tip)
+            .tip_own(switch_tip)
             .child(
                 MacSwitch::new("librarian-look", !paused)
                     .outside_form()

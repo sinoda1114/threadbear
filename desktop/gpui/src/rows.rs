@@ -403,7 +403,7 @@ impl ThreadPane {
                     line = line.child(
                         mark_box()
                             .id(("sending", ix))
-                            .tip("Sending to the runner")
+                            .tip_own("Sending to the runner")
                             .child(self.spinner(14., cx)),
                     )
                 }
@@ -411,7 +411,7 @@ impl ThreadPane {
                     line = line.child(
                         mark_box()
                             .id(("queued", ix))
-                            .tip("Waiting for the current turn to finish")
+                            .tip_own("Waiting for the current turn to finish")
                             .child(parts::icon("clock", 14., quiet)),
                     )
                 }
@@ -744,7 +744,7 @@ impl ThreadPane {
                         faint_icon,
                     )))
                     .on_click(self.toggle_listener(row, cx))
-                    .tip("Fold to one line")
+                    .tip_own("Fold to one line")
                     .into_any_element()
             }
             _ => title,
@@ -1023,7 +1023,10 @@ impl ThreadPane {
         // A line naming something that acts by itself (the quiet inbox)
         // says what it is on hover.
         match row.content.note_tip() {
-            Some(tip) => row_wrap(row, content.id(SharedString::from(row.id.clone())).tip(tip)),
+            Some(tip) => row_wrap(
+                row,
+                content.id(SharedString::from(row.id.clone())).tip_own(tip),
+            ),
             None => row_wrap(row, content),
         }
     }
@@ -1196,12 +1199,15 @@ impl ThreadPane {
             let (app, id) = (self.app.clone(), self.summary.id.clone());
             let archive_words =
                 crate::composer_card::done_archive_words(self.summary.is_archived());
-            let archive_tip = match app.upgrade().and_then(|a| {
+            let archive_key = app.upgrade().and_then(|a| {
                 a.read(cx)
                     .shortcut_display(threadbear_core::shortcuts::ShortcutCommand::Archive)
-            }) {
-                Some(key) => format!("{} ({key})", archive_words.1),
-                None => archive_words.1.to_owned(),
+            });
+            // The anchor keeps the unadorned English control name; only the
+            // shown translation carries the shortcut, as the done card's does.
+            let shown_archive_tip = match &archive_key {
+                Some(key) => format!("{} ({key})", threadbear_core::l10n::tr(archive_words.1)),
+                None => threadbear_core::l10n::tr(archive_words.1).into_owned(),
             };
             body = body.child(
                 h_flex()
@@ -1224,9 +1230,10 @@ impl ThreadPane {
                             ("past-done-archive", ix),
                             archive_words.0,
                             ButtonLook::Plain,
-                            archive_tip,
+                            "",
                             cx,
                         )
+                        .tip_parts(archive_words.1.to_owned().into(), shown_archive_tip.into())
                         .on_click(move |_ev, window, cx| {
                             if let Some(app) = app.upgrade() {
                                 let id = id.clone();
@@ -1449,7 +1456,7 @@ fn answers_body(ix: usize, words: &AnsweredWords, cx: &App) -> Div {
                 d.child(
                     div()
                         .id(("review-answer", ix))
-                        .tip("Review")
+                        .tip_own("Review")
                         .child(parts::icon("rectangle.on.rectangle", size::SMALL, question)),
                 )
             })
@@ -1844,7 +1851,7 @@ impl ThreadPane {
                 .cursor_pointer()
                 .text_color(accent)
                 .child(if shown { "Hide" } else { "Show" })
-                .tip(tip)
+                .tip_own(tip)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if !this.rows.shown_drafts.remove(&toggled) {
                         this.rows.shown_drafts.insert(toggled.clone());
@@ -1858,7 +1865,7 @@ impl ThreadPane {
                 }));
             col = col.child(
                 crate::composer_drafts::chip_frame(("edited-draft", ix * 100 + n), cx)
-                    .tip(crate::composer_drafts::SENT_TIP)
+                    .tip_own(crate::composer_drafts::SENT_TIP)
                     .child(crate::composer_drafts::kind_icon(draft.kind, secondary))
                     .child(div().text_color(label).child(draft.kind.edited_label()))
                     .child(toggle),

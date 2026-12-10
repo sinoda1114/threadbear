@@ -973,7 +973,7 @@ impl Threadbear {
             .text_size(px(size::LABEL))
             .text_color(style::faint_text(cx))
             .child(note)
-            .tip(note_tip);
+            .tip_own(note_tip);
         let error = self.new_thread.error.clone();
         let danger = cx.theme().danger;
         let notes = v_flex()
@@ -1049,7 +1049,7 @@ impl Threadbear {
             .py(px(5.))
             .rounded_full()
             .bg(style::primary_opacity(cx, 0.06))
-            .tip(format!("The thread joins {title} as it starts, so the agent has its goals from the first message"))
+            .tip_own(format!("The thread joins {title} as it starts, so the agent has its goals from the first message"))
             .child(self.project_glyph(&project, 16., cx))
             .child(div().text_size(px(size::LABEL)).font_weight(FontWeight::MEDIUM).child(format!("In {}", project.title)))
             .child(
@@ -1059,7 +1059,7 @@ impl Threadbear {
                     .text_color(style::quiet_text(cx))
                     .hover(|s| s.text_color(cx.theme().foreground))
                     .child(Icon::from(IconName::X).with_size(px(9.)))
-                    .tip("Start it outside the project")
+                    .tip_own("Start it outside the project")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.new_thread.picks.project = None;
                         cx.notify();
@@ -1192,7 +1192,7 @@ impl Threadbear {
             .border_1()
             .border_color(edge)
             .cursor_pointer()
-            .tip(tip)
+            .tip_own(tip)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 // Pins the draft to that login, like the picker's "Pin to a login".
                 this.new_thread.picks.pool = None;

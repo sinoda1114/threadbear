@@ -243,7 +243,7 @@ fn refresh_button(
                 .hover(|s| s.bg(style::hover_fill(cx)))
                 .on_click(move |_, _, cx| load(&again, cx))
         })
-        .tip(tip)
+        .tip_own(tip)
         .child(
             crate::icons::symbol("arrow.clockwise")
                 .with_size(px(11.))
@@ -316,7 +316,7 @@ fn breakdown_view(breakdown: &ContextBreakdown, note: Option<String>, cx: &App) 
                     .child(row.percent_text().unwrap_or_default()),
             );
         column = column.child(match tip {
-            Some(tip) => line.tip(tip).into_any_element(),
+            Some(tip) => line.tip_own(tip).into_any_element(),
             None => line.into_any_element(),
         });
     }

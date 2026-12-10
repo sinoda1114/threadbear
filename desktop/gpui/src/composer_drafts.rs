@@ -110,7 +110,7 @@ pub(crate) fn pending_chips(
                 .cursor_pointer()
                 .text_color(accent)
                 .child("View")
-                .tip(VIEW_TIP)
+                .tip_own(VIEW_TIP)
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     view(&row_id, window, cx);
@@ -127,7 +127,7 @@ pub(crate) fn pending_chips(
                     .with_size(px(10.))
                     .text_color(secondary),
             )
-            .tip(REMOVE_TIP)
+            .tip_own(REMOVE_TIP)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 // Redraws every window, so the chip goes with the edit.
@@ -138,7 +138,7 @@ pub(crate) fn pending_chips(
                 .test_support()
                 .role(Role::Group)
                 .aria_label(SharedString::from(kind.edited_label()))
-                .tip(CHIP_TIP)
+                .tip_own(CHIP_TIP)
                 .child(kind_icon(kind, secondary))
                 .child(div().text_color(label).child(kind.edited_label()))
                 .child(

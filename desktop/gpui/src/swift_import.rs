@@ -357,7 +357,7 @@ impl Threadbear {
                 this.import_note = None;
                 cx.notify();
             }))
-            .tip(text.clone())
+            .tip_own(text.clone())
             .child(
                 crate::icons::symbol("square.and.arrow.down")
                     .with_size(px(crate::style::size::LABEL))

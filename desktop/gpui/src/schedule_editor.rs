@@ -979,7 +979,7 @@ impl ScheduleEditor {
                     .id("schedule-time")
                     .flex_none()
                     .w(px(110.))
-                    .tip("What time to send it")
+                    .tip_own("What time to send it")
                     .child(TimeField::new(&self.time).small())
                     .into_any_element(),
             ]
@@ -1272,7 +1272,7 @@ impl ScheduleEditor {
         let me = cx.entity().downgrade();
         div()
             .id("schedule-star-threads")
-            .tip("Each thread it starts goes in Starred, above the Inbox")
+            .tip_own("Each thread it starts goes in Starred, above the Inbox")
             .child(
                 Checkbox::new("schedule-star")
                     .label("Star each new thread")
@@ -1329,14 +1329,14 @@ impl Render for ScheduleEditor {
             .gap(px(4.))
             .child(message_box)
             .children(images_note);
-        let title = div().id("schedule-title").tip("Its name in the Scheduled list. Left empty, it's named after the message's first line.").child(Input::new(&self.title).small());
+        let title = div().id("schedule-title").tip_own("Its name in the Scheduled list. Left empty, it's named after the message's first line.").child(Input::new(&self.title).small());
 
         let once = state.once;
         let editor = cx.entity().downgrade();
         let when = div()
             .id("schedule-when")
             .flex_none()
-            .tip("Send it once, or again and again")
+            .tip_own("Send it once, or again and again")
             .child(
                 ButtonGroup::new("schedule-when-group")
                     .small()
@@ -1363,7 +1363,7 @@ impl Render for ScheduleEditor {
                 .id("schedule-at")
                 .flex_none()
                 .w(px(240.))
-                .tip("When to send it")
+                .tip_own("When to send it")
                 .child(DatePicker::new(&self.at).small());
             rows.push(form_row("At", h_flex().child(at), cx).into_any_element());
         } else {
@@ -1404,7 +1404,7 @@ impl Render for ScheduleEditor {
             if kind == RepeatKind::Custom {
                 let cron = div()
                     .id("schedule-cron")
-                    .tip("Minute, hour, day of the month, month and day of the week")
+                    .tip_own("Minute, hour, day of the month, month and day of the week")
                     .child(
                         Input::new(&self.cron)
                             .small()
@@ -1423,7 +1423,7 @@ impl Render for ScheduleEditor {
             let radios = v_flex()
                 .id("schedule-sends-to")
                 .gap(px(6.))
-                .tip("Send it into this thread, or start a new thread with it each time")
+                .tip_own("Send it into this thread, or start a new thread with it each time")
                 .child(
                     Radio::new("sends-here")
                         .label("This thread")
@@ -1582,7 +1582,7 @@ impl Render for ScheduleEditor {
                     .items_center()
                     .text_size(px(style::size::LABEL))
                     .text_color(secondary)
-                    .tip("Where it runs. To run it somewhere else, make a new schedule.")
+                    .tip_own("Where it runs. To run it somewhere else, make a new schedule.")
                     .child(
                         icons::symbol(symbol)
                             .with_size(px(12.))
@@ -1605,7 +1605,7 @@ impl Render for ScheduleEditor {
                     .child(
                         div()
                             .id("schedule-away-folder")
-                            .tip(tip)
+                            .tip_own(tip)
                             .child(Input::new(&self.away_folder).small()),
                     )
                     .child(crate::home_page::info_tip(

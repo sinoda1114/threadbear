@@ -133,7 +133,7 @@ fn render(id: &str, tile: AnyElement, state: LinkMark, cx: &App) -> impl IntoEle
                     .child(crate::spinner::TurningArc::new(RING, style::accent(cx))),
             )
         })
-        .tip(state.words())
+        .tip_own(state.words())
 }
 
 /// For scripts: each thread link's mark in a reply, as "<id>: <state>", in

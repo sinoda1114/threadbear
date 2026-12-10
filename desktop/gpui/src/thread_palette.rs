@@ -206,7 +206,7 @@ impl Composer {
             .text_color(text)
             .when(on, |s| s.bg(accent))
             .when(!on, |s| s.hover(move |s| s.bg(hover)))
-            .tip(tip)
+            .tip_own(tip)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.pick_thread(&picked, window, cx);
             }))

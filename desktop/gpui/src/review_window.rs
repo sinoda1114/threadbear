@@ -381,7 +381,7 @@ impl Threadbear {
                     Role::Button,
                 )
                 .aria_label(review.title.clone())
-                .tip("Open this review")
+                .tip_own("Open this review")
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     reviews(cx).pending = None;
                     this.open_review(&id, open.clone(), window, cx);

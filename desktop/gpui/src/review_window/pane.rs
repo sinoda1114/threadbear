@@ -1808,7 +1808,7 @@ impl Composer {
                         .with_size(px(10.))
                         .text_color(secondary),
                 )
-                .tip(tip)
+                .tip_own(tip)
         };
         let mut row = h_flex()
             .id("review-pane-chips")
@@ -1872,7 +1872,7 @@ impl Composer {
                     .test_support()
                     .role(Role::Group)
                     .aria_label(SharedString::from(format!("Looking at {}", at.label)))
-                    .tip(AT_TIP)
+                    .tip_own(AT_TIP)
                     .child(
                         gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Eye)
                             .with_size(px(11.))

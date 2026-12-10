@@ -429,7 +429,7 @@ impl SettingsWindow {
             .test_support()
             .a11y_role(Role::Button)
             .aria_label(remove_tip.clone())
-            .tip(remove_tip)
+            .tip_own(remove_tip)
             .cursor_pointer()
             .size(px(24.))
             .rounded(px(5.))

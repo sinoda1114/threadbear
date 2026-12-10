@@ -17,21 +17,36 @@ use crate::style::px;
 
 pub(crate) trait Tip: ParentElement + StatefulInteractiveElement + Sized {
     /// A tooltip, shown after a short hover, and the name of a click on it.
+    /// This is the safe form for text that may have come from a thread, an
+    /// agent, a file or the person: it is never translated.
     fn tip(self, text: impl Into<SharedString>) -> Self {
         let text: SharedString = text.into();
-        // The tooltip's words are the app's own, so they're the user's
-        // language (l10n.rs); the anchor under it keeps the English, as
-        // scripts and the activity log name a control by it.
+        self.tip_parts(text.clone(), text)
+    }
+
+    /// `tip` for words the app itself owns. The shown words turn with the
+    /// user's language (l10n.rs); the anchor under them keeps the English, as
+    /// scripts and the activity log name a control by it. Dynamic text goes
+    /// through `tip` unless the caller knows every word is the app's own.
+    fn tip_own(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
         let shown: SharedString = match threadbear_core::l10n::tr(text.as_ref()) {
             std::borrow::Cow::Borrowed(_) => text.clone(),
             std::borrow::Cow::Owned(words) => words.into(),
         };
+        self.tip_parts(text, shown)
+    }
+
+    /// `text` is the stable automation/activity-log anchor, `shown` what the
+    /// tooltip itself says.
+    fn tip_parts(self, text: SharedString, shown: SharedString) -> Self {
+        let log_text = text.clone();
         self.tooltip(move |window, cx| {
             if MENU_UP.with(|m| m.get() != 0) {
                 return cx.new(|_| NoTip).into();
             }
             // The pointer stopped on it to find out what it is.
-            crate::activity::hover(&shown, window, cx);
+            crate::activity::hover(&log_text, window, cx);
             // Wrap at 480 px with the kit's 8 px horizontal padding each side:
             // Tooltip::new sets no max width, so long tips ran on one line past
             // the window's edge.

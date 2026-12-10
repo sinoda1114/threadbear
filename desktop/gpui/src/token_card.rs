@@ -237,7 +237,7 @@ impl Composer {
                     .id("token-card-text")
                     .flex_1()
                     .min_w_0()
-                    .tip(card.tip.clone())
+                    .tip_own(card.tip.clone())
                     .child(card.text.clone()),
             );
         let mut column = v_flex()
@@ -336,7 +336,7 @@ impl Composer {
                     .gap(px(6.))
                     .items_center()
                     .text_color(secondary)
-                    .tip(tip)
+                    .tip_own(tip)
                     .child(
                         crate::spinner::Spinner::new()
                             .color(style::quiet_text(cx))
@@ -433,7 +433,7 @@ impl Composer {
                     .id("token-field")
                     .flex_1()
                     .min_w_0()
-                    .tip("A token from claude setup-token, starting sk-ant-oat01-")
+                    .tip_own("A token from claude setup-token, starting sk-ant-oat01-")
                     .child(Input::new(&field).small().disabled(busy)),
             )
             .child(set)

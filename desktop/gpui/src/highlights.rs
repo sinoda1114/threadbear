@@ -1684,7 +1684,7 @@ pub(crate) fn tipped_as(
     let shown = text.clone();
     crate::a11y::A11yRole::a11y_role(el.test_support(), role)
         .aria_label(text)
-        .tip(shown)
+        .tip_own(shown)
 }
 
 /// One row in the pane's lists (`PaneRow`): a grey icon, the title with a word
@@ -1703,7 +1703,7 @@ pub(crate) struct PaneRow {
     pub indent: bool,
     pub reserves_icon: bool,
     pub detail_lines: usize,
-    pub tip: Option<String>,
+    pub tip: Option<(String, bool)>,
     pub on_click: Option<Rc<dyn Fn(&mut SidePane, &mut Window, &mut Context<SidePane>)>>,
     pub on_menu:
         Option<Rc<dyn Fn(&mut SidePane, Point<Pixels>, &mut Window, &mut Context<SidePane>)>>,
@@ -1817,7 +1817,13 @@ impl PaneRow {
     }
 
     pub(crate) fn tip(mut self, tip: impl Into<String>) -> Self {
-        self.tip = Some(tip.into());
+        self.tip = Some((tip.into(), false));
+        self
+    }
+
+    /// `tip` for words the app itself owns (`tips.rs`'s `tip_own`).
+    pub(crate) fn tip_own(mut self, tip: impl Into<String>) -> Self {
+        self.tip = Some((tip.into(), true));
         self
     }
 
@@ -1974,8 +1980,12 @@ impl PaneRow {
             s.hover(move |st| st.bg(hover)).cursor_pointer()
         });
         let mut wrapper = div().id(self.id).px(px(OUTER_INSET)).child(row);
-        if let Some(tip) = self.tip {
-            wrapper = wrapper.tip(tip);
+        if let Some((tip, own)) = self.tip {
+            wrapper = if own {
+                wrapper.tip_own(tip)
+            } else {
+                wrapper.tip(tip)
+            };
         }
         let mut wrapper = wrapper
             .test_support()
@@ -2328,7 +2338,7 @@ impl SidePane {
                         "ellipsis"
                     })
                     .quiet()
-                    .tip(if show_landed {
+                    .tip_own(if show_landed {
                         "Hide merged and closed pull requests"
                     } else {
                         "Show merged and closed pull requests"
@@ -2437,7 +2447,7 @@ impl SidePane {
         .tinted(color)
         .trailing((!word.is_empty()).then(|| word.to_owned()))
         .detail(Some(run.detail(now_ms())).filter(|d| !d.is_empty()))
-        .tip(run.tip())
+        .tip_own(run.tip())
         .on_click(move |this, _window, cx| this.follow_link(&url, cx))
         .on_menu(move |this, pos, window, cx| this.open_link_row_menu(&url2, pos, window, cx))
         .render(p, cx)
@@ -2567,7 +2577,7 @@ impl SidePane {
                     .icon(if row.paused { "pause.circle" } else { "clock" })
                     .trailing(row.when)
                     .detail(Some(row.detail))
-                    .tip("Edit the schedule")
+                    .tip_own("Edit the schedule")
                     .on_click(move |this, window, cx| this.edit_schedule(&edit_id, window, cx))
                     .on_menu(move |this, pos, window, cx| {
                         this.open_menu(Self::schedule_menu(&menu_id), pos, window, cx)
@@ -2614,7 +2624,7 @@ impl SidePane {
                     .tinted(color)
                     .trailing(Some(side::subagent_duration(s, now)))
                     // What it's doing or said is on hover, not under the title.
-                    .tip(format!(
+                    .tip_own(format!(
                         "{}. Click to read its transcript.\n{}",
                         side::subagent_status_text(s),
                         clip_tip(&side::subagent_detail(s))
@@ -2668,7 +2678,7 @@ impl SidePane {
                         .icon(core::started_icon(row.state))
                         .tinted(color)
                         .detail(Some(core::started_detail(row, &clock)))
-                        .tip("Open this thread")
+                        .tip_own("Open this thread")
                         .on_click(move |this, window, cx| {
                             let id = open_id.clone();
                             if let Some(app) = this.app.upgrade() {
@@ -2923,7 +2933,7 @@ impl SidePane {
         PaneRow::new(id, HighlightSections::show_all_label(count, open))
             .icon(if open { "chevron.up" } else { "ellipsis" })
             .quiet()
-            .tip(if open {
+            .tip_own(if open {
                 "Show only the newest again"
             } else {
                 "Show every one"
@@ -2976,7 +2986,7 @@ impl SidePane {
                         .icon(core::file_symbol(path))
                         .indent()
                         // Its folder is on hover, not under the name.
-                        .tip(format!(
+                        .tip_own(format!(
                             "{}\nOpen in its app",
                             core::text::folder(path, Some(&thread.cwd), &crate::files::home_dir())
                         ))

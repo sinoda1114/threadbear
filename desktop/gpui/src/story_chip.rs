@@ -132,7 +132,7 @@ impl Composer {
                     .with_size(px(10.))
                     .text_color(secondary),
             )
-            .tip(REMOVE_TIP)
+            .tip_own(REMOVE_TIP)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 settle(&thread, &id);
@@ -146,7 +146,7 @@ impl Composer {
                         .test_support()
                         .role(Role::Group)
                         .aria_label(SharedString::from(format!("Storybook: {}", story.name)))
-                        .tip(CHIP_TIP)
+                        .tip_own(CHIP_TIP)
                         .child(
                             gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Book)
                                 .with_size(px(11.))

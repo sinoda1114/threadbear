@@ -429,7 +429,7 @@ fn render_header(
                         .text_color(style::secondary_text(cx))
                         .cursor_pointer()
                         .hover(|s| s.text_color(cx.theme().foreground))
-                        .tip(info_tip)
+                        .tip_own(info_tip)
                         .on_click(move |_, _, cx| {
                             if let Some(app) = app_for_info.upgrade() {
                                 app.update(cx, |this, cx| {

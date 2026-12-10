@@ -165,7 +165,7 @@ impl Composer {
                                         .with_size(px(10.))
                                         .text_color(secondary),
                                 )
-                                .tip(TAKE_BACK)
+                                .tip_own(TAKE_BACK)
                                 .on_click(take_back),
                         )
                 }
@@ -211,7 +211,7 @@ impl Composer {
                                         .with_size(px(10.))
                                         .text_color(secondary),
                                 )
-                                .tip(REMOVE_FOLLOW_UP)
+                                .tip_own(REMOVE_FOLLOW_UP)
                                 .on_click(remove),
                         )
                 }
@@ -257,7 +257,7 @@ impl Composer {
                                         .with_size(px(10.))
                                         .text_color(secondary),
                                 )
-                                .tip(REMOVE_EXPLAIN)
+                                .tip_own(REMOVE_EXPLAIN)
                                 .on_click(remove),
                         )
                 }

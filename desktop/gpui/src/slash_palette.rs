@@ -566,7 +566,7 @@ impl Composer {
                     .when(on, |s| s.bg(style::primary_opacity(cx, 0.1)))
                     .when(!on, |s| s.hover(move |s| s.bg(hover)))
                     .text_color(if on { fg } else { muted })
-                    .tip(tip.clone())
+                    .tip_own(tip.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.palette.category = category;
                         this.palette.selected = None;
@@ -655,7 +655,7 @@ impl Composer {
             .truncate()
             .when(on, |s| s.bg(accent).text_color(on_accent))
             .when(!on, |s| s.text_color(fg).hover(move |s| s.bg(hover)))
-            .tip(tip)
+            .tip_own(tip)
             // Picked on the first click, at once; a second click on the
             // picked row runs it (read from the click itself).
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -943,7 +943,7 @@ fn palette_button(
         .hover(|s| s.bg(style::primary_opacity(cx, 0.14)))
         .cursor_pointer()
         .child(title)
-        .tip(shown)
+        .tip_own(shown)
         .on_click(on_click)
 }
 

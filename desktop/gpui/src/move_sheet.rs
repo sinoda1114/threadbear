@@ -717,7 +717,7 @@ impl RenderOnce for MoveLoginTrigger {
             .border_color(style::hairline(cx))
             .bg(style::button_fill(cx))
             .cursor_pointer()
-            .tip("The login it carries on with there")
+            .tip_own("The login it carries on with there")
             .child(
                 div()
                     .flex_1()

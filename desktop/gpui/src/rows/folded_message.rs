@@ -116,7 +116,7 @@ impl ThreadPane {
                     .child(icon("chevron.right", 11., faint_icon)),
             )
             .on_click(self.toggle_listener(row, cx))
-            .tip("Show the whole message");
+            .tip_own("Show the whole message");
         row_wrap(row, line)
     }
 }

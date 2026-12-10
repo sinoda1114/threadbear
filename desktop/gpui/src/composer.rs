@@ -2327,7 +2327,7 @@ impl Composer {
                         .group_hover("tile", |s| s.visible())
                         .child(remove),
                 )
-                .tip(crate::viewer::TILE_TIP)
+                .tip_own(crate::viewer::TILE_TIP)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     let input = this.input.clone();
                     this.open_picture(&input, &open_id, window, cx);
@@ -2394,7 +2394,7 @@ impl Composer {
                         .color(style::quiet_text(cx))
                         .with_size(px(14.)),
                 )
-                .tip("Loading picture")
+                .tip_own("Loading picture")
                 .into_any_element();
         }
         // The runner is making the thread: a spinner in the button's place
@@ -2411,7 +2411,7 @@ impl Composer {
                         .color(style::quiet_text(cx))
                         .with_size(px(14.)),
                 )
-                .tip("Starting the thread")
+                .tip_own("Starting the thread")
                 .into_any_element();
         }
         if running && !can_send && self.stopping.is_some() {
@@ -2426,7 +2426,7 @@ impl Composer {
                         .color(style::quiet_text(cx))
                         .with_size(px(14.)),
                 )
-                .tip("Stopping")
+                .tip_own("Stopping")
                 .into_any_element();
         }
         if running && !can_send {
@@ -2435,9 +2435,11 @@ impl Composer {
                 a.read(cx)
                     .shortcut_display(threadbear_core::shortcuts::ShortcutCommand::Stop)
             });
-            let stop_tip = match &stop_key {
-                Some(key) => format!("Stop ({key})"),
-                None => "Stop".to_owned(),
+            // The anchor keeps the unadorned English control name; only the
+            // shown translation carries the shortcut, as the done card's does.
+            let shown_stop_tip = match &stop_key {
+                Some(key) => format!("{} ({key})", threadbear_core::l10n::tr("Stop")),
+                None => threadbear_core::l10n::tr("Stop").into_owned(),
             };
             return circle()
                 .id("composer-stop")
@@ -2451,7 +2453,7 @@ impl Composer {
                 // button doesn't look quite right").
                 .child(div().size(px(9.)).rounded(px(2.)).bg(fg))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop(cx)))
-                .tip(stop_tip)
+                .tip_parts("Stop".into(), shown_stop_tip.into())
                 // Its key to the left while ⌘ is held (key_hints.rs).
                 .relative()
                 .children(crate::key_hints::hint(
@@ -2490,7 +2492,7 @@ impl Composer {
             .when(can_send, |s| {
                 s.on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)))
             })
-            .tip(tip)
+            .tip_own(tip)
             // Dimmed with nothing to send, as SendButton's `.disabled`.
             .a11y_disabled(!can_send)
             .into_any_element()
@@ -2997,7 +2999,7 @@ pub(crate) fn remove_badge(
                 .with_size(px(9.))
                 .text_color(gpui_kit::white()),
         )
-        .tip("Remove")
+        .tip_own("Remove")
 }
 
 /// A picture's chip among the words, here and in the review window's reply

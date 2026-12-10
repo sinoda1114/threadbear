@@ -110,7 +110,7 @@ impl ThreadPane {
                     .text_color(quiet)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .tip("Open the review's thread")
+                    .tip_own("Open the review's thread")
                     .child(id.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.link_clicked(&format!("thread:{thread}"), &row_id, window, cx);

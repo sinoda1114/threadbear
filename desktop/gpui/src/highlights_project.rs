@@ -117,7 +117,7 @@ pub(crate) fn why_button(
         .justify_center()
         .cursor_pointer()
         .child(icon("info.circle", 11., p.secondary))
-        .tip(tip)
+        .tip_own(tip)
         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
             let position = ev.position();
             this.project_why = match &this.project_why {
@@ -966,7 +966,7 @@ impl SidePane {
         }
 
         let mut el = header_row
-            .tip(tip)
+            .tip_own(tip)
             .test_support()
             .role(Role::Button)
             .aria_label(SharedString::from(item.title.clone()))
@@ -1492,7 +1492,7 @@ impl SidePane {
                     .text_color(tag_color)
                     .child(bt.tag.clone()),
             )
-            .tip(format!("Open {}", bt.title))
+            .tip_own(format!("Open {}", bt.title))
             .test_support()
             .role(Role::Button)
             .aria_label(SharedString::from(bt.title.clone()))
@@ -1548,7 +1548,7 @@ impl SidePane {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child(link.title.clone())
-                    .tip(format!("Open {address}"))
+                    .tip_own(format!("Open {address}"))
                     .test_support()
                     .role(Role::Link)
                     .aria_label(SharedString::from(link.title.clone()))

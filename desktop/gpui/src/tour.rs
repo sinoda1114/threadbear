@@ -895,7 +895,7 @@ impl Threadbear {
                             .with_size(px(14.))
                             .text_color(secondary),
                     )
-                    .tip("More about this, in the docs")
+                    .tip_own("More about this, in the docs")
                     .on_click(move |_, _, cx| {
                         crate::open_gate::open_web(&url, cx);
                     }),
@@ -929,7 +929,7 @@ impl Threadbear {
                     .cursor_pointer()
                     .text_color(secondary)
                     .child("Skip")
-                    .tip("End the tour (Esc). Help > Take the Tour brings it back")
+                    .tip_own("End the tour (Esc). Help > Take the Tour brings it back")
                     .on_click(cx.listener(|this, _, _, cx| this.tour_finish(cx))),
             );
         }
@@ -1168,7 +1168,7 @@ pub(crate) fn prominent_button(
         })
         .when(!enabled, |b| b.opacity(0.45))
         .child(label)
-        .tip(tip)
+        .tip_own(tip)
 }
 
 /// A rounded rectangle, as a subpath of `path`.

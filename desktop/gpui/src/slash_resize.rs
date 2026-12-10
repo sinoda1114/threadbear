@@ -349,7 +349,7 @@ pub(crate) fn edges(size: (f64, f64), cx: &mut Context<Composer>) -> Vec<AnyElem
                 LIT.set(*on);
                 window.refresh();
             })
-            .tip(EDGE_TIP)
+            .tip_own(EDGE_TIP)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, event: &MouseDownEvent, _, cx| {
@@ -411,7 +411,7 @@ pub(crate) fn column_rule(
                 .bg(line)
                 .group_hover(group, move |s| s.bg(accent)),
         )
-        .tip(COLUMN_TIPS[which])
+        .tip_own(COLUMN_TIPS[which])
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {

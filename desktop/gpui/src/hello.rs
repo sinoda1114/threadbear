@@ -1121,7 +1121,7 @@ impl Threadbear {
                         style::secondary_text(cx)
                     })
                     .child(choice.title())
-                    .tip(format!("Use the {} look", choice.title().to_lowercase()))
+                    .tip_own(format!("Use the {} look", choice.title().to_lowercase()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.set_appearance(choice, window, cx)
                     }))
@@ -1308,7 +1308,7 @@ fn link(id: &'static str, label: &'static str, tip: &'static str, color: Hsla) -
         .cursor_pointer()
         .text_color(color)
         .child(label)
-        .tip(tip)
+        .tip_own(tip)
 }
 
 fn switch(
@@ -1325,7 +1325,7 @@ fn switch(
         .test_support()
         .a11y_role(Role::GenericContainer)
         .aria_label(tip)
-        .tip(tip)
+        .tip_own(tip)
         .child(
             crate::mac_switch::MacSwitch::new(SharedString::from(id), on)
                 .outside_form()

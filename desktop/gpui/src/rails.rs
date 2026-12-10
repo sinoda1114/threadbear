@@ -343,7 +343,7 @@ fn rail_button(
             Toggled::False
         })
         .aria_label(label)
-        .tip(tip_for_tooltip)
+        .tip_own(tip_for_tooltip)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             if !cx.reduce_motion() {
                 TAPS.with(|t| t.borrow_mut().insert(tapped.clone(), Instant::now()));

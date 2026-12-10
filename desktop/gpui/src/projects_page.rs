@@ -311,7 +311,7 @@ impl Threadbear {
         let clear = search.clone();
         div()
             .id("projects-search")
-            .tip("Search projects")
+            .tip_own("Search projects")
             .flex_shrink(1.)
             .min_w(px(120.))
             .w(px(240.))

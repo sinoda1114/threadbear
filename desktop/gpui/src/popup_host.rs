@@ -799,7 +799,7 @@ where
         );
         return crate::a11y::A11yRole::a11y_role(trigger_el.test_support(), gpui_kit::Role::Button)
             .aria_label(tip.clone())
-            .tip(tip)
+            .tip_own(tip)
             .on_click(move |event: &ClickEvent, window, cx| {
                 let mut anchor = bounds_cell.get();
                 if anchor.is_empty() {
@@ -825,7 +825,7 @@ where
         gpui_kit::Role::GenericContainer,
     )
     .aria_label(tip.clone())
-    .tip(tip);
+    .tip_own(tip);
     holder
         .child(trigger.dropdown_menu(move |menu: PopupMenu, window, cx| {
             let owner_handle = window.window_handle();

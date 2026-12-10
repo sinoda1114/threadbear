@@ -399,7 +399,7 @@ impl Threadbear {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tip("Refreshing usage and quotas")
+                    .tip_own("Refreshing usage and quotas")
                     .child(
                         crate::spinner::Spinner::new()
                             .color(secondary)
@@ -797,7 +797,7 @@ fn tokens_chart(
         .test_support()
         .role(Role::RadioGroup)
         .aria_label("Show today by the hour, or the last 7 days by the day".to_owned())
-        .tip("Show today by the hour, or the last 7 days by the day")
+        .tip_own("Show today by the hour, or the last 7 days by the day")
         .children(
             [(Range::Today, "Today"), (Range::Week, "7 days")].map(|(r, title)| {
                 let on = r == range;

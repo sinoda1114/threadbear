@@ -567,7 +567,7 @@ impl ThreadPane {
                 },
                 cx,
             )
-            .tip(tip_text);
+            .tip_own(tip_text);
             if !busy {
                 button = button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if start_card {
@@ -695,13 +695,13 @@ impl ThreadPane {
                 .w(px(stacked::TOGGLE_WIDTH))
                 .h(px(stacked::TOGGLE_HEIGHT))
                 .px(px(0.))
-                .tip("Allow this one");
+                .tip_own("Allow this one");
             let mut cross = pill(("cross", ix * 100 + i), "✕", !ticked, !busy, None, cx)
                 .min_w(px(stacked::TOGGLE_WIDTH))
                 .w(px(stacked::TOGGLE_WIDTH))
                 .h(px(stacked::TOGGLE_HEIGHT))
                 .px(px(0.))
-                .tip("Don't allow this one; the agent is told no");
+                .tip_own("Don't allow this one; the agent is told no");
             if !busy {
                 tick = tick.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.set_ticked(&aid, &tick_id, true, cx)
@@ -762,7 +762,7 @@ impl ThreadPane {
             Some("⏎"),
             cx,
         )
-        .tip(allow_tip);
+        .tip_own(allow_tip);
         if !busy && count > 0 {
             allow = allow.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.respond_queued(&id_for_allow, "allow", cx)
@@ -770,7 +770,7 @@ impl ThreadPane {
         }
         let id_for_deny = approval_id;
         let mut deny = pill(("stack-deny", ix), "Deny all", false, !busy, None, cx)
-            .tip("Don't let it do any of these; the agent is told no");
+            .tip_own("Don't let it do any of these; the agent is told no");
         if !busy {
             deny = deny.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.respond_queued(&id_for_deny, "deny", cx)
@@ -1117,7 +1117,7 @@ impl ThreadPane {
             let (id, request) = (approval_id.clone(), item.request.clone());
             let mut send = pill(("send-answer", ix), "Send answer", true, ready, None, cx)
                 .min_w(px(110.))
-                .tip("Send your answers to the agent");
+                .tip_own("Send your answers to the agent");
             if ready {
                 send = send.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.send_question_answer(&id, &request, cx)
@@ -1373,7 +1373,7 @@ impl ThreadPane {
             cx,
         )
         .min_w(px(110.))
-        .tip("Save it to a private file for the agent (Return)");
+        .tip_own("Save it to a private file for the agent (Return)");
         if can_save {
             save = save.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let value = for_save.read(cx).value().to_string();
@@ -1417,7 +1417,7 @@ impl ThreadPane {
             .ml(px(6.))
             .text_size(px(size::LABEL))
             .text_color(quiet)
-            .tip("Don't give it; the agent is told you declined")
+            .tip_own("Don't give it; the agent is told you declined")
             .child("Decline");
         if !busy {
             decline = decline.cursor_pointer().on_click(cx.listener(
@@ -1429,7 +1429,7 @@ impl ThreadPane {
             .mt(px(10.))
             .items_start()
             .justify_between()
-            .tip(&tooltip_text)
+            .tip_own(&tooltip_text)
             .child(
                 h_flex()
                     .flex_1()
@@ -1603,7 +1603,7 @@ impl ThreadPane {
                         div()
                             .id(("plan-info", ix))
                             .flex_none()
-                            .tip(PLAN_INFO)
+                            .tip_own(PLAN_INFO)
                             .child(icon("info.circle", 14., style::faint_icon(cx))),
                     ),
             )
@@ -1655,7 +1655,7 @@ impl ThreadPane {
                 let go = (!remote).then(|| {
                     let (item_id_a, thread_a) = (plan.item_id.clone(), self.summary.id.clone());
                     let mut go = pill(("plan-go", ix), "Go ahead", true, !busy, None, cx)
-                        .tip("Approve the plan and let it start");
+                        .tip_own("Approve the plan and let it start");
                     if !busy {
                         go = go.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.rows.answering.insert(item_id_a.clone());
@@ -1679,7 +1679,7 @@ impl ThreadPane {
                     go.test_support()
                 });
                 let mut back = pill(("plan-back", ix), "Send back…", false, !busy, None, cx)
-                    .tip("Tell it what to change; it plans again");
+                    .tip_own("Tell it what to change; it plans again");
                 if !busy {
                     back = back.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.focus_composer(window, cx)
@@ -1711,7 +1711,7 @@ impl ThreadPane {
                         .cursor_pointer()
                         .text_size(px(size::LABEL))
                         .text_color(secondary)
-                        .tip(if expanded {
+                        .tip_own(if expanded {
                             "Show less of it"
                         } else {
                             "Show the whole plan"
@@ -1794,7 +1794,7 @@ impl ThreadPane {
         let button = h_flex().mt(px(10.)).child(
             pill(("open-review", ix), &open_title, false, true, None, cx)
                 .min_w(px(140.))
-                .tip(open_tip)
+                .tip_own(open_tip)
                 .on_click(cx.listener({
                     let opened = opened.clone();
                     move |this, _: &ClickEvent, window, cx| {
@@ -1861,7 +1861,7 @@ impl ThreadPane {
                         .aria_label(SharedString::from(tip.clone()))
                         .flex_none()
                         .cursor_pointer()
-                        .tip(tip)
+                        .tip_own(tip)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_review_at(opened.clone(), Some(index), window, cx)
                         }))

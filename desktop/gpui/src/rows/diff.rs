@@ -308,7 +308,7 @@ pub(crate) fn diff_with_note(
                 .text_color(quiet)
                 .cursor_pointer()
                 .hover(|s| s.underline())
-                .tip("Show the whole diff")
+                .tip_own("Show the whole diff")
                 .aria_label(SharedString::from(format!("Show {lines}")))
                 .role(Role::Button)
                 .on_click(move |e, window, cx| on_click(e, window, cx))

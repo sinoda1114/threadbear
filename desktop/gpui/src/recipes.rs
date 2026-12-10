@@ -499,7 +499,7 @@ impl Threadbear {
                 div()
                     .id(ElementId::Name(format!("recipe-row-star-{id}").into()))
                     .flex_none()
-                    .tip("Updated wording waiting for your approval")
+                    .tip_own("Updated wording waiting for your approval")
                     .child(icon("star.fill", 11., accent)),
             )
         })
@@ -611,7 +611,7 @@ impl Threadbear {
             .test_support()
             .a11y_role(Role::GenericContainer)
             .aria_label(tip.clone())
-            .tip(tip)
+            .tip_own(tip)
             // The row behind opens the page; the switch is its own.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -845,7 +845,7 @@ impl Threadbear {
                                 div()
                                     .id(ElementId::Name(format!("recipe-card-star-{id}").into()))
                                     .flex_none()
-                                    .tip("Updated wording waiting for your approval")
+                                    .tip_own("Updated wording waiting for your approval")
                                     .child(icon("star.fill", 12., accent)),
                             )
                         })

@@ -1175,7 +1175,7 @@ impl Composer {
                             .with_size(px(size::CHIP - 1.))
                             .text_color(style::faint_icon(cx)),
                     )
-                    .tip(tip)
+                    .tip_own(tip)
                     .on_click(move |ev: &ClickEvent, window, cx| {
                         if let Some(app) = app.upgrade() {
                             let at = ev.position();
@@ -1262,7 +1262,7 @@ impl Composer {
                         .text_color(style::faint_icon(cx)),
                 ),
             )
-            .tip(tip)
+            .tip_own(tip)
             .on_click(move |ev: &ClickEvent, window, cx| {
                 let (Some(app), Some(id)) = (app.upgrade(), thread_id.clone()) else {
                     return;
@@ -1426,7 +1426,7 @@ impl RenderOnce for ChipTrigger {
             .test_support()
             .role(Role::Button)
             .aria_label(label)
-            .tip(tip);
+            .tip_own(tip);
         let spinner = |side: f32| {
             crate::spinner::Spinner::new()
                 .color(style::secondary_text(cx))
@@ -1667,7 +1667,7 @@ impl RenderOnce for CoordinatorFieldTrigger {
             .test_support()
             .role(Role::Button)
             .aria_label(label)
-            .tip(self.tip)
+            .tip_own(self.tip)
             .child(div().flex_none().flex().child(if self.busy {
                 crate::spinner::Spinner::new()
                     .color(style::secondary_text(cx))
@@ -2300,7 +2300,7 @@ impl ModelPickerView {
                     .cursor_pointer()
                     .when(active, |s| s.bg(active_fill))
                     .when(!active, |s| s.hover(move |s| s.bg(hover_fill)))
-                    .tip(format!("{title}: {tip_sub}"))
+                    .tip_own(format!("{title}: {tip_sub}"))
                     .on_click(move |_, _, cx| {
                         if let Some(this) = this.upgrade() {
                             this.update(cx, |this, cx| {
@@ -2346,7 +2346,7 @@ impl ModelPickerView {
                         .cursor_pointer()
                         .when(active, |s| s.bg(active_fill))
                         .when(!active, |s| s.hover(move |s| s.bg(hover_fill)))
-                        .tip(format!("Not in a pool: {tip_sub}"))
+                        .tip_own(format!("Not in a pool: {tip_sub}"))
                         .on_click(move |_, _, cx| {
                             if let Some(this) = this.upgrade() {
                                 this.update(cx, |this, cx| {
@@ -2402,7 +2402,7 @@ impl ModelPickerView {
             .cursor_pointer()
             .when(star_active, |s| s.bg(star_color.opacity(0.16)))
             .when(!star_active, |s| s.hover(move |s| s.bg(hover_fill)))
-            .tip("Starred models")
+            .tip_own("Starred models")
             .on_click(move |_, window, cx| {
                 if let Some(this) = this_star.upgrade() {
                     this.update(cx, |this, cx| {
@@ -2462,7 +2462,7 @@ impl ModelPickerView {
                             .cursor_pointer()
                             .when(active, |s| s.bg(active_fill))
                             .when(!active, |s| s.hover(move |s| s.bg(hover_fill)))
-                            .tip(title)
+                            .tip_own(title)
                             .on_click(move |_, window, cx| {
                                 if let Some(this) = this.upgrade() {
                                     this.update(cx, |this, cx| {
@@ -2756,7 +2756,7 @@ impl ModelPickerView {
                     })
                     .hover(|s| s.bg(style::hover_fill(cx)))
                     .child(title)
-                    .tip(tip)
+                    .tip_own(tip)
                     .on_click(move |_, _, cx| {
                         host.set_effort(level2.clone(), cx);
                     })
@@ -3088,7 +3088,7 @@ fn auto_login_pill(
         .when(!selected, |s| {
             s.hover(move |s| s.bg(hover_fill).text_color(fg))
         })
-        .tip("Pool picks automatically, moving on when a login runs low")
+        .tip_own("Pool picks automatically, moving on when a login runs low")
         .on_click(move |_, window, cx| {
             if let Some(this) = this.upgrade() {
                 this.update(cx, |this, _| {
@@ -3134,7 +3134,7 @@ fn login_expand_pill(
         .text_color(secondary)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_fill).text_color(fg))
-        .tip(tip)
+        .tip_own(tip)
         .on_click(move |_, _, cx| {
             if let Some(this) = this.upgrade() {
                 this.update(cx, |this, cx| {
@@ -3177,7 +3177,7 @@ fn login_usage_button(
         .rounded(px(5.))
         .cursor_pointer()
         .hover(move |s| s.bg(hover_fill))
-        .tip(usage_tip)
+        .tip_own(usage_tip)
         .on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
             if let Some(app) = app.upgrade() {
@@ -3232,7 +3232,7 @@ fn render_quiet_resets_footer(
                 .text_size(px(11.))
                 .text_color(warn)
                 .hover(move |s| s.bg(hover_fill))
-                .tip("Open Usage to use or review resets")
+                .tip_own("Open Usage to use or review resets")
                 .on_click(move |_, window, cx| {
                     window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
                     if let Some(app) = app.upgrade() {
@@ -3316,7 +3316,7 @@ fn login_pill(
         .when(!row.is_selected, |s| {
             s.hover(move |s| s.bg(hover_fill).text_color(fg))
         })
-        .tip(tip)
+        .tip_own(tip)
         .on_click(move |_, window, cx| action(window, cx))
         .child(row.title)
         .when_some(fill, |s, fill| {
@@ -3826,7 +3826,7 @@ fn model_row(
                             .text_size(px(10.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(style::faint_text(cx))
-                            .tip("Default model for this provider")
+                            .tip_own("Default model for this provider")
                             .child("Default"),
                     )
                 })
@@ -3858,7 +3858,7 @@ fn model_row(
                         .cursor_pointer()
                         .when(!is_starred, |s| s.hover(move |s| s.bg(hover_fill)))
                         .when(is_starred, |s| s.hover(move |s| s.bg(star_hover_fill)))
-                        .tip(if is_starred {
+                        .tip_own(if is_starred {
                             "Remove from Starred"
                         } else {
                             "Star model"

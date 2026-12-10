@@ -934,13 +934,13 @@ impl Threadbear {
                             .id("coordinator-task-add-input")
                             .flex_1()
                             .min_w_0()
-                            .tip("Add a request for the coordinator")
+                            .tip_own("Add a request for the coordinator")
                             .child(Input::new(input).small().disabled(busy || !connected)),
                     )
                     .child(
                         add_pill
                             .test_support()
-                            .tip("Send a request to the coordinator"),
+                            .tip_own("Send a request to the coordinator"),
                     )
                     .child(
                         crate::highlights::tipped(
@@ -1930,7 +1930,7 @@ impl Threadbear {
                     )
                     .test_support()
                     .aria_label(SharedString::from((*label).to_owned()))
-                    .tip(tip);
+                    .tip_own(tip);
                 radio_list = radio_list.child(row);
             }
             card_body = card_body.child(radio_list);
@@ -2058,10 +2058,10 @@ impl Threadbear {
                                 .id("task-reply-input")
                                 .min_w_0()
                                 .flex_1()
-                                .tip("Write your own reply")
+                                .tip_own("Write your own reply")
                                 .child(Input::new(input).small().disabled(!connected)),
                         )
-                        .child(send_pill.test_support().tip("Send your own reply")),
+                        .child(send_pill.test_support().tip_own("Send your own reply")),
                 );
             }
             EditMode::Postpone | EditMode::Date { .. } | EditMode::AfterTask => {
@@ -2245,7 +2245,9 @@ impl Threadbear {
                 this.task_action(&project, &task, action.clone(), window, cx);
             }));
         }
-        pill.test_support().tip(tip.to_owned()).into_any_element()
+        pill.test_support()
+            .tip_own(tip.to_owned())
+            .into_any_element()
     }
 
     fn decision_mode_pill(
@@ -2295,7 +2297,9 @@ impl Threadbear {
                 cx,
             );
         }));
-        pill.test_support().tip(tip.to_owned()).into_any_element()
+        pill.test_support()
+            .tip_own(tip.to_owned())
+            .into_any_element()
     }
 
     fn edit_decision(

@@ -164,7 +164,7 @@ impl Composer {
                 .flex_1()
                 .min_w_0()
                 .child(card_title(self.waiting_spinner(cx), 4., words, cx))
-                .tip(tip)
+                .tip_own(tip)
                 .into_any_element(),
             None => card_title(tick, 2.5, tr_static("Done"), cx).into_any_element(),
         }
@@ -1032,7 +1032,7 @@ impl Composer {
             .rounded_t(px(style::COMPOSER_RADIUS))
             .cursor_pointer()
             .hover(|s| s.bg(style::hover_fill(cx)))
-            .tip("Jump to done card")
+            .tip_own("Jump to done card")
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -1095,7 +1095,7 @@ impl Composer {
             .rounded_t(px(style::COMPOSER_RADIUS))
             .cursor_pointer()
             .hover(|s| s.bg(style::hover_fill(cx)))
-            .tip("Jump to decision card")
+            .tip_own("Jump to decision card")
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -1227,13 +1227,17 @@ impl Composer {
             a.read(cx)
                 .shortcut_display(threadbear_core::shortcuts::ShortcutCommand::Archive)
         });
-        let full_tip = match &archive_key {
-            Some(key) => format!("{tip} ({key})"),
-            None => tip.to_owned(),
+        // The anchor keeps the unadorned English control name; only the
+        // shown translation carries the shortcut, so an automation script can
+        // still name Archive whatever the language or key hint is.
+        let shown_tip = match &archive_key {
+            Some(key) => format!("{} ({key})", threadbear_core::l10n::tr(tip)),
+            None => threadbear_core::l10n::tr(tip).into_owned(),
         };
         let this = cx.entity().downgrade();
         Some(
-            card_button((id, 0usize), label, ButtonLook::Plain, full_tip, cx)
+            card_button((id, 0usize), label, ButtonLook::Plain, "", cx)
+                .tip_parts(tip.to_owned().into(), shown_tip.into())
                 .relative()
                 .test_support()
                 .role(Role::Button)
@@ -1353,7 +1357,7 @@ impl Composer {
                     // A thread it started links to it (`thread:<id>`).
                     if let Some(id) = end.thread_id.clone() {
                         let this = this.clone();
-                        line = line.cursor_pointer().tip("Open this thread").on_click(
+                        line = line.cursor_pointer().tip_own("Open this thread").on_click(
                             move |_, window, cx| {
                                 if let Some(this) = this.upgrade() {
                                     let target = format!("thread:{id}");
@@ -1424,7 +1428,7 @@ impl Composer {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(style::hover_fill(cx)))
-                    .tip(if pick_one {
+                    .tip_own(if pick_one {
                         "Pick this direction to send"
                     } else {
                         "Send this with your next message"
@@ -1501,7 +1505,7 @@ impl Composer {
                                         style::quiet_text(cx)
                                     }),
                             )
-                            .tip("Ask what this means")
+                            .tip_own("Ask what this means")
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 if let Some(this) = this3.upgrade() {
@@ -1558,7 +1562,7 @@ impl Composer {
                 .child(pager_arrow(
                     "‹",
                     page > 0,
-                    tr_static("Previous ask"),
+                    "Previous ask",
                     ("page-back", 0usize),
                     cx,
                     move |_, _, cx| {
@@ -1579,7 +1583,7 @@ impl Composer {
                 .child(pager_arrow(
                     "›",
                     page + 1 < card.asks.len(),
-                    tr_static("Next ask"),
+                    "Next ask",
                     ("page-next", 0usize),
                     cx,
                     move |_, _, cx| {
@@ -1925,7 +1929,7 @@ pub(crate) trait AskHost: Sized + 'static {
                 } else if target.starts_with("thread:") {
                     "Open that thread"
                 } else {
-                    tr_static("Open this")
+                    "Open this"
                 };
                 let shown = key
                     .as_ref()
@@ -2207,7 +2211,7 @@ pub(crate) trait AskHost: Sized + 'static {
                     })
                     .cursor_pointer()
                     .hover(|s| s.bg(style::hover_fill(cx)))
-                    .tip(if own {
+                    .tip_own(if own {
                         "Answer in your own words"
                     } else {
                         "Pick this answer"
@@ -2470,7 +2474,7 @@ impl AskHost for Composer {
                                 .group_hover(group, |s| s.visible())
                                 .child(remove),
                         )
-                        .tip(crate::viewer::TILE_TIP)
+                        .tip_own(crate::viewer::TILE_TIP)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_picture(&open_input, &open_id, window, cx);
                         })),
@@ -2495,7 +2499,7 @@ impl AskHost for Composer {
                     .with_size(px(14.))
                     .text_color(style::secondary_label(cx)),
             )
-            .tip("Add pictures to this answer (or paste or drop them in the box)")
+            .tip_own("Add pictures to this answer (or paste or drop them in the box)")
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.choose_answer_pictures(ask, window, cx)
             }))
@@ -3390,7 +3394,7 @@ pub(crate) fn card_button(
         .cursor_pointer()
         .hover(|s| s.opacity(0.85))
         // No tip where the button shows a card of its own instead.
-        .when(!tip.is_empty(), |b| b.tip(tip))
+        .when(!tip.is_empty(), |b| b.tip_own(tip))
         .child(title.to_owned())
 }
 
@@ -3467,7 +3471,7 @@ fn picking_button(
         .text_size(px(style::size::LABEL))
         .line_height(px(16.))
         .cursor_pointer()
-        .when(!tip.is_empty(), |b| b.tip(tip))
+        .when(!tip.is_empty(), |b| b.tip_own(tip))
         .child(fill_layer)
         .child(div().relative().child(title.to_owned()))
 }
@@ -3537,7 +3541,7 @@ fn pager_arrow(
         .rounded(px(7.5))
         .text_size(px(style::size::LABEL))
         .line_height(px(16.))
-        .tip(tip)
+        .tip_own(tip)
         .map(|s| {
             if enabled {
                 s.px(px(metrics::PAGER_PAD - 1.))

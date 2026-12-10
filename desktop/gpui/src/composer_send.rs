@@ -105,7 +105,7 @@ impl Composer {
                     .a11y_role(Role::GenericContainer)
                     .aria_label("Send later")
                     .child(arrow)
-                    .tip(tip),
+                    .tip_own(tip),
             )
             .into_any_element()
     }

@@ -507,7 +507,7 @@ impl Threadbear {
                 }
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .tip("Return saves, Escape cancels")
+            .tip_own("Return saves, Escape cancels")
             .child(Input::new(field).appearance(false).small().pl(px(0.)))
             .into_any_element()
     }
@@ -597,7 +597,7 @@ impl Threadbear {
                 .child(
                     div()
                         .id("rename-box")
-                        .tip("Return saves, Escape cancels")
+                        .tip_own("Return saves, Escape cancels")
                         .child(Input::new(&typed)),
                 )
                 .button_props(
@@ -860,7 +860,7 @@ impl Threadbear {
                     Toggled::False
                 })
                 .aria_label(label)
-                .tip(tip)
+                .tip_own(tip)
                 .flex_1()
                 .flex()
                 .justify_center()

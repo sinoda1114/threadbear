@@ -255,7 +255,7 @@ impl Composer {
                 .id(ElementId::Name(
                     format!("composer-file-{}", ctx.token().id()).into(),
                 ))
-                .tip(FILE_TIP)
+                .tip_own(FILE_TIP)
                 .into_any_element();
         }
         body.into_any_element()

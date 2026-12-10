@@ -1347,7 +1347,7 @@ impl Threadbear {
                 .test_support()
                 .a11y_role(Role::GenericContainer)
                 .aria_label(tip)
-                .tip(tip)
+                .tip_own(tip)
                 .opacity(0.5)
                 .child(MenuLabel::new(label_id, words, 11., style::label_text(cx)))
                 .into_any_element();

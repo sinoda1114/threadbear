@@ -2029,7 +2029,7 @@ impl gpui_kit::base::text::MarkdownPlugin for PrMarks {
             .flex_none()
             .mr(px(3.))
             .child(icon("arrow.triangle.pull", 12., colour))
-            .tip(state.map_or("Pull request", PrState::words));
+            .tip_own(state.map_or("Pull request", PrState::words));
         Some(gpui_kit::base::text::InlineElement::new(mark_el).with_baseline(px(11.)))
     }
 }

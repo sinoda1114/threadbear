@@ -2227,14 +2227,14 @@ impl Threadbear {
                         .child(
                             div()
                                 .id("snooze-day")
-                                .tip("Day to wake it")
+                                .tip_own("Day to wake it")
                                 .child(Calendar::new(&calendar)),
                         )
                         .child(
                             div()
                                 .id("snooze-time")
                                 .w(px(125.))
-                                .tip("Time to wake it")
+                                .tip_own("Time to wake it")
                                 .child(TimeField::new(&time)),
                         ),
                 )
@@ -2726,14 +2726,16 @@ impl Threadbear {
         let open_key = self
             .shortcut_display(C::OpenAnything)
             .or_else(|| self.shortcut_display(C::OpenAnythingAlso));
-        let tip = match &open_key {
-            Some(key) => format!("Search threads ({key})"),
-            None => "Search threads".to_owned(),
+        // The anchor keeps the unadorned English control name; only the
+        // shown translation carries the shortcut, as the other key tips do.
+        let shown_tip = match &open_key {
+            Some(key) => format!("{} ({key})", threadbear_core::l10n::tr("Search threads")),
+            None => threadbear_core::l10n::tr("Search threads").into_owned(),
         };
         h_flex()
             .id("search-field")
             .relative()
-            .tip(tip)
+            .tip_parts("Search threads".into(), shown_tip.into())
             .flex_1()
             .min_w_0()
             // 29 tall as the Swift field is (6 over and under a 14 pt line):
@@ -3657,7 +3659,7 @@ impl Threadbear {
                     .items_baseline()
                     .gap(px(4.))
                     .text_color(secondary)
-                    .tip(place_tip_text)
+                    .tip_own(place_tip_text)
                     .when_some(byline.as_ref(), |s, b| {
                         s.child(
                             icons::try_symbol(&b.symbol)
@@ -3693,7 +3695,7 @@ impl Threadbear {
                         .text_size(px(style::size::SIDEBAR_META + 1.))
                         .line_height(px(15.))
                         .text_color(secondary)
-                        .tip(tip)
+                        .tip_own(tip)
                         // A middle dot, as the app's other separators: Allo's bullet is
                         // much bigger than the system font's (18 Nov).
                         .child(format!("\u{b7} {runner}")),
@@ -3718,7 +3720,7 @@ impl Threadbear {
                         .id(ElementId::Name(format!("job-{id}").into()))
                         .flex_none()
                         .mr(px(-2.))
-                        .tip(tip)
+                        .tip_own(tip)
                         .child(crate::spinner::TurningArc::new(10., p.faint).layered()),
                 )
             })
@@ -3755,7 +3757,7 @@ impl Threadbear {
             .role(Role::ListItem)
             .aria_selected(selected)
             .aria_label(tip.clone())
-            .tip(tip)
+            .tip_own(tip)
             .when(offline, |s| s.opacity(0.5))
             .relative()
             .items_center()
@@ -4617,7 +4619,7 @@ fn render_tile(
         Some(
             div()
                 .id(SharedString::from(format!("failed-{}", t.id)))
-                .tip("The last turn failed")
+                .tip_own("The last turn failed")
                 .absolute()
                 .left(px(-(LEADING + 10.) / 2. - 1.))
                 .top_0()
@@ -4644,7 +4646,7 @@ fn render_tile(
         Some(
             div()
                 .id(SharedString::from(format!("needs-you-{}", t.id)))
-                .tip("Needs you")
+                .tip_own("Needs you")
                 .absolute()
                 .left(px(-(LEADING + 7.) / 2. - 1.))
                 .top_0()
@@ -4662,7 +4664,7 @@ fn render_tile(
         .flex_none()
         .size(px(tile_size + 4.))
         .id(ElementId::Name(format!("tile-{}", t.id).into()))
-        .tip(help)
+        .tip_own(help)
         .when(stacked, |s| {
             // A second project's edge showing behind, up and to the right.
             s.child(
@@ -4844,12 +4846,12 @@ fn trailing_words(trailing: &rows::Trailing, id: String, p: &Palette) -> AnyElem
         Some(tip) if keeps_width => div()
             .flex_none()
             .id(ElementId::Name(format!("trailing-{id}").into()))
-            .tip(tip)
+            .tip_own(tip)
             .child(el)
             .into_any_element(),
         Some(tip) => gives_way(div())
             .id(ElementId::Name(format!("trailing-{id}").into()))
-            .tip(tip)
+            .tip_own(tip)
             .child(el)
             .into_any_element(),
         None => el,
@@ -4945,7 +4947,7 @@ fn render_subagent_row(
     let hover = p.hover;
     div()
         .id(ElementId::Name(format!("sub-{}-{}", t.id, sub.id).into()))
-        .tip(tooltip_text)
+        .tip_own(tooltip_text)
         .relative()
         .pt(px(5.))
         .pb(px(6.))

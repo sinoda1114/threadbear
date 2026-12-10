@@ -764,7 +764,7 @@ impl AnythingBox {
             .cursor_pointer()
             .when(on, |s| s.bg(selected_fill))
             .when(!on, |s| s.hover(move |s| s.bg(hover)))
-            .tip(tip)
+            .tip_own(tip)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open(picked.clone(), false, window, cx)
             }))
