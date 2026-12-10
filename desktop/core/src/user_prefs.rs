@@ -182,8 +182,10 @@ mod fixed_picker_tests {
 
     #[test]
     fn fixed_choice_restores_model_effort_and_pool_without_changing_other_settings() {
-        let mut remembered = Remembered::default();
-        remembered.last_pool = Some("codex".into());
+        let mut remembered = Remembered {
+            last_pool: Some("codex".into()),
+            ..Remembered::default()
+        };
         remembered.set_model("codex", Some("model-a"));
         remembered.set_effort("codex", Some("high"));
         let fixed = FixedPicker {
