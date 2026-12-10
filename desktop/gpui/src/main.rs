@@ -452,6 +452,16 @@ fn main() {
         // Reusable floating popup window for dropdown menus over native views.
         popup_host::init(cx);
         let mut settings = Settings::load();
+        // The app's own words in the chosen language (l10n.rs), before any
+        // of them are written.
+        if let Some(lang) = settings
+            .saved
+            .language
+            .as_deref()
+            .and_then(threadbear_core::l10n::parse_lang)
+        {
+            threadbear_core::l10n::set_lang(lang);
+        }
         // The Swift app's settings and drafts, brought across once, before
         // anything reads them (swift_import.rs).
         let brought = swift_import::run_once(&mut settings, cx);

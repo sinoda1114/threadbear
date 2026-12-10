@@ -19,7 +19,13 @@ pub(crate) trait Tip: ParentElement + StatefulInteractiveElement + Sized {
     /// A tooltip, shown after a short hover, and the name of a click on it.
     fn tip(self, text: impl Into<SharedString>) -> Self {
         let text: SharedString = text.into();
-        let shown = text.clone();
+        // The tooltip's words are the app's own, so they're the user's
+        // language (l10n.rs); the anchor under it keeps the English, as
+        // scripts and the activity log name a control by it.
+        let shown: SharedString = match threadbear_core::l10n::tr(text.as_ref()) {
+            std::borrow::Cow::Borrowed(_) => text.clone(),
+            std::borrow::Cow::Owned(words) => words.into(),
+        };
         self.tooltip(move |window, cx| {
             if MENU_UP.with(|m| m.get() != 0) {
                 return cx.new(|_| NoTip).into();

@@ -2083,6 +2083,25 @@ impl Threadbear {
         cx.notify();
     }
 
+    /// Settings > Appearance's language: the app's own words in English or
+    /// Japanese (l10n.rs). Immediate-mode rendering picks it up on the next
+    /// redraw; words baked into data already shown stay until it refreshes,
+    /// so the menu says a restart finishes the change.
+    pub(crate) fn set_language(
+        &mut self,
+        lang: threadbear_core::l10n::Lang,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        threadbear_core::l10n::set_lang(lang);
+        self.settings.saved.language = match lang {
+            threadbear_core::l10n::Lang::En => None,
+            other => Some(threadbear_core::l10n::lang_name(other).to_owned()),
+        };
+        self.look_changed(window, cx);
+        cx.refresh_windows();
+    }
+
     /// A Settings section's bear button: a new thread in the main window,
     /// in front, its box started with what it's about for the person to
     /// finish and send. Words already in the new-thread box stay, with

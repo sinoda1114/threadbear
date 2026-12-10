@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use threadbear_core::composer::{self, OWN_ANSWER};
+use threadbear_core::l10n::tr_static;
 use threadbear_core::reducer::{Ask, AskNote, AsksCard, RowContent};
 
 /// What Mike has picked on the open card, kept with the composer so it
@@ -165,7 +166,7 @@ impl Composer {
                 .child(card_title(self.waiting_spinner(cx), 4., words, cx))
                 .tip(tip)
                 .into_any_element(),
-            None => card_title(tick, 2.5, "Done", cx).into_any_element(),
+            None => card_title(tick, 2.5, tr_static("Done"), cx).into_any_element(),
         }
     }
 
@@ -575,7 +576,7 @@ impl Composer {
             .unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Say something else…")
+                .placeholder(tr_static("Say something else…"))
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
         });
@@ -762,18 +763,20 @@ impl Composer {
     /// (ComposerView.placeholder).
     pub(crate) fn card_placeholder(&self, cx: &App) -> &'static str {
         let Some(card) = self.open_card(cx) else {
-            return "Message";
+            return tr_static("Message");
         };
-        if !card.active_picks(&self.card.picks).is_empty()
-            || !self.card.next_picks.is_empty()
-            || !self.card.explain.is_empty()
-        {
-            "Add anything else…"
-        } else if !card.is_done() {
-            "Or say something else…"
-        } else {
-            "Message"
-        }
+        tr_static(
+            if !card.active_picks(&self.card.picks).is_empty()
+                || !self.card.next_picks.is_empty()
+                || !self.card.explain.is_empty()
+            {
+                "Add anything else…"
+            } else if !card.is_done() {
+                "Or say something else…"
+            } else {
+                "Message"
+            },
+        )
     }
 
     /// Everything goes as one message, so the picks go too when it's sent.
@@ -926,7 +929,7 @@ impl Composer {
                         .text_size(px(style::size::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(style::label_text(cx))
-                        .child("Still running"),
+                        .child(tr_static("Still running")),
                 )
                 .when_some(subtitle, |row, sub| {
                     row.child(
@@ -983,7 +986,7 @@ impl Composer {
                         .text_size(px(style::size::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(style::label_text(cx))
-                        .child("Done"),
+                        .child(tr_static("Done")),
                 )
                 .when_some(subtitle, |row, sub| {
                     row.child(
@@ -1019,7 +1022,7 @@ impl Composer {
             .id("sticky-done-bar")
             .test_support()
             .role(Role::Button)
-            .aria_label("Jump to done card")
+            .aria_label(tr_static("Jump to done card"))
             .w_full()
             .px(px(style::COMPOSER_PADDING))
             .py(px(if archive.is_some() { 5. } else { 7. }))
@@ -1082,7 +1085,7 @@ impl Composer {
             .id("sticky-decision-bar")
             .test_support()
             .role(Role::Button)
-            .aria_label("Jump to decision card")
+            .aria_label(tr_static("Jump to decision card"))
             .w_full()
             .px(px(style::COMPOSER_PADDING))
             .py(px(7.))
@@ -1306,7 +1309,7 @@ impl Composer {
             if !ends.is_empty() {
                 let open = ends.iter().any(|e| !e.is_booked());
                 column = column.child(small_label(
-                    if open { "Still open" } else { "Coming back" },
+                    tr_static(if open { "Still open" } else { "Coming back" }),
                     cx,
                 ));
                 // Open ones first, then the check-ins (looseEndsText), each a
@@ -1381,11 +1384,11 @@ impl Composer {
     ) -> Div {
         let pick_one = card.next_pick_one();
         column = column.child(small_label(
-            if pick_one {
+            tr_static(if pick_one {
                 "Or pick one"
             } else {
                 "Or carry on"
-            },
+            }),
             cx,
         ));
         for (index, follow_up) in card.next.iter().enumerate() {
@@ -1471,7 +1474,7 @@ impl Composer {
                                             div()
                                                 .text_size(px(style::size::SMALL))
                                                 .text_color(style::secondary_label(cx))
-                                                .child("Recommended"),
+                                                .child(tr_static("Recommended")),
                                         ),
                                 )
                             }),
@@ -1555,7 +1558,7 @@ impl Composer {
                 .child(pager_arrow(
                     "‹",
                     page > 0,
-                    "Previous ask",
+                    tr_static("Previous ask"),
                     ("page-back", 0usize),
                     cx,
                     move |_, _, cx| {
@@ -1576,7 +1579,7 @@ impl Composer {
                 .child(pager_arrow(
                     "›",
                     page + 1 < card.asks.len(),
-                    "Next ask",
+                    tr_static("Next ask"),
                     ("page-next", 0usize),
                     cx,
                     move |_, _, cx| {
@@ -1674,7 +1677,7 @@ impl Composer {
             .p(px(8.))
             .text_color(style::secondary_text(cx))
             .child(ask.action.clone())
-            .child(small_label("Handled on the task board", cx))
+            .child(small_label(tr_static("Handled on the task board"), cx))
             .into_any_element()
     }
 
@@ -1922,7 +1925,7 @@ pub(crate) trait AskHost: Sized + 'static {
                 } else if target.starts_with("thread:") {
                     "Open that thread"
                 } else {
-                    "Open this"
+                    tr_static("Open this")
                 };
                 let shown = key
                     .as_ref()
@@ -2012,7 +2015,7 @@ pub(crate) trait AskHost: Sized + 'static {
             let own_button = match picking.filter(|_| own) {
                 Some(since) => picking_button(
                     ("answer-own", index),
-                    "✓ Something else",
+                    tr_static("✓ Something else"),
                     "Answer in your own words",
                     since,
                     cx,
@@ -2020,9 +2023,9 @@ pub(crate) trait AskHost: Sized + 'static {
                 None => card_button(
                     ("answer-own", index),
                     if own {
-                        "✓ Something else"
+                        tr_static("✓ Something else")
                     } else {
-                        "Something else…"
+                        tr_static("Something else…")
                     },
                     if own {
                         ButtonLook::Picked
@@ -2174,7 +2177,7 @@ pub(crate) trait AskHost: Sized + 'static {
             let suggested = !own && ask.suggested == Some(n);
             let this = this.clone();
             let label = if own {
-                "Something else…".to_owned()
+                tr_static("Something else…").to_owned()
             } else {
                 choices[n].clone()
             };
@@ -2256,7 +2259,7 @@ pub(crate) trait AskHost: Sized + 'static {
                                                     div()
                                                         .text_size(px(style::size::SMALL))
                                                         .text_color(style::secondary_label(cx))
-                                                        .child("Recommended"),
+                                                        .child(tr_static("Recommended")),
                                                 ),
                                         )
                                     }),
@@ -2875,12 +2878,12 @@ impl Composer {
         }
         if card.is_done() {
             if card.still_running() {
-                lines.push("Still running".to_owned());
+                lines.push(tr_static("Still running").to_owned());
             } else if !self.done_heading_dropped(cx) {
                 lines.push(
                     self.waiting_on_work(cx)
                         .map(|(words, _)| words)
-                        .unwrap_or_else(|| "Done".to_owned()),
+                        .unwrap_or_else(|| tr_static("Done").to_owned()),
                 );
             }
             for (i, next) in card.next.iter().enumerate() {
@@ -2899,7 +2902,7 @@ impl Composer {
                 ));
             }
         } else {
-            lines.push("Needs you".to_owned());
+            lines.push(tr_static("Needs you").to_owned());
             if is_paged(&card) {
                 lines.push(format!(
                     "page {} of {}",
@@ -2933,11 +2936,11 @@ impl Composer {
         }
         if card.is_done() {
             let title = if card.still_running() {
-                Some("Still running".to_owned())
+                Some(tr_static("Still running").to_owned())
             } else if let Some((words, _)) = self.waiting_on_work(cx) {
                 Some(words)
             } else if !self.done_heading_dropped(cx) {
-                Some("Done".to_owned())
+                Some(tr_static("Done").to_owned())
             } else {
                 None
             };
@@ -3009,11 +3012,11 @@ fn sticky_done_subtitle(card: &AsksCard) -> Option<String> {
 fn asks_card_title(card: &AsksCard) -> &'static str {
     let decisions = card.asks.iter().all(|a| !a.options.is_empty());
     if !decisions {
-        "Needed from you"
+        tr_static("Needed from you")
     } else if card.asks.len() == 1 {
-        "Decision needed"
+        tr_static("Decision needed")
     } else {
-        "Decisions needed"
+        tr_static("Decisions needed")
     }
 }
 
@@ -3669,9 +3672,9 @@ fn small_label(text: &'static str, cx: &App) -> impl IntoElement {
 /// already archived (its click toggles either way, `toggle_archive_of`).
 pub(crate) fn done_archive_words(archived: bool) -> (&'static str, &'static str) {
     if archived {
-        ("Back to Inbox", "Unarchive this thread")
+        (tr_static("Back to Inbox"), "Unarchive this thread")
     } else {
-        ("Archive", "Archive this thread")
+        (tr_static("Archive"), "Archive this thread")
     }
 }
 

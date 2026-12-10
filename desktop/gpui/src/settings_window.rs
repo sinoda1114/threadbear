@@ -1011,7 +1011,7 @@ impl SettingsWindow {
                         .line_height(px(16.))
                         .text_color(fg)
                         .when(on, |s| s.font_medium())
-                        .child(tab.title()),
+                        .child(threadbear_core::l10n::tr_static(tab.title())),
                 )
                 .into_any_element(),
             );
@@ -1964,6 +1964,35 @@ impl SettingsWindow {
             }),
             cx,
         );
+        use threadbear_core::l10n::{lang as lang_now, lang_name, Lang};
+        let ja_on = lang_now() == Lang::Ja;
+        let language = segmented(
+            [
+                ("English", "The app's own words in English", !ja_on, Lang::En),
+                (
+                    "日本語",
+                    "The app's own words in Japanese. Words already on show turn with the next redraw; reopen the window (or restart) for everything",
+                    ja_on,
+                    Lang::Ja,
+                ),
+            ]
+            .map(|(label, tip, on, lang)| {
+                let app = app.clone();
+                Segment {
+                    id: SharedString::from(format!("settings-language-{}", lang_name(lang))),
+                    label,
+                    tip,
+                    on,
+                    click: Box::new(move |window: &mut Window, cx: &mut App| {
+                        if let Some(app) = app.upgrade() {
+                            app.update(cx, |app, cx| app.set_language(lang, window, cx));
+                        }
+                        cx.refresh_windows();
+                    }),
+                }
+            }),
+            cx,
+        );
         let font_now = style::font_choice();
         let font_app = app;
         let font_menu = crate::popup_host::dropdown_button(
@@ -2030,6 +2059,7 @@ impl SettingsWindow {
                 row("Spacing", spacing, cx),
                 row("Text size", text_size, cx),
                 row("Font", font, cx),
+                row("Language", language, cx),
             ],
             cx,
         )
@@ -2871,6 +2901,7 @@ fn section_with_body_in(
     body: AnyElement,
     cx: &App,
 ) -> AnyElement {
+    let shown_title = threadbear_core::l10n::tr(title).into_owned();
     // As a grouped Form draws a section on macOS 27, measured from the Swift
     // window: the heading in line with the rows' words and 11 points over
     // the group, which has no edge, corners of 12 and a fill of 3% of the
@@ -2916,7 +2947,7 @@ fn section_with_body_in(
                         .line_height(px(16.))
                         .font_semibold()
                         .text_color(fg)
-                        .child(title.to_owned()),
+                        .child(shown_title),
                 )
                 .child(
                     icons::symbol("chevron.right")
@@ -2944,7 +2975,7 @@ fn section_with_body_in(
                         .line_height(px(16.))
                         .font_semibold()
                         .text_color(fg)
-                        .child(title.to_owned()),
+                        .child(shown_title),
                 );
         }
         row.into_any_element()
@@ -2953,7 +2984,7 @@ fn section_with_body_in(
             .text_size(px(13.))
             .line_height(px(16.))
             .font_semibold()
-            .child(title.to_owned())
+            .child(shown_title)
             .into_any_element()
     };
     v_flex()
@@ -2981,7 +3012,9 @@ fn section_with_body_in(
 /// A row of a group: what it is on the left, its control on the right.
 fn row(label: &'static str, control: impl IntoElement, cx: &App) -> AnyElement {
     row_with(
-        div().child(label).into_any_element(),
+        div()
+            .child(threadbear_core::l10n::tr_static(label))
+            .into_any_element(),
         control.into_any_element(),
         cx,
     )
@@ -3245,7 +3278,7 @@ fn segmented<const N: usize>(choices: [Segment; N], cx: &App) -> AnyElement {
                 .when(c.on, |s| s.bg(lit).text_color(fg))
                 .when(!c.on, |s| s.text_color(faint))
                 .on_click(move |_, window, cx| click(window, cx))
-                .child(c.label)
+                .child(threadbear_core::l10n::tr_static(c.label))
         }))
         .into_any_element()
 }

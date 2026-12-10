@@ -62,6 +62,9 @@ pub struct Saved {
     pub expanded_inbox_groups: Option<Vec<String>>,
     /// `appearance`: "system", "light" or "dark" (`AppAppearance`).
     pub appearance: Option<String>,
+    /// `language`: the app's own words, "en" or "ja" (`l10n`). None is
+    /// English, the upstream default.
+    pub language: Option<String>,
     /// Appearance's accent, `style::Accent`'s name. None is the system's.
     pub accent: Option<String>,
     /// `accentCustom`: remembered custom accent hex ("#rrggbb"), kept apart

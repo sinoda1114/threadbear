@@ -100,6 +100,17 @@ Feature: Settings
     When I press "Rows and turns closer together" in Settings
     Then Settings says the spacing is compact
 
+  # sinoda, 10 Dec 2026: the app's own words can be Japanese. The control's
+  # tip stays English so scripts and the activity log keep one stable name.
+  @settings.general
+  Scenario: Picking Japanese turns Threadbear's own words Japanese
+    When I open Settings on "appearance"
+    And I press "The app's own words in Japanese" in Settings
+    And I click the honey pot in the activity bar
+    Then the Usage chart is "時間ごとのトークン"
+    When I open the thread "Ship the beta to TestFlight"
+    Then the card in the composer says "対応が必要です"
+
   @settings.general
   Scenario: Picking a custom accent hex remembers it across preset switches and warns when low contrast
     When I open Settings on "appearance"

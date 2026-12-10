@@ -3363,6 +3363,10 @@ app opens.
   that comes with the app), System, Serif, Monospaced or
   [OpenDyslexic 3](https://opendyslexic.org) (also built in) for everything
   but code, which keeps its own.
+- **Language**: English or 日本語 for the app's own words: buttons,
+  tooltips, the Usage panel's lines, times and days. A word nobody has
+  translated yet stays English, and what threads and agents say is
+  untouched either way. Reopen a window for everything already showing.
 
 On Mac, Increase Contrast in System Settings > Accessibility > Display
 also strengthens text and borders. It is read at launch and when you return

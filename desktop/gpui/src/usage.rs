@@ -830,7 +830,7 @@ fn tokens_chart(
                 .line_height(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.fg)
-                .child(chart.title),
+                .child(chart.title.clone()),
         )
         .child(div().flex_1())
         .child(segments);
@@ -891,7 +891,7 @@ fn tokens_chart(
     if let Some(slot) = hovered {
         area = area.child(hover_note(chart, slot, &accounts, dark, now, p, cx));
     }
-    if let Some(empty) = chart.empty {
+    if let Some(empty) = chart.empty.clone() {
         area = area.child(
             div()
                 .absolute()

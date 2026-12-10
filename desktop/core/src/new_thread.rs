@@ -92,9 +92,10 @@ pub fn percent(value: f64) -> String {
 }
 
 fn short_name(window: &UsageWindow) -> String {
+    let ja = crate::l10n::lang() == crate::l10n::Lang::Ja;
     match window.kind.as_str() {
-        "five_hour" => "5h".to_owned(),
-        "weekly" => "week".to_owned(),
+        "five_hour" => if ja { "5時間" } else { "5h" }.to_owned(),
+        "weekly" => if ja { "週" } else { "week" }.to_owned(),
         _ => window.title.clone(),
     }
 }
@@ -103,18 +104,19 @@ fn short_name(window: &UsageWindow) -> String {
 pub fn room_line(usage: Option<&AccountUsage>) -> Option<String> {
     let usage = usage?;
     if usage.blocked {
-        return Some("Limit reached".to_owned());
+        return Some(crate::l10n::tr("Limit reached").into_owned());
     }
     let main = main_windows(usage);
     if main.is_empty() {
         return None;
     }
-    Some(format!(
-        "{} left",
-        main.iter()
+    Some(crate::l10n::trf(
+        "{0} left",
+        &[main
+            .iter()
             .map(|w| format!("{} {}", short_name(w), percent(w.remaining_percent)))
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(" · ")],
     ))
 }
 
@@ -123,9 +125,13 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// `AccountUsageText.clock`: "3:40 pm", "1 pm" on the hour.
+/// `AccountUsageText.clock`: "3:40 pm", "1 pm" on the hour. In Japanese
+/// (l10n.rs) the 24-hour clock, as Japanese UIs write it: "15:40", "1:40".
 pub fn clock<Tz: TimeZone>(d: &DateTime<Tz>) -> String {
     let (h, m) = (d.hour(), d.minute());
+    if crate::l10n::lang() == crate::l10n::Lang::Ja {
+        return format!("{h}:{m:02}");
+    }
     let twelve = if h % 12 == 0 { 12 } else { h % 12 };
     let suffix = if h < 12 { "am" } else { "pm" };
     if m == 0 {
@@ -135,13 +141,23 @@ pub fn clock<Tz: TimeZone>(d: &DateTime<Tz>) -> String {
     }
 }
 
+/// The weekday as Japanese writes it: "日", "月", "火", …
+pub fn weekday_ja<Tz: TimeZone>(d: &DateTime<Tz>) -> &'static str {
+    const JA: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+    JA[d.weekday().num_days_from_sunday() as usize]
+}
+
 /// `AccountUsageText.dayName`: "tomorrow", "yesterday", else "Thu".
 pub fn day_name<Tz: TimeZone>(d: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
+    let ja = crate::l10n::lang() == crate::l10n::Lang::Ja;
     if d.date_naive() == (now.clone() + Duration::days(1)).date_naive() {
-        return "tomorrow".to_owned();
+        return if ja { "明日" } else { "tomorrow" }.to_owned();
     }
     if d.date_naive() == (now.clone() - Duration::days(1)).date_naive() {
-        return "yesterday".to_owned();
+        return if ja { "昨日" } else { "yesterday" }.to_owned();
+    }
+    if ja {
+        return weekday_ja(d).to_owned();
     }
     WEEKDAYS[d.weekday().num_days_from_sunday() as usize].to_owned()
 }
@@ -149,7 +165,7 @@ pub fn day_name<Tz: TimeZone>(d: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
 /// `AccountUsageText.resetTime`: "now", "3:40 pm", "Thu 1 pm", "12 Nov".
 pub fn reset_time<Tz: TimeZone>(date: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
     if date <= now {
-        return "now".to_owned();
+        return crate::l10n::tr("now").into_owned();
     }
     if date.date_naive() == now.date_naive() {
         return clock(date);
@@ -157,6 +173,9 @@ pub fn reset_time<Tz: TimeZone>(date: &DateTime<Tz>, now: &DateTime<Tz>) -> Stri
     let days = (date.date_naive() - now.date_naive()).num_days();
     if days < 7 {
         return format!("{} {}", day_name(date, now), clock(date));
+    }
+    if crate::l10n::lang() == crate::l10n::Lang::Ja {
+        return format!("{}月{}日", date.month0() + 1, date.day());
     }
     format!("{} {}", date.day(), MONTHS[date.month0() as usize])
 }
@@ -180,7 +199,7 @@ pub fn room_tooltip<Tz: TimeZone>(account: &Account, now: &DateTime<Tz>) -> Stri
         text.push_str(&format!(" ({note})"));
     }
     if account.plan_ended {
-        return format!("{text}: Plan ended.");
+        return crate::l10n::trf("{0}: Plan ended.", &[text]);
     }
     let Some(usage) = usage_of(account) else {
         return text;
@@ -194,23 +213,34 @@ pub fn room_tooltip<Tz: TimeZone>(account: &Account, now: &DateTime<Tz>) -> Stri
             .min()
             .or_else(|| main.iter().filter_map(|w| w.resets_at).min());
         let line = match reset {
-            Some(ms) => format!("Limit reached, resets {}", reset_time(&at(ms, now), now)),
-            None => "Limit reached".to_owned(),
+            Some(ms) => crate::l10n::trf(
+                "Limit reached, resets {0}",
+                &[reset_time(&at(ms, now), now)],
+            ),
+            None => crate::l10n::tr("Limit reached").into_owned(),
         };
-        return format!("{text}: {line}.");
+        return crate::l10n::trf("{0}: {1}.", &[text, line]);
     }
     if main.is_empty() {
         return text;
     }
     let mut words = main
         .iter()
-        .map(|w| format!("{} {} left", w.title, percent(w.remaining_percent)))
+        .map(|w| {
+            crate::l10n::trf(
+                "{0} {1} left",
+                &[w.title.clone(), percent(w.remaining_percent)],
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     if let Some(ms) = tightest(&usage).and_then(|w| w.resets_at) {
-        words.push_str(&format!(", resets {}", reset_time(&at(ms, now), now)));
+        words.push_str(&crate::l10n::trf(
+            ", resets {0}",
+            &[reset_time(&at(ms, now), now)],
+        ));
     }
-    format!("{text}: {words}.")
+    crate::l10n::trf("{0}: {1}.", &[text, words])
 }
 
 /// A moment in milliseconds in the same zone as `reference`.
@@ -682,16 +712,16 @@ pub fn switch_targets<'a>(accounts: &'a [Account], from: &str) -> Vec<&'a Accoun
 pub fn continue_title(target: &Account, accounts: &[Account]) -> String {
     let mut title = short_account_name(&target.id, accounts);
     if let Some(left) = usage_of(target).as_ref().and_then(room) {
-        title.push_str(&format!(" ({} left)", percent(left)));
+        title.push_str(&crate::l10n::trf(" ({0} left)", &[percent(left)]));
     }
     title
 }
 
 /// `AccountUsageText.switchTitle`: "Switch to mike (78% left)".
 pub fn switch_title(target: &Account, accounts: &[Account]) -> String {
-    let mut title = format!("Switch to {}", short_account_name(&target.id, accounts));
+    let mut title = crate::l10n::trf("Switch to {0}", &[short_account_name(&target.id, accounts)]);
     if let Some(left) = usage_of(target).as_ref().and_then(room) {
-        title.push_str(&format!(" ({} left)", percent(left)));
+        title.push_str(&crate::l10n::trf(" ({0} left)", &[percent(left)]));
     }
     title
 }
@@ -739,17 +769,20 @@ pub fn reset_tip<Tz: TimeZone>(
     accounts: &[Account],
     now: &DateTime<Tz>,
 ) -> String {
-    let mut tip = format!(
-        "Restores {}'s 5-hour and weekly limits now.",
-        short_account_name(&target.id, accounts)
+    let mut tip = crate::l10n::trf(
+        "Restores {0}'s 5-hour and weekly limits now.",
+        &[short_account_name(&target.id, accounts)],
     );
     if let Some(r) = resets_of(target) {
-        tip.push_str(&format!(" {} left", r.available));
+        tip.push_str(&crate::l10n::trf(" {0} left", &[r.available.to_string()]));
         if let Some(at) = r
             .next_expires_at
             .and_then(|ms| now.timezone().timestamp_millis_opt(ms).single())
         {
-            tip.push_str(&format!(", the next expires {}", reset_time(&at, now)));
+            tip.push_str(&crate::l10n::trf(
+                ", the next expires {0}",
+                &[reset_time(&at, now)],
+            ));
         }
         tip.push('.');
     }
@@ -1180,11 +1213,12 @@ impl Draft<'_> {
                     label: account_label(&account.id, &self.logins.accounts),
                     note: account.note.clone().filter(|n| !n.is_empty()),
                     line: if account.plan_ended {
-                        "Plan ended".to_owned()
+                        crate::l10n::tr("Plan ended").into_owned()
                     } else if account.signed_out {
-                        "Signed out".to_owned()
+                        crate::l10n::tr("Signed out").into_owned()
                     } else {
-                        room_line(usage.as_ref()).unwrap_or_else(|| "Nothing known yet".to_owned())
+                        room_line(usage.as_ref())
+                            .unwrap_or_else(|| crate::l10n::tr("Nothing known yet").into_owned())
                     },
                     tooltip: room_tooltip(account, now),
                     selected: pool.is_none() && account.id == selected,

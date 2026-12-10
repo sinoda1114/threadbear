@@ -435,7 +435,11 @@ pub fn when<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
 
 fn weekday<Tz: TimeZone>(at: i64, zone: &Tz) -> &'static str {
     local(at, zone).map_or("", |d| {
-        WEEKDAYS[d.weekday().num_days_from_sunday() as usize]
+        if crate::l10n::lang() == crate::l10n::Lang::Ja {
+            crate::new_thread::weekday_ja(&d)
+        } else {
+            WEEKDAYS[d.weekday().num_days_from_sunday() as usize]
+        }
     })
 }
 
@@ -915,7 +919,7 @@ pub fn verdict<Tz: TimeZone>(
     if window.remaining < 1. {
         if let Some(reset) = &reset {
             return Some(Verdict {
-                text: format!("Used up, back {reset}"),
+                text: crate::l10n::trf("Used up, back {0}", std::slice::from_ref(reset)),
                 tone: Tone::Out,
             });
         }
@@ -923,13 +927,14 @@ pub fn verdict<Tz: TimeZone>(
     // Old numbers can't say how fast it's going now.
     if let (Some(pace), false) = (pace, stale) {
         if let Some(runs_out) = pace.runs_out_at {
-            let mut text = format!("Runs out {}", reset_words(runs_out, now, zone));
-            if let Some(resets_at) = window.resets_at {
-                text.push_str(&format!(
-                    ", {} before it resets",
-                    gap((resets_at - runs_out) as f64 / 1000.)
-                ));
-            }
+            let out_at = reset_words(runs_out, now, zone);
+            let text = match window.resets_at {
+                Some(resets_at) => crate::l10n::trf(
+                    "Runs out {0}, {1} before it resets",
+                    &[out_at, gap((resets_at - runs_out) as f64 / 1000.)],
+                ),
+                None => crate::l10n::trf("Runs out {0}", &[out_at]),
+            };
             return Some(Verdict {
                 text,
                 tone: Tone::Short,
@@ -942,18 +947,21 @@ pub fn verdict<Tz: TimeZone>(
         {
             if left >= SPARE_WORTH_SAYING {
                 return Some(Verdict {
-                    text: format!("About {} will go unused, resets {reset}", percent(left)),
+                    text: crate::l10n::trf(
+                        "About {0} will go unused, resets {1}",
+                        &[percent(left), reset.clone()],
+                    ),
                     tone: Tone::Spare,
                 });
             }
             return Some(Verdict {
-                text: format!("On track, lasts till {reset}"),
+                text: crate::l10n::trf("On track, lasts till {0}", std::slice::from_ref(reset)),
                 tone: Tone::Fine,
             });
         }
     }
     reset.map(|reset| Verdict {
-        text: format!("Resets {reset}"),
+        text: crate::l10n::trf("Resets {0}", &[reset]),
         tone: Tone::Fine,
     })
 }
@@ -962,6 +970,15 @@ pub fn verdict<Tz: TimeZone>(
 /// nobody plans around "1 day 7 hours".
 pub fn gap(seconds: f64) -> String {
     let hours = seconds / 3600.;
+    if crate::l10n::lang() == crate::l10n::Lang::Ja {
+        if hours >= 24. {
+            return format!("{}日", (hours / 24.).round().max(1.) as i64);
+        }
+        if hours >= 1. {
+            return format!("{}時間", hours.round() as i64);
+        }
+        return format!("{}分", ((seconds / 60.).round() as i64).max(1));
+    }
     if hours >= 36. {
         format!("{} days", (hours / 24.).round() as i64)
     } else if hours >= 24. {
@@ -1122,7 +1139,7 @@ pub fn window_line<Tz: TimeZone>(
     zone: &Tz,
     notice: Option<&str>,
 ) -> String {
-    let mut line = format!("{} left", percent(window.remaining));
+    let mut line = crate::l10n::trf("{0} left", &[percent(window.remaining)]);
     if let Some(detail) = window
         .detail
         .as_deref()
@@ -1131,7 +1148,10 @@ pub fn window_line<Tz: TimeZone>(
         line.push_str(&format!(" ({detail})"));
     }
     if let Some(reset) = window.resets_at {
-        line.push_str(&format!(", resets {}", reset_words(reset, now, zone)));
+        line.push_str(&crate::l10n::trf(
+            ", resets {0}",
+            &[reset_words(reset, now, zone)],
+        ));
     }
     line
 }
@@ -1148,9 +1168,12 @@ pub fn source_line<Tz: TimeZone>(accounts: &[Account], now: i64, zone: &Tz) -> O
     let newest = from_token_stats.iter().filter_map(|u| u.read_at).max()?;
     let day = when(newest, now, zone);
     if from_token_stats.iter().all(|u| u.stale) {
-        Some(format!("Token Stats hasn't updated since {day}"))
+        Some(crate::l10n::trf(
+            "Token Stats hasn't updated since {0}",
+            &[day],
+        ))
     } else {
-        Some(format!("Usage from Token Stats at {day}"))
+        Some(crate::l10n::trf("Usage from Token Stats at {0}", &[day]))
     }
 }
 
@@ -1182,12 +1205,18 @@ pub fn extra_lines<Tz: TimeZone>(
             if window.remaining >= room {
                 continue;
             }
-            let mut line = format!("{} {} left", window.title, percent(window.remaining));
+            let mut line = crate::l10n::trf(
+                "{0} {1} left",
+                &[window.title.clone(), percent(window.remaining)],
+            );
             if let Some(reset) = window
                 .resets_at
                 .filter(|r| !main_resets.iter().any(|m| (m - r).abs() < 60_000))
             {
-                line.push_str(&format!(", resets {}", reset_words(reset, now, zone)));
+                line.push_str(&crate::l10n::trf(
+                    ", resets {0}",
+                    &[reset_words(reset, now, zone)],
+                ));
             }
             lines.push(line);
         } else if !detail.is_empty() {
@@ -1392,6 +1421,8 @@ pub fn pool_symbol(pool: &Pool, accounts: &[Account]) -> String {
 /// Provider rows, grouped by pool when needed. Backup capacity is always
 /// named separately, including when only some logins of a provider are backups.
 pub fn icon_tooltip<Tz: TimeZone>(groups: &[Group], now: i64, zone: &Tz) -> String {
+    // The first line doubles as the control's automation anchor, so it stays
+    // English; the lines under it are the ones translated.
     let mut lines = vec!["Usage".to_owned()];
     for group in groups {
         let header = group.id == UNPOOLED
@@ -1654,21 +1685,22 @@ pub fn thread_honey<Tz: TimeZone>(
     };
     let mut tip = icon_tooltip_with_sign_ins(std::slice::from_ref(&scope), accounts, now, zone);
     if scope.providers.is_empty() {
-        tip.push_str("\nUsage not available");
+        tip.push_str(&format!("\n{}", crate::l10n::tr("Usage not available")));
     }
     if explicitly_backup || selected.is_some_and(|a| a.provider_id() == "opencode") {
-        tip.insert_str(
-            "Usage".len(),
-            &format!(
-                "\nUsing {}{}",
-                selected.map_or_else(String::new, |a| provider_title(a.provider_id())),
-                if selected.is_some_and(|a| a.provider_id() == "opencode") {
-                    " pay as you go"
-                } else {
-                    " backup"
-                }
-            ),
+        let key = if selected.is_some_and(|a| a.provider_id() == "opencode") {
+            "Using {0} pay as you go"
+        } else {
+            "Using {0} backup"
+        };
+        let using = crate::l10n::trf(
+            key,
+            &[selected.map_or_else(String::new, |a| provider_title(a.provider_id()))],
         );
+        // After the heading's first line, wherever the translation puts its
+        // end: "Usage".len() cuts a Japanese heading mid-character.
+        let at = tip.find('\n').unwrap_or(tip.len());
+        tip.insert_str(at, &format!("\n{using}"));
     }
     HoneyIcon {
         level,
@@ -1855,7 +1887,7 @@ impl Range {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
     pub range: Range,
-    pub title: &'static str,
+    pub title: String,
     /// In time order, then by login id: the order they stack in, the first
     /// at the bottom.
     pub bars: Vec<Bar>,
@@ -1875,7 +1907,7 @@ pub struct Chart {
     /// The value axis's marks, 0 first.
     pub value_ticks: Vec<i64>,
     /// What the empty chart says.
-    pub empty: Option<&'static str>,
+    pub empty: Option<String>,
 }
 
 impl Chart {
@@ -1914,7 +1946,7 @@ impl Chart {
 /// "Mon", "Today".
 pub fn day_label<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
     if same_day(at, now, zone) {
-        "Today".to_owned()
+        crate::l10n::tr("Today").into_owned()
     } else {
         weekday(at, zone).to_owned()
     }
@@ -1931,13 +1963,13 @@ pub fn chart<Tz: TimeZone>(
     let midnight = start_of_day(now, zone);
     let (title, bars, start, end) = match range {
         Range::Today => (
-            "Tokens by hour",
+            crate::l10n::tr("Tokens by hour").into_owned(),
             today_by_hour(stats, &ids, now, zone),
             midnight,
             day_start_after(midnight, 1, zone),
         ),
         Range::Week => (
-            "Tokens by day",
+            crate::l10n::tr("Tokens by day").into_owned(),
             by_day(stats, &ids, 7, now, zone),
             day_start_after(midnight, -6, zone),
             day_start_after(midnight, 1, zone),
@@ -1980,10 +2012,13 @@ pub fn chart<Tz: TimeZone>(
         .filter(|id| bars.iter().any(|b| b.account_id == **id))
         .map(|id| (*id).to_owned())
         .collect();
-    let empty = bars.is_empty().then_some(if stats.ready {
-        "Nothing spent yet"
-    } else {
-        "Reading the transcripts…"
+    let empty = bars.is_empty().then(|| {
+        crate::l10n::tr(if stats.ready {
+            "Nothing spent yet"
+        } else {
+            "Reading the transcripts…"
+        })
+        .into_owned()
     });
     let mut chart = Chart {
         range,
@@ -2782,10 +2817,10 @@ pub enum LoginStatus {
 impl LoginStatus {
     pub fn words(self) -> &'static str {
         match self {
-            LoginStatus::NothingKnown => "Nothing known yet",
-            LoginStatus::LimitReached => "Limit reached",
-            LoginStatus::SignedOut => "Signed out",
-            LoginStatus::PlanEnded => "Plan ended",
+            LoginStatus::NothingKnown => crate::l10n::tr_static("Nothing known yet"),
+            LoginStatus::LimitReached => crate::l10n::tr_static("Limit reached"),
+            LoginStatus::SignedOut => crate::l10n::tr_static("Signed out"),
+            LoginStatus::PlanEnded => crate::l10n::tr_static("Plan ended"),
         }
     }
 
@@ -2854,12 +2889,22 @@ pub fn usage_dot(accounts: &[Account], now: i64) -> bool {
     sign_in_needed(accounts, now) || crate::reset_hint::any(accounts, now)
 }
 
+/// "Sign-in ends Tue 6 pm", "Sign-in ends 3:40 pm" today. With `token` it's
+/// a year-long token ending, so the words say Token rather than Sign-in
+/// (the caller's replacen couldn't say that in every language).
+pub fn sign_in_ends_words_for<Tz: TimeZone>(at: i64, now: i64, zone: &Tz, token: bool) -> String {
+    let key = match (token, at <= now) {
+        (true, true) => "Token has ended",
+        (false, true) => "Sign-in has ended",
+        (true, false) => "Token ends {0}",
+        (false, false) => "Sign-in ends {0}",
+    };
+    crate::l10n::trf(key, &[reset_words(at, now, zone)])
+}
+
 /// "Sign-in ends Tue 6 pm", "Sign-in ends 3:40 pm" today.
 pub fn sign_in_ends_words<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
-    if at <= now {
-        return "Sign-in has ended".to_owned();
-    }
-    format!("Sign-in ends {}", reset_words(at, now, zone))
+    sign_in_ends_words_for(at, now, zone, false)
 }
 
 /// The Usage button's tooltip lines for them: "claude-1 (a@b.com) is signed
@@ -2872,10 +2917,11 @@ pub fn sign_in_lines<Tz: TimeZone>(accounts: &[Account], now: i64, zone: &Tz) ->
             if a.plan_ended {
                 None
             } else if a.signed_out {
-                Some(format!("{who} is signed out"))
+                Some(crate::l10n::trf("{0} is signed out", &[who]))
             } else {
-                sign_in_ends(a, now)
-                    .map(|at| format!("{who}: sign-in ends {}", reset_words(at, now, zone)))
+                sign_in_ends(a, now).map(|at| {
+                    crate::l10n::trf("{0}: sign-in ends {1}", &[who, reset_words(at, now, zone)])
+                })
             }
         })
         .collect()
@@ -3036,7 +3082,10 @@ fn login_row<Tz: TimeZone>(
         // stale: without Token Stats, the runner doesn't flag old readings
         // stale, so hours-old numbers would otherwise look live.
         if let Some(read_at) = old_reading {
-            more.push(format!("Numbers from {}", when(read_at, now, zone)));
+            more.push(crate::l10n::trf(
+                "Numbers from {0}",
+                &[when(read_at, now, zone)],
+            ));
         }
         more.extend(extra_lines(u, notice, now, zone));
     }
@@ -3076,13 +3125,8 @@ fn login_row<Tz: TimeZone>(
         today: spent_today(stats, &[account.id.as_str()], now, zone),
         dot: stats.is_some(),
         status,
-        sign_in_ends: sign_in_ends(account, now).map(|at| {
-            if account.year_token.is_some() {
-                sign_in_ends_words(at, now, zone).replacen("Sign-in", "Token", 1)
-            } else {
-                sign_in_ends_words(at, now, zone)
-            }
-        }),
+        sign_in_ends: sign_in_ends(account, now)
+            .map(|at| sign_in_ends_words_for(at, now, zone, account.year_token.is_some())),
         can_token: account.provider_id() == "claude"
             && !account.plan_ended
             && (account.id == "claude-main" || !account.config_dir.trim().is_empty()),
@@ -3127,7 +3171,7 @@ pub fn model_week_titles(accounts: &[Account]) -> Vec<String> {
 
 /// The Settings card's switch: "Show Weekly Fable".
 pub fn model_weeks_switch(titles: &[String]) -> String {
-    format!("Show {}", titles.join(", "))
+    crate::l10n::trf("Show {0}", &[titles.join(", ")])
 }
 
 /// The spare week nudge's switch, in Settings and in the panel's menu.
@@ -5247,7 +5291,7 @@ mod tests {
         );
         assert_eq!(week.now, None);
         let empty = chart(&Stats::default(), &l.accounts, Range::Today, now, &z);
-        assert_eq!(empty.empty, Some("Reading the transcripts…"));
+        assert_eq!(empty.empty.as_deref(), Some("Reading the transcripts…"));
         assert_eq!(value_ticks(40_000_000, 3), vec![0, 20_000_000, 40_000_000]);
         assert_eq!(value_ticks(0, 3), vec![0]);
         assert_eq!(Range::from_name("week"), Some(Range::Week));

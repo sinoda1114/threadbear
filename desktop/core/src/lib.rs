@@ -40,6 +40,7 @@ pub mod inline_chips;
 pub mod investigate;
 pub mod juice;
 pub mod keyboard;
+pub mod l10n;
 pub mod librarian;
 pub mod link_marks;
 pub mod local_files;
