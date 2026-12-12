@@ -836,11 +836,11 @@ fn tokens_chart(
         .flex_none()
         .test_support()
         .a11y_role(Role::GenericContainer)
-        .aria_label(RANGE_TIP.to_owned())
+        .aria_label(threadbear_core::l10n::tr(RANGE_TIP).into_owned())
         .child(crate::popup_host::dropdown_button(
             "usage-range-menu",
             Button::new("usage-range-button")
-                .label(range.title())
+                .label(threadbear_core::l10n::tr_static(range.title()))
                 .small()
                 .ghost()
                 .dropdown_caret(true)
@@ -851,7 +851,7 @@ fn tokens_chart(
                 for r in Range::ALL {
                     let app = app.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(r.title())
+                        PopupMenuItem::new(threadbear_core::l10n::tr_static(r.title()))
                             .checked(on == Some(r))
                             .on_click(move |_, _, cx| {
                                 app.update(cx, |t, cx| t.set_usage_range(r, cx)).ok();
@@ -1117,7 +1117,7 @@ fn stat_tile(index: usize, tile: &Tile, content: f32, p: &Palette, window: &Wind
                     .line_height(px(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.secondary)
-                    .child(tile.title),
+                    .child(threadbear_core::l10n::tr_static(tile.title)),
             )
             .child(
                 div()

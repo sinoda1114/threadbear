@@ -2046,7 +2046,7 @@ impl Chart {
         match self.range {
             Range::Today => clock_words(slot, zone),
             Range::Week => day_label(slot, now, zone),
-            Range::Month if same_day(slot, now, zone) => "Today".to_owned(),
+            Range::Month if same_day(slot, now, zone) => crate::l10n::tr("Today").into_owned(),
             Range::Month => format!("{} {}", weekday(slot, zone), date_words(slot, zone)),
             Range::Quarter => format!("Week from {}", date_words(slot, zone)),
         }
@@ -2081,8 +2081,14 @@ pub fn chart<Tz: TimeZone>(
     let end = day_start_after(midnight, 1, zone);
     let (title, start) = match range {
         Range::Today => (crate::l10n::tr("Tokens by hour").into_owned(), midnight),
-        Range::Week => (crate::l10n::tr("Tokens by day").into_owned(), day_start_after(midnight, -6, zone)),
-        Range::Month => (crate::l10n::tr("Tokens by day").into_owned(), day_start_after(midnight, -29, zone)),
+        Range::Week => (
+            crate::l10n::tr("Tokens by day").into_owned(),
+            day_start_after(midnight, -6, zone),
+        ),
+        Range::Month => (
+            crate::l10n::tr("Tokens by day").into_owned(),
+            day_start_after(midnight, -29, zone),
+        ),
         Range::Quarter => (
             crate::l10n::tr("Tokens by week").into_owned(),
             day_start_after(midnight, 1 - 7 * QUARTER_WEEKS, zone),
