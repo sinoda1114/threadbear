@@ -1002,10 +1002,7 @@ pub fn verdict<Tz: TimeZone>(
             let day = reset_day_words(resets_at, now, zone);
             if left >= SPARE_WORTH_SAYING {
                 return Some(Verdict {
-                    text: crate::l10n::trf(
-                        "About {0} unused, resets {1}",
-                        &[percent(left), day.clone()],
-                    ),
+                    text: crate::l10n::trf("About {0} unused, resets {1}", &[percent(left), day]),
                     tone: Tone::Spare,
                 });
             }
