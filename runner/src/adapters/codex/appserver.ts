@@ -4,6 +4,7 @@
 // app-server, so sharing one would only grow. Closing stdin ends the
 // process in milliseconds, with its MCP servers and running commands.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import type { ChildProcess } from 'node:child_process';
@@ -338,6 +339,8 @@ export class AppServerProcess {
   private nextId = 1;
   private pending = new Map<RequestId, { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private stderrTail: string[] = [];
+  private stdoutBytes = 0;
+  private stderrLineBytes = 0;
   private exited = true;
   private exitWaiters: (() => void)[] = [];
   private closing = false;
@@ -388,6 +391,8 @@ export class AppServerProcess {
     const env = codexEnv(opts.account, opts.env, bin.packageRoot);
     this.abort = new AbortController();
     this.stderrTail = [];
+    this.stdoutBytes = 0;
+    this.stderrLineBytes = 0;
     const spawn = groupSpawner(opts.registry, opts.log, (line) => this.stderr(line), opts.label);
     // At the job priority, so the builds and tests it runs are too (asAgent).
     const [command, args] = asAgent('codex', bin.command, [...bin.args, 'app-server', ...(opts.args ?? [])]);
@@ -425,7 +430,10 @@ export class AppServerProcess {
           this.onOversize?.(info);
         },
       );
-      child.stdout?.on('data', (d: Buffer) => reader.push(d));
+      child.stdout?.on('data', (d: Buffer) => {
+        this.stdoutBytes += d.length;
+        reader.push(d);
+      });
       child.once('exit', (code, signal) => {
         const tail = this.stderrTail.slice(-5).join('\n');
         this.markExited();
@@ -464,6 +472,7 @@ export class AppServerProcess {
   }
 
   private stderr(line: string): void {
+    this.stderrLineBytes += Buffer.byteLength(line);
     if (!line.trim()) return;
     this.stderrTail.push(line);
     if (this.stderrTail.length > 20) this.stderrTail.shift();
@@ -529,10 +538,18 @@ export class AppServerProcess {
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     const id = this.nextId++;
     const ms = timeoutMs ?? (method === 'turn/start' ? this.t.turnStartMs : this.t.requestMs);
+    const startedAt = Date.now();
     return new Promise<T>((resolve, reject) => {
       if (this.exited) return reject(new CodexExitedError('codex app-server is not running'));
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        if (method === 'initialize') {
+          this.opts.log.info('codex initialize timed out', {
+            threadId: this.label, pid: this.pid, elapsedMs: Date.now() - startedAt,
+            stdoutBytes: this.stdoutBytes, stderrLineBytes: this.stderrLineBytes,
+            loadAverage: os.loadavg(), freeMemoryBytes: os.freemem(), totalMemoryBytes: os.totalmem(),
+          });
+        }
         reject(new Error(`Codex didn't answer ${method} within ${Math.round(ms / 1000)} s`));
       }, ms);
       timer.unref();

@@ -374,6 +374,9 @@ output cannot renew image work. Rejected oversized output imports no images.
   is bundled with the app (`shared/rich/pele.js` in the repo, MIT), and a block's
   page runs no scripts;
   `~/Library/Logs/threadbear-runner.log` and `threadbear-update.log`;
+  when Codex does not answer its initial handshake, the runner log records
+  the process id, elapsed time, stdout bytes and completed stderr line bytes, load average
+  and free and total memory, without recording the stream contents;
   `~/Library/Logs/Threadbear/hangs` (the last 10 times the app froze: if its
   main thread is stuck for 4 seconds it runs macOS's `sample` on itself, in
   a sandbox, and notes the main thread's priority, the Mac's load average
