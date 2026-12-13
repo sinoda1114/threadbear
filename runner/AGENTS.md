@@ -54,16 +54,19 @@ optimization project.
 
 - To explore an area of the code (or the whole repository), find where an
   oracle would help, or propose a new one, read
-  `node_modules/@tanstack/oracles/skills/oracles-explore/SKILL.md` in full
+  `vendor/oracles/skills/oracles-explore/SKILL.md` in full
   and follow it.
 - Before you create or change an oracle, or change production code that an
-  oracle owns, read `node_modules/@tanstack/oracles/skills/oracles-design/SKILL.md`
+  oracle owns, read `vendor/oracles/skills/oracles-design/SKILL.md`
   in full and follow it.
 - Before you review oracle work, read
-  `node_modules/@tanstack/oracles/skills/oracles-review/SKILL.md` in full.
+  `vendor/oracles/skills/oracles-review/SKILL.md` in full.
 - Before you act on review findings, read
-  `node_modules/@tanstack/oracles/skills/oracles-evaluate-review/SKILL.md` in
+  `vendor/oracles/skills/oracles-evaluate-review/SKILL.md` in
   full.
+- Before installing or upgrading the oracle packages, read
+  `vendor/oracles/skills/oracles-setup/SKILL.md` in full. Refresh the
+  vendored skill copies in the same change, after reading their diff.
 - Lint each oracle file and each changed production file after you edit it.
   Fix every report. Do not disable a rule.
 - Typecheck each oracle file after you edit it (Vitest strips types without
