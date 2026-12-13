@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeHarness, tmpDir } from '../helpers/fakes.ts';
-import { COORDINATORS_API_VERSION, forBackend, toThreadDoc, RESET_HINT_API_VERSION, toAccountDoc, ConvexSync, BACKEND_API_VERSION, SETTLE_MS, type ThreadDoc } from '../../src/sync.ts';
+import { COORDINATORS_API_VERSION, THREAD_OUTSIDE_API_VERSION, forBackend, toThreadDoc, RESET_HINT_API_VERSION, toAccountDoc, ConvexSync, BACKEND_API_VERSION, SETTLE_MS, type ThreadDoc } from '../../src/sync.ts';
 import { toIndexRow } from '../../src/thread-index.ts';
 import { load } from '../helpers/convex-memory.ts';
 import { RpcServer } from '../../src/rpc.ts';
@@ -47,6 +47,19 @@ describe('coordinator-sync', () => {
       assert.equal(toThreadDoc(t, 'r1', h.clock.now()).coordinatorProjectId, undefined);
       assert.equal(toIndexRow(t).coordinatorProjectId, undefined);
     }
+  });
+});
+
+describe('outside-sync', () => {
+  test("a thread's outside hold syncs as its source only to a backend that takes it", () => {
+    const h = makeHarness();
+    const { thread } = h.runner.create({ text: 'Held work', accountId: 'claude-3' });
+    const held = { ...thread, outside: { source: 'email', since: thread.lastActivityAt } };
+    const doc = toThreadDoc(held, 'r1', h.clock.now());
+    assert.equal(doc.outside, 'email');
+    assert.equal(forBackend(doc, THREAD_OUTSIDE_API_VERSION, h.clock.now()).outside, 'email');
+    assert.equal(forBackend(doc, THREAD_OUTSIDE_API_VERSION - 1, h.clock.now()).outside, undefined);
+    assert.equal(toThreadDoc(thread, 'r1', h.clock.now()).outside, undefined);
   });
 });
 

@@ -890,6 +890,8 @@ function fitThread<T extends Record<string, any>>(t: T): T | undefined {
   if (typeof out.permissionMode === 'string') out.permissionMode = cutBytes(out.permissionMode, 16);
   // A state's name: anything longer is nothing an app draws.
   if (typeof out.waitState === 'string') out.waitState = cutBytes(out.waitState, 32);
+  // The hold's short source, as relay:fileRequest reads it back.
+  if (typeof out.outside === 'string') out.outside = cutBytes(out.outside, 40);
   if (out.startedBy) out.startedBy = { ...out.startedBy, label: cutBytes(String(out.startedBy.label ?? ''), 100), ...(out.startedBy.why !== undefined ? { why: cutBytes(String(out.startedBy.why), 300) } : {}) };
   // The card waiting on Mike is cut, never dropped: the phone shows the
   // thread waiting, and its push goes, with shorter text.

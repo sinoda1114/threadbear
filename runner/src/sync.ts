@@ -191,9 +191,12 @@ type SyncConfig = {
 // API 137: sync:artifactsList, every hosted page for the Live pages list.
 // API 138: it takes an optional cursor and pages through them, since rows
 // holding their HTML can make the whole list more than one call may read.
-export const BACKEND_API_VERSION = 138;
+// API 139: a thread row carries `outside`, the source whose hold is on it,
+// so relay:fileRequest can check a held-back start against the synced state.
+export const BACKEND_API_VERSION = 139;
 export const ARTIFACT_LIST_API_VERSION = 137;
 const ARTIFACT_LIST_PAGE_API_VERSION = 138;
+export const THREAD_OUTSIDE_API_VERSION = 139;
 const HELD_CREATE_API_VERSION = 135;
 // API 131: optional Linear-style metadata (`list`, `priority`, `kind`, `links`) on projectTasks.
 export const PROJECT_TASK_METADATA_API_VERSION = 131;
@@ -741,6 +744,7 @@ export type ThreadDoc = {
   waitingForRoom?: { until: string; accountId?: string };
   waitingForNetwork?: { since: string };
   waitState?: string;
+  outside?: string;
   links?: { title: string; url: string; icon?: string }[];
   view: 'inbox' | 'hibernating' | 'den';
 };
@@ -1357,6 +1361,9 @@ export function toThreadDoc(t: ThreadSummary, runnerId: string, now: number, pen
   if (t.projects?.length) doc.projects = t.projects.map((p) => ({ id: p.id, title: p.title }));
   const working = t.background?.find((b) => !b.finished)?.description;
   if (working) doc.working = working;
+  // Only the source, never the times or Mike's saved mode: enough for the
+  // backend to hold a start the asking thread's own report leaves out.
+  if (t.outside?.source.trim()) doc.outside = t.outside.source.slice(0, 40);
   if (pending) doc.pendingApproval = pending;
   if (earliestSeq !== undefined) doc.earliestSeq = earliestSeq;
   // "off" goes up too, so Mike's own page for the link can offer Share again.
@@ -1507,6 +1514,7 @@ export const THREAD_DOC_SHAPE = {
   waitingForRoom: { until: 1, accountId: 1 },
   waitingForNetwork: { since: 1 },
   waitState: 1,
+  outside: 1,
   links: [{ title: 1, url: 1, icon: 1 }],
   view: 1,
 } as const satisfies DeepShape<ThreadDoc>;
@@ -1545,6 +1553,7 @@ function threadSchemaFor(v: number, archived: boolean): { sid: string; shape: Fi
   if (v < KEYWORDS_API_VERSION) delete out.keywords;
   if (v < WAKE_NOTE_API_VERSION) delete out.wakeNote;
   if (v < WAIT_STATE_API_VERSION) delete out.waitState;
+  if (v < THREAD_OUTSIDE_API_VERSION) delete out.outside;
   if (v < COORDINATORS_API_VERSION) delete out.coordinatorProjectId;
   if (v < NEXT_PICK_API_VERSION) {
     delete out.nextPick;
@@ -1638,7 +1647,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
   const asks = d.asks !== undefined || d.asksSeq !== undefined || d.next !== undefined;
   const sections = d.needs !== undefined || d.pendingReviews !== undefined || d.waitingForRoom !== undefined;
   const mobilePicker = d.poolId !== undefined || d.modelInUse !== undefined || d.effort !== undefined || d.effortInUse !== undefined;
-  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= COORDINATORS_API_VERSION || !d.coordinatorProjectId) && (v >= SHARE_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
+  if ((v >= MOBILE_PICKER_API_VERSION || !mobilePicker) && (v >= NEXT_PICK_API_VERSION || (!d.nextPick && d.nextSuggested === undefined)) && (v >= COORDINATORS_API_VERSION || !d.coordinatorProjectId) && (v >= SHARE_API_VERSION || !d.share) && (v >= WOKE_API_VERSION || !d.woke) && (v >= ASKS_API_VERSION || !asks) && (v >= OPTION_NOTES_API_VERSION || !d.asks?.some((a) => a.optionNotes)) && (v >= LOOSE_ENDS_API_VERSION || !d.looseEnds) && (v >= RELAY_CARDS_API_VERSION || (!d.review && !d.cardTurn)) && (v >= SECTIONS_API_VERSION || !sections) && (v >= STARTED_BY_API_VERSION || !d.startedBy) && (v >= STARS_API_VERSION || !d.starredAt) && (v >= LINKS_API_VERSION || !d.links) && (v >= ASKED_API_VERSION || !d.asked) && (v >= KEYWORDS_API_VERSION || !d.keywords) && (v >= WAKE_NOTE_API_VERSION || !d.wakeNote) && (v >= NETWORK_WAIT_API_VERSION || !d.waitingForNetwork) && (v >= WAIT_STATE_API_VERSION || !d.waitState) && (v >= THREAD_OUTSIDE_API_VERSION || !d.outside) && (v >= SECRETS_API_VERSION || d.pendingApproval?.kind !== 'secret') && (v >= RELAY_API_VERSION || d.pendingApproval?.seq === undefined) && (v >= PLAN_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.planSeq === undefined) && (v >= APPROVAL_REASON_API_VERSION || d.pendingApproval?.kind !== 'approval' || d.pendingApproval.reason === undefined)) return d;
   const out = { ...d };
   if (v < MOBILE_PICKER_API_VERSION) {
     delete out.poolId;
@@ -1676,6 +1685,7 @@ export function forBackend(d: ThreadDoc, v: number, now: number): ThreadDoc {
     delete out.waitState;
     out.view = threadView(out, now);
   }
+  if (v < THREAD_OUTSIDE_API_VERSION) delete out.outside;
   if (v < COORDINATORS_API_VERSION && out.coordinatorProjectId) {
     delete out.coordinatorProjectId;
     out.view = threadView(out, now);

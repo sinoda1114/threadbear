@@ -105,9 +105,11 @@ desktop app confirms first via an alert dialog before sending it):
 - the hold passes on: a thread a held-back one starts (`create_thread`, its
   schedules) starts held back, on another runner too (the `create` command
   and a runner key's request carry `outside`, the source as the thread asked,
-  from backend API 135; an older backend would drop it, so the start is
-  refused through one, and a runner from before 10 Dec 2026 ignores it and
-  starts the thread free, as before), and its `send_message`, `tb send`,
+  from backend API 135; a runner key's request is checked against the asking
+  thread's synced hold from API 139, so its own say-so can't drop one the
+  backend knows; an older backend would drop it, so the start is refused
+  through one, and a runner from before 10 Dec 2026 ignores it and starts
+  the thread free, as before), and its `send_message`, `tb send`,
   `move_thread`'s `then`, reports to the thread that started it, last reply
   to a thread waiting on it (`waitFor`, a review), a topic wake sent to read
   it, a coordinator's briefs to its helpers and the reports of its helpers
@@ -274,10 +276,7 @@ access's:
   the call to its result (an hour at most), and not a read or a search;
   checked again at the result, so it's taken then;
 - written or removed by the runner itself (`vouch`: the memory vault's
-  global rules, its last write only);
-- a data file (named as data, `.json`, `.txt`, `.db`..., and never code by
-  its `#!` or its mode) changed while the watcher's own command ran (the
-  doorbell's first minute).
+  global rules, its last write only).
 
 The commands run with `PYTHONNOUSERSITE=1` and without the interpreter
 startup variables a thread below Full access could otherwise point at its
@@ -286,7 +285,9 @@ own files (`PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME`, `BASH_ENV`, `ENV`,
 checked again; if one changed while it ran, what it printed is dropped.
 
 The command about to run has to be one runner.json has as it's checked:
-one read before runner.json changed waits for the next look.
+one read before runner.json changed waits for the next look. A command's
+own writes beside its scripts are held like any other change, so state
+belongs outside those folders.
 
 A compiled copy (`__pycache__`, `.pyc`) that can't be vouched for is
 deleted rather than held, so Python compiles the source again: one planted
@@ -352,8 +353,6 @@ These stay open:
   nothing tells it from one that writes);
 - two runners at a handover: each reads what the other saved before it
   looks, but a Full access call the old one saw isn't known to the new;
-- a data-named file a script sources as code (`. ./seen.txt`), changed by
-  a side route while the watcher's own command runs;
 - a script swapped between the check and its run (the next check holds
   it, after that one run), and what the doorbell, which keeps running,
   loads after it started;
@@ -381,10 +380,11 @@ stateDiagram-v2
   held --> free: Mike switches outsideHold off (OUTSIDE_LIFTED_BY_SETTING)
   note right of held
     a call that sends or reaches other threads asks
-    (outsideAsks). Allowed: its own card goes through
-    on a Full thread (holdPasses). Lifted by Full:
-    the cards only the hold asked are allowed.
-    Lifted by a message: waiting cards are declined.
+    (outsideAsks). Allowed: only the exact same call's
+    own card goes through on a Full thread (holdPasses).
+    Lifted by Full: the cards only the hold asked are
+    allowed. Lifted by a message: waiting cards are
+    declined.
   end note
 ```
 

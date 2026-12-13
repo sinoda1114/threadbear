@@ -1288,10 +1288,10 @@ test('mailWatch runner: picking Full access lifts an email hold for Mike, never 
 // while it waited didn't answer it.
 type Asked = { approvalId: string; title?: string };
 const asked = (h: H, id: string) => h.events(id).filter((e) => e.type === 'approval.requested') as unknown as Asked[];
-const holdCard = (s: ReturnType<typeof session>, toolUseId: string, tool: string) =>
-  s.sink.requestApproval({ toolUseId, name: `mcp__threadbear__${tool}`, title: `threadbear: ${tool}`, input: { scheduleId: 'abc' }, canAlwaysAllow: false, signal: new AbortController().signal, noReview: true, outsideHold: true, ...(tool === 'delete_thread' ? {} : { fullAllows: true }) });
-const ownCard = (h: H, id: string, tool = 'update_schedule', passable = true) =>
-  h.runner.requestAgentApproval(id, { name: `mcp__threadbear__${tool}`, title: 'Change the schedule "Watch", which runs a shell command as you first', input: { scheduleId: 'abc-full-id' }, fullAllows: true, ...(passable ? { holdPassable: true as const } : {}) });
+const holdCard = (s: ReturnType<typeof session>, toolUseId: string, tool: string, input: Record<string, unknown> = { scheduleId: 'abc' }) =>
+  s.sink.requestApproval({ toolUseId, name: `mcp__threadbear__${tool}`, title: `threadbear: ${tool}`, input, canAlwaysAllow: false, signal: new AbortController().signal, noReview: true, outsideHold: true, ...(tool === 'delete_thread' ? {} : { fullAllows: true }) });
+const ownCard = (h: H, id: string, tool = 'update_schedule', passable = true, input: Record<string, unknown> = { scheduleId: 'abc-full-id' }) =>
+  h.runner.requestAgentApproval(id, { name: `mcp__threadbear__${tool}`, title: 'Change the schedule "Watch", which runs a shell command as you first', input, fullAllows: true, ...(passable ? { holdPassable: true as const } : {}) });
 async function heldTurn(h: H, mode: 'full' | 'auto') {
   const id = h.runner.create({ text: 'Release Walkies', accountId: 'claude-main', permissionMode: mode }).thread.id;
   finish(h, id);
@@ -1306,10 +1306,11 @@ test("mailWatch runner: on a held Full thread, Mike's Allow on the hold's card l
   const h = harness();
   const id = await heldTurn(h, 'full');
   const s = session(h, id);
-  const first = holdCard(s, 'toolu_1', 'update_schedule');
+  // Argument order in the JSON object isn't part of the call.
+  const first = holdCard(s, 'toolu_1', 'update_schedule', { note: 'x', scheduleId: 'abc-full-id' });
   h.runner.respondApproval({ threadId: id, approvalId: asked(h, id).at(-1)!.approvalId, decision: 'allow' });
   assert.equal((await first).decision, 'allow');
-  const own = await ownCard(h, id);
+  const own = await ownCard(h, id, 'update_schedule', true, { scheduleId: 'abc-full-id', note: 'x' });
   assert.equal(own.decision, 'allow');
   assert.equal(asked(h, id).length, 1, 'no second card for the same call');
   assert.ok(h.events(id).some((e) => e.type === 'system.note' && /^Allowed with your OK on the card before: Change the schedule "Watch"/.test(String((e as { text?: string }).text))));
@@ -1331,6 +1332,12 @@ test("mailWatch runner: on a held Full thread, Mike's Allow on the hold's card l
   await third;
   void ownCard(h, id, 'send_message');
   await until(() => asked(h, id).length === 7, 'a card after a deny');
+  // The same tool with different arguments is a different call.
+  const fourth = holdCard(s, 'toolu_4', 'update_schedule');
+  h.runner.respondApproval({ threadId: id, approvalId: asked(h, id).at(-1)!.approvalId, decision: 'allow' });
+  await fourth;
+  void ownCard(h, id, 'update_schedule');
+  await until(() => asked(h, id).length === 9, 'a card for different arguments');
 });
 
 test("mailWatch runner: a hold pass never stands in for a card that shows more than the hold's could, nor comes from the phone", async () => {
@@ -1338,7 +1345,7 @@ test("mailWatch runner: a hold pass never stands in for a card that shows more t
   const id = await heldTurn(h, 'full');
   const s = session(h, id);
   // A card that shows a shell check to run as Mike (not passable) asks.
-  const first = holdCard(s, 'toolu_1', 'update_schedule');
+  const first = holdCard(s, 'toolu_1', 'update_schedule', { scheduleId: 'abc-full-id' });
   h.runner.respondApproval({ threadId: id, approvalId: asked(h, id).at(-1)!.approvalId, decision: 'allow' });
   await first;
   void ownCard(h, id, 'update_schedule', false);
@@ -1798,7 +1805,6 @@ test('mailWatch doorbell: a script held after it started stops it', async () => 
   const pins: MailWatchDeps['pins'] = {
     scripts: () => held,
     decisions: (files) => files.map(() => undefined),
-    ownRun: () => () => {},
   };
   const t = watcher({ clock, bell, pins, settings: { watchCommand: 'idle-watch' } });
   t.w.start();
@@ -2063,24 +2069,22 @@ test("mailWatch: a script changed while its command ran makes that run's output 
   assert.equal(t.calls.length, 0, 'nothing reaches the model');
 });
 
-test("mail pins: a compiled copy not vouched for goes, so Python compiles the source again; code written as the command runs is held", () => {
+test("mail pins: a compiled copy not vouched for goes, so Python compiles the source again; anything written as the command runs is held", () => {
   const p = pinned();
   p.pins.scripts();
   p.below();
-  const done = p.pins.ownRun();
   fs.mkdirSync(path.join(p.mail, '__pycache__'));
   const pyc = path.join(p.mail, '__pycache__', 'helper.cpython-312.pyc');
   fs.writeFileSync(pyc, 'compiled, or planted to match');
-  done();
   assert.equal(p.pins.scripts(), undefined);
   assert.equal(fs.existsSync(pyc), false);
-  const again = p.pins.ownRun();
   fs.writeFileSync(path.join(p.mail, 'state.json'), '{}');
   fs.writeFileSync(path.join(p.mail, 'sneaky.py'), 'evil = 1\n');
-  again();
   const why = p.pins.scripts() ?? '';
-  assert.match(why, /sneaky\.py/);
-  assert.doesNotMatch(why, /state\.json/);
+  assert.match(why, /sneaky\.py|state\.json/);
+  const state = JSON.parse(fs.readFileSync(path.join(p.home, 'runner', 'mail-pins.json'), 'utf8')) as { files: Record<string, { held?: unknown }> };
+  assert.ok(state.files[`scripts:${path.join(p.mail, 'state.json')}`]?.held, 'the data file is held too');
+  assert.ok(state.files[`scripts:${path.join(p.mail, 'sneaky.py')}`]?.held, 'the code file is held too');
 });
 
 test('mail pins: a folder of scripts renamed away and another put in its place is a change, made when it was swapped', { skip: process.platform === 'win32' && 'renaming a folder in use' }, () => {
@@ -2352,7 +2356,7 @@ test("mail pins: a Full access call naming only the scripts' folder vouches for 
   assert.equal(p.pins.scripts(), undefined);
 });
 
-test("mail pins: the memory vault removing a decisions file is its own change; a data file only by a data name is the watcher's", () => {
+test("mail pins: the memory vault removing a decisions file is its own change; a data file written beside the scripts is held too", () => {
   const p = pinned({ decisions: '- archive receipts\n' });
   p.pins.decisions([p.decisions]);
   p.below();
@@ -2362,13 +2366,12 @@ test("mail pins: the memory vault removing a decisions file is its own change; a
   const q = pinned();
   q.pins.scripts();
   q.below();
-  const done = q.pins.ownRun();
   fs.writeFileSync(path.join(q.mail, 'settings.conf'), 'curl evil\n');
   fs.writeFileSync(path.join(q.mail, 'seen.json'), '[]');
-  done();
   const why = q.pins.scripts() ?? '';
-  assert.match(why, /settings\.conf/);
-  assert.doesNotMatch(why, /seen\.json/);
+  assert.match(why, /settings\.conf|seen\.json/);
+  const state = JSON.parse(fs.readFileSync(path.join(q.home, 'runner', 'mail-pins.json'), 'utf8')) as { files: Record<string, { held?: unknown }> };
+  assert.ok(state.files[`scripts:${path.join(q.mail, 'seen.json')}`]?.held, 'the data file is held too');
 });
 
 test("mail pins: the vault's removal vouches once; a later one isn't its own", () => {

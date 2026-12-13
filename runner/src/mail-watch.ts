@@ -241,8 +241,8 @@ export type MailWatchDeps = {
   timeZone?: string;
   // What the commands run and the decisions say, as last vouched for
   // (mail-pins.ts): `scripts` says why the commands mustn't run now,
-  // `decisions` each file's text as pinned, `ownRun` brackets a run.
-  pins?: { scripts(run?: string): string | undefined; decisions(files: string[]): (string | undefined)[]; ownRun(): () => void };
+  // `decisions` each file's text as pinned.
+  pins?: { scripts(run?: string): string | undefined; decisions(files: string[]): (string | undefined)[] };
 };
 
 export type Bell = { stop(): void };
@@ -396,10 +396,7 @@ export class MailWatch {
     try {
       const held = this.d.pins?.scripts(command);
       if (held) throw new Error(held);
-      const ran = this.d.pins?.ownRun();
       bell = this.d.bell ? this.d.bell(command, env, on) : spawnBell(command, env, on, this.d.userHome);
-      // It keeps running: what it compiles as it starts is its own.
-      if (ran) this.d.clock.setTimeout(ran, 60_000);
     } catch (e) {
       bell = { stop() {} };
       this.bellOn = { bell, command, since };
@@ -619,13 +616,7 @@ export class MailWatch {
     const env = { THREADBEAR_MAIL_STATE: path.join(this.d.home, 'runner', 'mail-watch-source.json') };
     const held = this.d.pins?.scripts(command);
     if (held) throw new Error(held);
-    const ran = this.d.pins?.ownRun();
-    let printed: string;
-    try {
-      printed = await this.execCommand(command, env);
-    } finally {
-      ran?.();
-    }
+    const printed = await this.execCommand(command, env);
     // The first check and the run are apart: what changed in between is
     // held now, and this run's answer is not mail to sort.
     const changed = this.d.pins?.scripts(command);
@@ -651,11 +642,9 @@ export class MailWatch {
     if (command !== settings.markCommand?.trim()) return;
     if (!command || !decisions.length || this.gaveUp) return;
     const env = { THREADBEAR_MAIL_STATE: path.join(this.d.home, 'runner', 'mail-watch-source.json') };
-    let ran: (() => void) | undefined;
     try {
       const held = this.d.pins?.scripts(command);
       if (held) throw new Error(held);
-      ran = this.d.pins?.ownRun();
       if (this.d.mark) await this.d.mark(command, decisions, env);
       else await spawnMark(command, decisions, env, this.d.userHome);
       this.markFails = 0;
@@ -664,8 +653,6 @@ export class MailWatch {
       if (this.markFails === 1 || this.markFails % 12 === 0) {
         this.d.log.warn('email watch: markCommand failed', { error: String((e as Error)?.message ?? e).slice(0, 300), fails: this.markFails });
       }
-    } finally {
-      ran?.();
     }
   }
 

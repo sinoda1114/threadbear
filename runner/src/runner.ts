@@ -340,9 +340,9 @@ export type PendingApproval =
   // on the same card (docs/protocol/threads.md, "Queued calls"), by itemId.
   // holdOnly: Full would have let it through only as Mike's own pick was
   // Full, the hold alone asking it.
-  // holdPass: the tool it's for, on a card only outside content's hold asked
-  // (ToolApprovalRequest.outsideHold): Mike's Allow lets that call's own card
-  // through too (runner/outside.ts, holdPass).
+  // holdPass: the exact call it's for, on a card only outside content's hold
+  // asked (ToolApprovalRequest.outsideHold): Mike's Allow lets that call's
+  // own card through too (runner/outside.ts, holdPass).
   | { approvalId: string; kind: 'tool'; main: boolean; title?: string; plan?: string; macOnly?: boolean; itemId?: string; queued?: Set<string>; fullAllows?: boolean; holdOnly?: true; outsideHold?: true; holdPass?: string; resolve: (a: ToolApprovalAnswer) => void }
   | { approvalId: string; kind: 'question'; main: boolean; title?: string; questions: Question[]; resolve: (a: QuestionAnswer) => void }
   // An agent's ask_secret (docs/protocol/threads.md, "Secrets"). The value never
@@ -400,8 +400,8 @@ export type Turn = {
   // endTurnCall before the result arrived (Codex's review, round 3).
   endTurnShells?: Map<string, Set<string>>;
   // Calls Mike allowed on a card outside content's hold put up, by itemId,
-  // with the tool's name, till their results come (runner/outside.ts,
-  // holdPass).
+  // with the exact call's fingerprint, till their results come
+  // (runner/outside.ts, holdPass).
   holdPasses?: Map<string, string>;
   // A message in it was more than the runner carrying an earlier turn on
   // (isCarryOn): new work, from Mike, a schedule, another thread or the

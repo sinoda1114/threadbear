@@ -246,6 +246,10 @@ export const threadFields = {
   // (docs/protocol/needs-you.md, "Wait state"). Since API 99; a string, so a
   // state a newer runner adds doesn't turn the row down.
   waitState: v.optional(v.string()),
+  // The short source whose outside-content hold is on it (email, github),
+  // since API 139: backend checks a runner request against this, so the
+  // asking runner's own say-so can't drop a hold the row knows.
+  outside: v.optional(v.string()),
   // The approval or question the thread is waiting on, if any (step 2).
   pendingApproval: v.optional(
     v.union(

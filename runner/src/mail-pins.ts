@@ -16,9 +16,10 @@
 //   its self-update trusts), or
 // - during a Full access thread's tool call that names the file or its
 //   folder (an edit, a `touch`, a test run there), or
-// - the runner wrote it itself (vouch: the memory vault's global rules), or
-// - it's a compiled copy or a data file changed while the watcher's own
-//   command ran (Python's `__pycache__`).
+// - the runner wrote it itself (vouch: the memory vault's global rules).
+//   Anything else a command writes beside its scripts is held too; a
+//   compiled copy that can't be vouched for is deleted rather than trusted
+//   (Python's `__pycache__`).
 //
 // When a change is made is its ctime, which only the kernel sets, and for a
 // file now reached by another way (a folder renamed and made again, a link
@@ -47,8 +48,6 @@ const MAX_HASHED_BYTES = 32 * 1024 * 1024;
 const MAX_TEXT = 1024 * 1024;
 // A Full access call whose result never came stops counting after this.
 const FULL_CALL_MAX_MS = 60 * 60_000;
-const OWN_RUN_MS = 60_000;
-const CODE_NAME = /\.(?:py|pyw|pyc|pyo|pth|so|dylib|node|js|mjs|cjs|ts|mts|cts|tsx|jsx|sh|bash|zsh|fish|rb|pl|pm|php|lua|swift|ps1|psm1|bat|cmd|applescript|scpt|awk|tcl|exs?|jar|class)$/i;
 
 type Windows = { covers(t: number): boolean };
 
@@ -75,7 +74,7 @@ type Pin = {
 // fingerprinted (never a link, nor a folder pinned only so it isn't made).
 type FileShape = { version: 1; scripts: string[]; decisions: string[]; walk?: string[]; files: Record<string, Pin>; configs?: { scripts?: string; decisions?: string } };
 
-type Seen = { sha: string | null; real?: string; way: Record<string, string>; sig?: string; ctime: number; text?: string; buf?: Buffer };
+type Seen = { sha: string | null; real?: string; way: Record<string, string>; sig?: string; ctime: number; text?: string };
 
 function sha256(b: Buffer | string): string {
   return crypto.createHash('sha256').update(b).digest('hex');
@@ -176,7 +175,7 @@ function look(p: string, prev: Pin | undefined, keepText: boolean): Seen {
       got += n;
     }
     const bytes = buf.subarray(0, got);
-    return { sha: sha256(bytes) + x, real, way, sig: sig2, ctime: fst.ctimeMs, ...(keepText && got <= MAX_TEXT ? { text: bytes.toString('utf8') } : {}), buf: bytes };
+    return { sha: sha256(bytes) + x, real, way, sig: sig2, ctime: fst.ctimeMs, ...(keepText && got <= MAX_TEXT ? { text: bytes.toString('utf8') } : {}) };
   } catch {
     return { sha: 'odd', real, way, sig, ctime: st.ctimeMs };
   } finally {
@@ -295,24 +294,6 @@ function compiledCopyIn(p: string, root: string): boolean {
   }
 }
 
-// A data file: what a command may write beside itself as it runs (a state
-// file). Never something that reads as code by its name, its `#!` or its
-// mode.
-// Only by a name that reads as data, too: a `settings.conf` a shell script
-// sources is code (Codex's fourth review).
-const DATA_NAME = /\.(?:json|jsonl|ndjson|txt|log|(?:db|sqlite3?)(?:-wal|-shm|-journal)?|csv|tsv|state|lock|pid|cache|tmp|xml|eml|mbox|bak)$/i;
-function isData(p: string, buf: Buffer | undefined): boolean {
-  if (CODE_NAME.test(p) || !DATA_NAME.test(p)) return false;
-  if (buf && buf.length >= 2 && buf[0] === 0x23 && buf[1] === 0x21) return false;
-  try {
-    if (fs.statSync(p).mode & 0o111) return false;
-  } catch {
-    // Gone: nothing to run.
-  }
-  return true;
-}
-
-
 // The file references a tool call makes, not every word in its input. A
 // package.json edit whose text has a `"scripts"` object key doesn't name a
 // scripts folder; a shell word or a file argument exactly naming it does.
@@ -427,7 +408,6 @@ export class MailPins {
   private state: FileShape;
   private readonly vouched = new Map<string, Set<string>>();
   private readonly fullCalls = new Map<string, FullCall>();
-  private ownRuns: [number, number | undefined][] = [];
   private namesCache: string[] | undefined;
   private warned = new Set<string>();
   private cutWarned = new Set<string>();
@@ -495,17 +475,6 @@ export class MailPins {
       const pin = p === undefined ? undefined : this.state.files[`decisions:${p}`];
       return pin && pin.sha !== null ? pin.text : undefined;
     });
-  }
-
-  // The watcher's own command runs from now until the function's called
-  // (or a minute, for the doorbell, which keeps running).
-  ownRun(): () => void {
-    const w: [number, number | undefined] = [this.now(), undefined];
-    this.ownRuns = this.ownRuns.filter(([, e]) => e === undefined || e > this.now() - 10 * 60_000);
-    this.ownRuns.push(w);
-    return () => {
-      if (w[1] === undefined) w[1] = this.now();
-    };
   }
 
   // A Full access thread's tool call, as the CLI said it (before it runs),
@@ -617,11 +586,6 @@ export class MailPins {
       for (const n of names) if (c.refs.some((r) => refMatches(r, n))) return true;
     }
     return false;
-  }
-
-  private ownCovers(t: number): boolean {
-    const now = this.now();
-    return this.ownRuns.some(([s, e]) => t >= s - this.slack && t <= Math.min(e ?? now, s + OWN_RUN_MS) + this.slack);
   }
 
   // Looks at each root (a file, or a folder and everything under it) and
@@ -754,16 +718,14 @@ export class MailPins {
         } catch {
           folder = false;
         }
-        // The watcher's own run vouches only for a data file it found in a
-        // folder, never one a command names (a config it sources).
-        // Each covered time vouched for by one call or run, not just the
+        // Each covered time vouched for by one call, not just the
         // latest (a Full access save beside a file new before it: both
         // third reviews). One held is vouched for by a change to the file
         // itself made since (a touch), never its folder's.
         // (Later than its own time when held, not the earliest of the times
         // it was held for: Gemini's fourth review.)
         const each = (f: (x: number) => boolean) => (pin?.held && pin.held.sha === now.sha ? now.sha !== null && now.ctime > (pin.held.own ?? pin.held.at) && f(now.ctime) : covered.every(f));
-        const ok = folder || vouched || !covered.length || each((x) => this.fullCovers(kind, p, root, x)) || (kind === 'scripts' && !cache && !allRoots.has(p) && each((x) => this.ownCovers(x)) && isData(p, now.buf));
+        const ok = folder || vouched || !covered.length || each((x) => this.fullCovers(kind, p, root, x));
         if (ok) {
           if (pin?.held) this.o.log?.info('email watch: a held change is vouched for now', { file: p });
           this.state.files[key] = keep();

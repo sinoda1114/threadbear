@@ -227,8 +227,8 @@ export type ToolApprovalRequest = {
   // a card every mode shows (delete_thread, a raise, a plan).
   fullAllows?: boolean;
   // Asked because outside content holds the thread back (the Claude
-  // adapter's outsideAsks). Mike's Allow on it lets the same call's own
-  // card through when only the hold asked that too (runner/outside.ts,
+  // adapter's outsideAsks). Mike's Allow on it lets the exact same call's
+  // own card through when only the hold asked that too (runner/outside.ts,
   // holdPass).
   outsideHold?: true;
   // Never Auto's card reviewer: what Allow does isn't shown whole here (a

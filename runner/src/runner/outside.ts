@@ -12,6 +12,7 @@
 import type { PendingApproval, Runner, ThreadState } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { PermissionMode, Provider } from '../protocol.ts';
+import crypto from 'node:crypto';
 import type { QueuedSend, ThreadRecord } from '../store.ts';
 import { HELD_MAIL_MAX } from './mail.ts';
 import { lowerMode, raises } from '../access.ts';
@@ -31,6 +32,20 @@ export function heldMode(rec: Pick<ThreadRecord, 'permissionMode' | 'outside'>):
 // so they hold that one back too as they reach its agent.
 export function outsideOf(rec: Pick<ThreadRecord, 'outside'>): { outside?: string } {
   return rec.outside ? { outside: rec.outside.source } : {};
+}
+
+// The exact call an outside-hold card showed, independent of how its
+// arguments happen to be ordered. A threadbear tool's card shows every
+// argument whole (tools.ts, cardDecisive), and an Allow must pass on only
+// the call Mike was shown, never the same tool aimed somewhere else.
+function stableJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableJson);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, stableJson(v)]));
+  return value;
+}
+
+export function holdFingerprint(name: string, input: Record<string, unknown>): string {
+  return crypto.createHash('sha256').update(`${name}\0${JSON.stringify(stableJson(input))}`).digest('hex');
 }
 
 function what(source: string): string {
@@ -176,11 +191,12 @@ export const outsidePart = {
   // thread below Mike's Full: let through on his Allow before, used up once.
   // A thread he keeps below Full still gets the tool's card, as that asks
   // for a raise past his own pick.
-  takeHoldPass(this: Runner, st: ThreadState, name: string): boolean {
+  takeHoldPass(this: Runner, st: ThreadState, name: string, input: Record<string, unknown>): boolean {
     const passes = st.rt.turn?.holdPasses;
     if (!passes || !this.onlyHoldAsks(st.rec)) return false;
-    for (const [itemId, tool] of passes) {
-      if (tool !== name) continue;
+    const fingerprint = holdFingerprint(name, input);
+    for (const [itemId, allowed] of passes) {
+      if (allowed !== fingerprint) continue;
       passes.delete(itemId);
       return true;
     }

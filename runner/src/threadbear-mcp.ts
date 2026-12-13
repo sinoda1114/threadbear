@@ -149,8 +149,8 @@ export const SERVER_NAME = 'threadbear';
 // `noReview`: standing authority (a coordinator), so the user's own card, never Auto's reviewer.
 // fullAllows: asked only because the calling thread is below Full access
 // (every `confirm` below), so Full would have let it through.
-// holdPassable: Mike's Allow on the hold's card for the same call may stand
-// in for it (runner/outside.ts, holdPass): never a card that shows what the
+// holdPassable: Mike's Allow on the hold's card for the exact same call may
+// stand in for it (runner/outside.ts, holdPass): never a card that shows what the
 // hold's card couldn't (a shell check to run as him, a project's brief, a
 // move whose schedules' checks then run elsewhere).
 export type AgentApprovalRequest = { name: string; title: string; input: Record<string, unknown>; review?: string; signal?: AbortSignal; noReview?: true; fullAllows?: true; holdPassable?: true };

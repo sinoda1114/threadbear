@@ -776,8 +776,9 @@ const requestFields = {
   permissionMode: v.optional(v.string()),
   why: v.optional(v.string()),
   // What holds the asking thread back, if outside content does (API 135,
-  // runner/src/runner/outside.ts): said by its runner, and the thread the
-  // main Mac starts for it starts held back too.
+  // runner/src/runner/outside.ts): said by its runner, checked against the
+  // thread's synced hold (API 139), and the thread the main Mac starts for
+  // it starts held back too.
   outside: v.optional(v.string()),
 };
 
@@ -842,7 +843,11 @@ export const fileRequest = mutation({
     const waiting = await ctx.db.query('runnerRequests').withIndex('by_runner_state', (q) => q.eq('runnerId', caller.runnerId).eq('state', 'pending')).take(REQUESTS_KEPT_MAX);
     const pending = waiting.filter((r) => now - r.createdAt < PENDING_LIVE_MS).length;
     if (pending >= REQUESTS_PENDING_MAX) throw new ConvexError({ kind: 'tooMany', message: `A runner key may have at most ${REQUESTS_PENDING_MAX} requests waiting` });
-    const made = await requestMachine.create(ctx, { requestId, runnerId: caller.runnerId, threadId, target, ...request, createdAt: now, state: 'pending' } as never, { type: 'FILE' });
+    // The thread row's hold is the one the backend knows; the runner's own
+    // report can add one (a backend or sync not caught up), never take one away.
+    const synced = typeof t.outside === 'string' && t.outside.trim() ? t.outside.slice(0, 40) : undefined;
+    const checked = synced ? { ...request, outside: synced } : request;
+    const made = await requestMachine.create(ctx, { requestId, runnerId: caller.runnerId, threadId, target, ...checked, createdAt: now, state: 'pending' } as never, { type: 'FILE' });
     if (made.status !== 'done') throw new ConvexError({ kind: 'conflict', message: `the request couldn't be filed: ${made.reasons.join(' ')}` });
     return null;
   },

@@ -18,7 +18,7 @@ import { REMOTE_ALLOW_REFUSED, remoteCardShowsAll } from '../tools.ts';
 import { reviewCard, reviewerLeftIt, reviewerMissedIt, reviewsCards, type CardForReview, type CardVerdict } from './card-review.ts';
 import { cliHears } from '../cli-session.ts';
 import { HELPER_REPORT } from '../coordinator-policy.ts';
-import { heldMode } from './outside.ts';
+import { heldMode, holdFingerprint } from './outside.ts';
 
 export type SecretRequest = { label: string; reason: string; placeholder?: string; timeoutMinutes?: number; toolUseId?: string; signal?: AbortSignal };
 export type SecretAnswer = ({ status: 'saved' } & SecretFiles) | { status: 'declined' | 'expired'; message?: string };
@@ -275,7 +275,7 @@ export const approvalsPart = {
       // be revised, which the phone and other Macs can do.
       if (macOnly && req.name !== 'ExitPlanMode' && this.appCanAllow && !this.appCanAllow()) return resolve(this.refuseNoApp(st, String(body.title)));
       const queued = req.toolUseId && req.queued?.length ? new Set(req.queued.map((c) => c.itemId)) : undefined;
-      this.addApproval(st, { approvalId, kind: 'tool', title: String(body.title), main: Boolean(req.toolUseId), ...(plan ? { plan } : {}), ...(macOnly ? { macOnly } : {}), ...(req.toolUseId ? { itemId: req.toolUseId } : {}), ...(queued ? { queued } : {}), ...(req.fullAllows && !plan ? { fullAllows: true } : {}), ...(req.outsideHold ? { outsideHold: true as const } : {}), ...(req.outsideHold && req.toolUseId ? { holdPass: req.name } : {}), resolve: answer }, body, req.signal);
+      this.addApproval(st, { approvalId, kind: 'tool', title: String(body.title), main: Boolean(req.toolUseId), ...(plan ? { plan } : {}), ...(macOnly ? { macOnly } : {}), ...(req.toolUseId ? { itemId: req.toolUseId } : {}), ...(queued ? { queued } : {}), ...(req.fullAllows && !plan ? { fullAllows: true } : {}), ...(req.outsideHold ? { outsideHold: true as const } : {}), ...(req.outsideHold && req.toolUseId ? { holdPass: holdFingerprint(req.name, req.wholeInput ?? req.input) } : {}), resolve: answer }, body, req.signal);
       if (queued) this.emit(st, { type: 'approval.queued', approvalId, calls: req.queued! }, st.rt.turn?.turnId);
     });
   },
@@ -293,7 +293,7 @@ export const approvalsPart = {
     }
     // Only the hold asked it, and Mike allowed this call on the hold's card
     // a moment ago: one card per call (runner/outside.ts, holdPass).
-    if (req.fullAllows && req.holdPassable && (!this.appCanAllow || this.appCanAllow()) && this.takeHoldPass(st, req.name)) {
+    if (req.fullAllows && req.holdPassable && (!this.appCanAllow || this.appCanAllow()) && this.takeHoldPass(st, req.name, req.input)) {
       this.emit(st, { type: 'system.note', text: `Allowed with your OK on the card before: ${req.title}.` }, st.rt.turn?.turnId);
       return Promise.resolve({ decision: 'allow' });
     }

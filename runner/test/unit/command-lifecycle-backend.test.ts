@@ -213,6 +213,17 @@ test('a runner request keeps what holds the asking thread back, for the main Mac
   assert.equal(await outcome(call(s.ctx, relay.fileRequest, { key: MINI_KEY, requestId: 'req-held3', threadId: 'B', target: 'main', request: { text: 'start one', outside: '' } })), 'badArgs');
 });
 
+test("a runner request takes the asking thread's synced hold over its own say-so", async () => {
+  const s = await setup();
+  await call(s.ctx, sync.upsertThreads, { key: MINI_KEY, threads: [{ ...THREAD_BASICS, threadId: 'B', runnerId: MINI, title: 'T', view: 'inbox', needsYou: false, outside: 'github' }] });
+  // Left out of the request, the synced hold still starts the new thread held back.
+  await call(s.ctx, relay.fileRequest, { key: MINI_KEY, requestId: 'req-sync1', threadId: 'B', target: 'main', request: { text: 'start one' } });
+  assert.equal(s.rows('runnerRequests').find((r) => r.requestId === 'req-sync1')!.outside, 'github');
+  // A different self-report doesn't dilute or rename what the thread row says.
+  await call(s.ctx, relay.fileRequest, { key: MINI_KEY, requestId: 'req-sync2', threadId: 'B', target: 'main', request: { text: 'start one', outside: 'email' } });
+  assert.equal(s.rows('runnerRequests').find((r) => r.requestId === 'req-sync2')!.outside, 'github');
+});
+
 test("a runner request's claim: the same claim asked again is told yes, any other is refused, and a handed-back claim is spent", async () => {
   const s = await setup();
   await call(s.ctx, relay.fileRequest, { key: MINI_KEY, requestId: 'req-00001', threadId: 'B', target: 'main', request: { text: 'start one' } });
