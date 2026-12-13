@@ -193,7 +193,7 @@ type SyncConfig = {
 // holding their HTML can make the whole list more than one call may read.
 export const BACKEND_API_VERSION = 138;
 export const ARTIFACT_LIST_API_VERSION = 137;
-export const ARTIFACT_LIST_PAGE_API_VERSION = 138;
+const ARTIFACT_LIST_PAGE_API_VERSION = 138;
 const HELD_CREATE_API_VERSION = 135;
 // API 131: optional Linear-style metadata (`list`, `priority`, `kind`, `links`) on projectTasks.
 export const PROJECT_TASK_METADATA_API_VERSION = 131;
