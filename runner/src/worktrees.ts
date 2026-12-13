@@ -20,7 +20,7 @@ import type { WorktreePatch } from './patches.ts';
 import { inBackground } from './background.ts';
 import { mainCheckoutOf as linkedMainCheckout } from './patch-trust.ts';
 import { untrustedGit, verifyGitObjects } from './safe-git.ts';
-import { isHeldUnvouched, recordLandedMain } from './main-vouch.ts';
+import { isHeldUnvouched, recordLandedMain, unrecordLandedMain } from './main-vouch.ts';
 import { carryAcross, formatChanges, crossings, mergeAcross, remakeOwn, touchesFormatted, TreeFormatter, type FormatCommit } from './format-replay.ts';
 import { fingerprintFromFiles, folderEntries } from './patch-repos.ts';
 import { EXPOSURE_SLACK_MS, exposure } from './patch-exposure.ts';
@@ -1283,6 +1283,7 @@ async function landPinned(
     if (opts.home) recordLandedMain(opts.home, t.mainCheckout, checked, 'land');
     const merge = await git(t.mainCheckout, ['merge', '--ff-only', checked]);
     if (!merge.ok) {
+      if (opts.home) unrecordLandedMain(opts.home, t.mainCheckout, checked);
       const text = merge.stderr + merge.stdout;
       const files = overwrittenFiles(text);
       if (files.length) {
@@ -1299,6 +1300,7 @@ async function landPinned(
     const logged = await gitOut(t.mainCheckout, ['reflog', '-1', '--format=%H', `refs/heads/${MAIN}`]);
     const onMain = await gitOut(t.mainCheckout, ['symbolic-ref', '-q', 'HEAD']);
     if (after !== checked || logged !== checked || onMain !== `refs/heads/${MAIN}`) {
+      if (opts.home) unrecordLandedMain(opts.home, t.mainCheckout, checked);
       return fail(
         `git merge --ff-only in ${t.mainCheckout} finished, but ${MAIN} is at ${after?.slice(0, 9) ?? 'nothing git can read'} (was ${before.slice(0, 9)}), not the checked ${checked.slice(0, 9)}, and HEAD there is ${onMain || 'detached'}. Nothing landed.`,
         `Something else is working in the main checkout. Look at git status and git reflog there, then run tb land again.`,
@@ -1306,6 +1308,7 @@ async function landPinned(
     }
     const byteMismatch = await verifyMergedWorktreeBytes(t.mainCheckout, runDir, before, checked);
     if (byteMismatch) {
+      if (opts.home) unrecordLandedMain(opts.home, t.mainCheckout, checked);
       // Use --keep rather than --hard so any unrelated tracked edits in
       // mainCheckout that fast-forward preserved are never destroyed (#21).
       await git(t.mainCheckout, ['reset', '-q', '--keep', before]);
@@ -3632,6 +3635,7 @@ async function landLocked(
     if (opts.home) recordLandedMain(opts.home, t.mainCheckout, checked, 'land');
     const merge = await git(t.mainCheckout, ['merge', '--ff-only', checked]);
     if (!merge.ok) {
+      if (opts.home) unrecordLandedMain(opts.home, t.mainCheckout, checked);
       if (!(await back())) err(stuck);
       const text = merge.stderr + merge.stdout;
       const files = overwrittenFiles(text);
@@ -3650,6 +3654,7 @@ async function landLocked(
     const logged = await gitOut(t.mainCheckout, ['reflog', '-1', '--format=%H', `refs/heads/${MAIN}`]);
     const onMain = await gitOut(t.mainCheckout, ['symbolic-ref', '-q', 'HEAD']);
     if (after !== checked || logged !== checked || onMain !== `refs/heads/${MAIN}`) {
+      if (opts.home) unrecordLandedMain(opts.home, t.mainCheckout, checked);
       if (!(await back())) err(stuck);
       return fail(
         `git merge --ff-only in ${t.mainCheckout} finished, but ${MAIN} is at ${after?.slice(0, 9) ?? 'nothing git can read'} (was ${before?.slice(0, 9) ?? '?'}), not the checked ${checked.slice(0, 9)}, and HEAD there is ${onMain || 'detached'}. Nothing landed.`,

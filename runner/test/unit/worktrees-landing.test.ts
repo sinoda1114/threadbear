@@ -682,6 +682,37 @@ test('requestLand refuses untrusted patches without executing them, blocks .thre
   assert.equal(fs.existsSync(marker), false, 'untrusted patch module must never be imported before approval');
 });
 
+test('requestLand approval names dependency install scripts a landing may run', async () => {
+  const { root, main } = makeRepo(PATCH(`{ check: "./check.sh --quick" }`));
+  const trust = new PatchTrust();
+  trust.trustCurrent([path.join(main, '.threadbear/patches/checks.ts')]);
+  const h = makeHarness(undefined, {}, { panelsRoot: root, patchTrust: trust, landRun: async () => ({ ok: true, exitCode: 0, text: 'landed', truncated: false, durationMs: 1 }) });
+  const { thread } = h.runner.create({ text: 'Deps', accountId: 'claude-3', permissionMode: 'auto', cwd: main });
+  await until(() => Boolean(h.runner.get(thread.id).worktree && h.adapter.last), 'worktree + session');
+  h.adapter.last.init();
+  const w = h.runner.get(thread.id).worktree!;
+  commit(w.path, {
+    'runner/package-lock.json': JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'runner' },
+        'node_modules/esbuild': { version: '0.0.0', hasInstallScript: true },
+        'node_modules/nested/node_modules/fsevents': { version: '0.0.0', hasInstallScript: true },
+      },
+    }),
+  }, 'Add install-script dependency');
+  const head = sh(w.path, 'git rev-parse HEAD');
+  const req = h.runner.requestLand(thread.id, { commit: head });
+  await until(() => h.events(thread.id).some((e) => e.type === 'approval.requested'), 'approval card');
+  const card = h.events(thread.id).find((e) => e.type === 'approval.requested') as { approvalId: string; input: Record<string, unknown> };
+  assert.match(String(card.input.installScripts), /runner\/package-lock\.json/);
+  assert.match(String(card.input.installScripts), /esbuild/);
+  assert.match(String(card.input.installScripts), /fsevents/);
+  assert.match(String(card.input.installScripts), /outside the sandbox/);
+  h.runner.respondApproval({ threadId: thread.id, approvalId: card.approvalId, decision: 'deny' });
+  await req;
+});
+
 test('tb land from a Claude Auto thread prepares read-only and lands through the commit-pinned approval card (even if --expect-commit is passed by the caller)', async (t) => {
   const { root, main } = makeRepo(PATCH(`{ check: "true" }`));
   let ranCommand = '';

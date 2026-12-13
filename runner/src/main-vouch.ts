@@ -13,7 +13,9 @@
 //    `mainRefChangedInWindow` / persisted `held` & `lastTrustedAt`):
 //    unsandboxed `tb land` (Full access, Land chip, approved `threads.land`)
 //    and successful `followOrigin` fetches stamp `<home>/runner/landed-main.json`
-//    (inside `<home>`, which Seatbelt and bwrap deny writing). If `main` moves
+//    (inside `<home>`, which Seatbelt and bwrap deny writing). Only the newest
+//    stamp for a repo vouches for its commit, so an old stamp does not make a
+//    roll-back trusted. If `main` moves
 //    to an unstamped commit while a thread below Full access was active,
 //    `RunnerUpdater` records the held commit on disk and pauses before
 //    `syncClone`/`deployBackend`/`deploy` until the owner approves it from a
@@ -60,6 +62,30 @@ export function recordLandedMain(home: string, mainCheckout: string, commit: str
   });
 }
 
+
+// Best-effort undo for the pre-fast-forward stamp when that fast-forward
+// does not happen. Only the newest vouch for the repo can be taken back, so
+// a later legitimate vouch is never rewritten by a failing older landing.
+export function unrecordLandedMain(home: string, mainCheckout: string, commit: string): boolean {
+  if (!home || !mainCheckout || !COMMIT_RE.test(commit)) return false;
+  const repo = repoKeyFor(mainCheckout);
+  const state = readState(home);
+  let newest = -1;
+  for (let i = state.entries.length - 1; i >= 0; i--) {
+    if (state.entries[i].repo === repo) {
+      newest = i;
+      break;
+    }
+  }
+  if (newest < 0 || state.entries[newest].commit !== commit) return false;
+  const entries = [...state.entries.slice(0, newest), ...state.entries.slice(newest + 1)];
+  // The stamp's trusted-at time may never have become a real landing. Drop it
+  // too; provenance windows then fail closed rather than trust a time a
+  // failed fast-forward wrote.
+  const lastTrustedAt = { ...(state.lastTrustedAt ?? {}) };
+  delete lastTrustedAt[repo];
+  return writeState(home, { ...state, entries, lastTrustedAt });
+}
 
 export function isHeldUnvouched(home: string, checkout: string, commit: string): boolean {
   if (!home || !checkout || !COMMIT_RE.test(commit)) return false;

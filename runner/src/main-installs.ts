@@ -18,9 +18,10 @@
 // "is it clean?" rule (Codex and Gemini, Opus, 9 Dec). So it's `npm ci` of
 // main's commit, in a folder in the runner's data dir that no thread can
 // write, from that commit's package.json, lock, .npmrc and tarballs alone,
-// and that node_modules is renamed in. Only a commit a landing, a fetch from
-// GitHub or the owner vouched for (landed-main.json, which the self-update
-// trusts the same way): a thread can write main's HEAD in other repos, and
+// and that node_modules is renamed in. Only the newest commit a landing, a
+// fetch from GitHub or the owner vouched for (landed-main.json, which the
+// self-update trusts the same way): a thread can write main's HEAD in other
+// repos, and
 // .git/objects in this one, so each file is read through its commit's
 // hashes (verifiedGitBlob). Scripts run there, as that commit is trusted. A
 // folder whose own package.json runs install scripts, or has a binding.gyp,
@@ -417,7 +418,7 @@ async function refreshLocked(main: string, dirs: string[], workMs: number, home:
     const name = path.relative(main, dir) || '.';
     const commit = await headOf(main);
     if (!commit || !isMainVouched(home, main, commit)) {
-      console.log(`${name}: the main checkout's node_modules is behind its lock (${why}), but its commit ${commit?.slice(0, 9) ?? '(unreadable)'} isn't one a landing, a fetch or you vouched for, so it's left. tb land vouches for what it lands; tb updates approve for a commit you moved main to.`);
+      console.log(`${name}: the main checkout's node_modules is behind its lock (${why}), but its commit ${commit?.slice(0, 9) ?? '(unreadable)'} isn't the newest one a landing, a fetch or you vouched for, so it's left. tb land vouches for what it lands; tb updates approve vouches again for a commit you moved main to.`);
       ok = false;
       continue;
     }

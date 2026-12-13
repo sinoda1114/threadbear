@@ -9,7 +9,7 @@ import { ErrorCode, RpcError } from '../protocol.ts';
 import type { ThreadRecord } from '../store.ts';
 import { threadBinDir, threadEnv } from '../restart.ts';
 import { cleanUpWorktree, clearBuildCaches, git, mainCheckoutOf, makeWorktree, type MadeWorktree, previewFormatChanges, readPlainFile, realpath, sameSubfolder, stillCheckedOut, worktreeFolderNow, worktreeGone, type WorktreeRecord } from '../worktrees.ts';
-import { untrustedGit } from '../safe-git.ts';
+import { untrustedGit, verifiedGitBlob } from '../safe-git.ts';
 import { isMainVouched } from '../main-vouch.ts';
 import { landRefusal } from '../follow-origin.ts';
 import { atomicWriteFileSync, isDirectory } from '../fsutil.ts';
@@ -27,6 +27,42 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ThreadState } from '../runner.ts';
+
+// npm install inputs a landing touches. `package-lock.json` records which
+// dependencies have install scripts; `.npmrc` changes how npm runs. The
+// approval card names the risk because the post-landing refresh runs outside
+// the agent's sandbox as the owner.
+const NPM_INPUT_RE = /(^|\/)(package-lock\.json|\.npmrc)$/;
+
+async function installScriptRiskForLanding(dir: string, refs: string[], files: string[]): Promise<string | undefined> {
+  const inputs = files.filter((f) => NPM_INPUT_RE.test(f) && !f.split('/').includes('node_modules'));
+  if (!inputs.length) return undefined;
+  const packages = new Set<string>();
+  for (const file of inputs.filter((f) => f.endsWith('package-lock.json'))) {
+    for (const ref of new Set(refs)) {
+      let bytes: Buffer | undefined;
+      try {
+        bytes = await verifiedGitBlob(dir, `${ref}:${file}`, { strict: true });
+      } catch {
+        bytes = undefined;
+      }
+      if (!bytes) continue;
+      try {
+        const lock = JSON.parse(bytes.toString('utf8')) as { packages?: Record<string, { hasInstallScript?: unknown }> };
+        for (const [key, entry] of Object.entries(lock.packages ?? {})) {
+          if (entry?.hasInstallScript !== true) continue;
+          const at = key.lastIndexOf('node_modules/');
+          packages.add((at >= 0 ? key.slice(at + 'node_modules/'.length) : key) || key);
+        }
+      } catch {
+        // A lock that isn't JSON is still an npm input the card names.
+      }
+    }
+  }
+  const named = [...packages].sort();
+  const list = inputs.length > 4 ? `${inputs.slice(0, 4).join(', ')} (+${inputs.length - 4} more)` : inputs.join(', ');
+  return `Landing may refresh node_modules afterward. ${list} affects npm ci, whose dependency install scripts run as you outside the sandbox.${named.length ? ` Install-script packages in the incoming lock: ${named.slice(0, 8).join(', ')}${named.length > 8 ? ` (+${named.length - 8} more)` : ''}.` : ''}`;
+}
 
 export const worktreesPart = {
   // ------------------------------------------------------------ worktrees
@@ -841,6 +877,7 @@ export const worktreesPart = {
         .flatMap((c) => c.split(/\s+/).map((tok) => tok.replace(/^['"]|['"]$/g, '').replace(/^\.\//, '')).filter(Boolean));
       const allRebasedFiles = [...new Set([...changedFiles, ...mainChangedFiles])];
       const modifiedCheckFiles = allRebasedFiles.filter((f) => commandTargets.some((t) => f === t || path.posix.basename(f) === t));
+      const installScripts = await installScriptRiskForLanding(w.path, [params.commit, mainSha], allRebasedFiles);
       const count = Number(countStr) || 0;
       const commits = count > 10 && logLines ? `${logLines}\n… and ${count - 10} more` : (logLines ?? '');
       const filesSummary = changedFiles.length > 15
@@ -861,6 +898,7 @@ export const worktreesPart = {
         ...(params.full ? { full: true } : {}),
         ...(formatDetails?.length ? { formatChanges: formatDetails.join('\n') } : {}),
         ...(modifiedCheckFiles.length ? { warning: `Rebasing onto main (${mainSha.slice(0, 9)}) modifies ${modifiedCheckFiles.join(', ')}, which runs outside the sandbox during landing.` } : {}),
+        ...(installScripts ? { installScripts } : {}),
         note: check
           ? `Runs ${check} on this branch's code (executes branch scripts and tests as you) in an isolated checkout outside the sandbox, then moves main to ${short}.`
           : `Moves main to ${short} outside the sandbox.`,

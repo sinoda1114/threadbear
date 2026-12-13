@@ -7,7 +7,7 @@ import { tmpDir } from '../helpers/tmp.ts';
 import { IS_WINDOWS } from '../../src/platform.ts';
 import { followOrigin } from '../../src/follow-origin.ts';
 import { releaseTreeAt, RunnerUpdater, syncClone } from '../../src/update.ts';
-import { followCheckoutDenies, inProtectedFollowTarget, isMainVouched, recordLandedMain } from '../../src/main-vouch.ts';
+import { followCheckoutDenies, inProtectedFollowTarget, isMainVouched, recordLandedMain, unrecordLandedMain } from '../../src/main-vouch.ts';
 import { Exposure } from '../../src/patch-exposure.ts';
 import { realClock } from '../../src/clock.ts';
 import { nullLogger } from '../../src/log.ts';
@@ -163,6 +163,23 @@ test('syncClone refuses an unexpected .git/commondir file in a main checkout', a
   fs.rmSync(path.join(f.source, '.git', 'commondir'));
 });
 
+test('a failed landing can take back only its own newest vouch', () => {
+  const f = fixture();
+  const home = path.join(f.root, 'home');
+  const first = f.git(f.source, 'rev-parse', 'HEAD');
+  f.advance();
+  const second = f.git(f.source, 'rev-parse', 'HEAD');
+  assert.equal(recordLandedMain(home, f.source, first, 'land'), true);
+  assert.equal(recordLandedMain(home, f.source, second, 'land'), true);
+  assert.equal(isMainVouched(home, f.source, first), false);
+  assert.equal(isMainVouched(home, f.source, second), true);
+  assert.equal(unrecordLandedMain(home, f.source, first), false, 'an older vouch is never rewritten');
+  assert.equal(isMainVouched(home, f.source, second), true);
+  assert.equal(unrecordLandedMain(home, f.source, second), true);
+  assert.equal(isMainVouched(home, f.source, first), true, 'the previous successful vouch is newest again');
+  assert.equal(isMainVouched(home, f.source, second), false);
+});
+
 test('RunnerUpdater pauses self-update on unvouched main moves (persisting across restarts/Windows/pack-refs), blocks landing on top of held main, and resumes once vouched', async () => {
   const f = fixture();
   const home = path.join(f.root, 'home');
@@ -245,4 +262,21 @@ test('RunnerUpdater pauses self-update on unvouched main moves (persisting acros
   assert.equal(code, 0);
   const landedSha = f.git(f.source, 'rev-parse', 'refs/heads/main');
   assert.equal(isMainVouched(home, f.source, landedSha), true);
+
+  // 6. A roll-back to an older vouched commit is not trusted on the strength
+  // of that old vouch. The owner can still choose it explicitly with
+  // tb updates approve, which makes it the newest vouch.
+  const closeRollback = exposure.begin();
+  f.git(f.source, 'reset', '-q', '--hard', movedSha);
+  closeRollback();
+  assert.equal(isMainVouched(home, f.source, movedSha), false);
+  const noticesBeforeRollback = notices.length;
+  const syncsBeforeRollback = syncCalls;
+  const rolledBack = await updater.check();
+  assert.equal(rolledBack?.action, 'nothing');
+  assert.match(rolledBack?.why ?? '', /below Full access/);
+  assert.equal(syncCalls, syncsBeforeRollback, 'an old vouched commit must not resume syncClone');
+  assert.ok(notices.length > noticesBeforeRollback, 'rollback pause must be told');
+  assert.equal(recordLandedMain(home, f.source, movedSha, 'owner'), true);
+  assert.equal(isMainVouched(home, f.source, movedSha), true);
 });

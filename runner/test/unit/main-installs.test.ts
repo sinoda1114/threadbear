@@ -76,6 +76,23 @@ test('a package-lock.json that moved on main leaves no install behind it', { ski
   assert.equal(t.runs().length, 1);
 });
 
+test('only the newest vouched commit gets dependency install scripts', { skip: noInstalls }, async () => {
+  const t = installed();
+  const first = sh(t.main, 'git rev-parse HEAD');
+  t.moveLock();
+  recordLandedMain(process.env.THREADBEAR_HOME!, t.main, sh(t.main, 'git rev-parse HEAD'), 'land');
+  sh(t.main, `git reset --hard ${first}`);
+  write(t.dir, { 'node_modules/.package-lock.json': lock({}) });
+  const said: string[] = [];
+  assert.equal(await t.refresh({ unvouched: true }, said), false);
+  assert.equal(t.runs().length, 0, 'an older vouched commit must not run npm');
+  assert.match(said.join('\n'), /isn't the newest one/);
+  // Rolling back can still be chosen explicitly: the owner's fresh approval is newest.
+  recordLandedMain(process.env.THREADBEAR_HOME!, t.main, first, 'owner');
+  assert.equal(await t.refresh({ unvouched: true }, said), true, said.join('\n'));
+  assert.equal(t.runs().length, 1);
+});
+
 test("npm gets only the commit's files, whatever the checkout has, or git says about it", { skip: noInstalls }, async () => {
   const t = installed();
   t.moveLock();
@@ -126,12 +143,12 @@ test("what can't be built apart from the checkout is left, and said", { skip: no
   }
 });
 
-test("only a commit a landing, a fetch or the owner vouched for: a thread can move main's HEAD in other repos", { skip: noInstalls }, async () => {
+test("only the newest commit a landing, a fetch or the owner vouched for: a thread can move main's HEAD in other repos", { skip: noInstalls }, async () => {
   const t = installed();
   t.moveLock();
   const said: string[] = [];
   assert.equal(await t.refresh({ unvouched: true }, said), false);
-  assert.match(said.join('\n'), /isn't one a landing, a fetch or you vouched for/);
+  assert.match(said.join('\n'), /isn't the newest one a landing, a fetch or you vouched for/);
   assert.deepEqual(t.runs(), []);
   assert.equal(await t.refresh(), true);
   assert.equal(t.runs().length, 1);

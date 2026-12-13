@@ -94,10 +94,23 @@ export function readState(home: string): VouchFile {
   }
 }
 
-// Whether a landing, a fetch or the owner vouched for `commit` on
-// `mainCheckout`'s main.
-export function isMainVouched(home: string, mainCheckout: string, commit: string): boolean {
-  if (!home || !mainCheckout || !COMMIT_RE.test(commit)) return false;
+// The newest commit a landing, a fetch or the owner vouched for on
+// `mainCheckout`'s main, or undefined when none is recorded.
+function latestVouchedMain(home: string, mainCheckout: string): string | undefined {
+  if (!home || !mainCheckout) return undefined;
   const repo = repoKeyFor(mainCheckout);
-  return readState(home).entries.some((e) => e.repo === repo && e.commit === commit);
+  const entries = readState(home).entries;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i].repo === repo) return entries[i].commit;
+  }
+  return undefined;
+}
+
+// Whether `commit` is the newest vouched commit on `mainCheckout`'s main.
+// Older vouched commits don't grandfather a roll-back in: moving main back
+// is a new trust decision (`tb updates approve <commit>`), not something an
+// old approval covers forever.
+export function isMainVouched(home: string, mainCheckout: string, commit: string): boolean {
+  if (!COMMIT_RE.test(commit)) return false;
+  return latestVouchedMain(home, mainCheckout) === commit;
 }
