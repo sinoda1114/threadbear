@@ -157,6 +157,19 @@ export async function replyImagesFrom(ctx: QueryCtx, threadId: string, from: num
   return out;
 }
 
+// Another thread's header names and links that thread. A public page keeps
+// the message and its agent card, but not the sending thread's title or id;
+// the empty header is what the apps' parsers already read as a thread they
+// can't name. Mike's own token reads the row as written.
+function publicMessageText(m: { role: string; origin?: string; text: string }): string {
+  if (m.role !== 'user' || m.origin) return m.text;
+  const lead = '[Sent by the agent in the thread "';
+  const nl = m.text.indexOf('\n');
+  const first = (nl < 0 ? m.text : m.text.slice(0, nl)).trim();
+  if (!first.startsWith(lead) || !first.endsWith(')]')) return m.text;
+  return '[Sent by the agent in the thread "" ()]' + (nl < 0 ? '' : m.text.slice(nl));
+}
+
 export const view = query({
   // beforeSeq: only rows before it, for a page that has scrolled back past
   // its live first page, read once (web/src/share-history.ts).
@@ -215,7 +228,7 @@ export const view = query({
       out.push({
         seq: m.seq,
         role: m.role,
-        text: m.text,
+        text: mike ? m.text : publicMessageText(m),
         ...(m.origin ? { origin: m.origin } : {}),
         ...(m.toolKind ? { toolKind: m.toolKind } : {}),
         ...(m.summary ? { summary: true } : {}),

@@ -51,6 +51,18 @@ test('anyone with the link gets the pictures through the route, not their storag
   assert.deepEqual(await fetchAs(s, 'slug-one', s.id), { storageId: 'pic', mediaType: 'image/png' });
 });
 
+test('a public page hides the sending thread of another agent\'s message; Mike reads it as written', async () => {
+  const s = await setup();
+  const text = '[Sent by the agent in the thread "Secret planning" (abcd1234)]\n\nThe work is done.';
+  await call(s.ctx, sync.appendMessages, { key: OWNER, messages: [{ threadId: 'T', seq: 2, role: 'user', text, at: 'now' }] });
+  const page = await call(s.ctx, share.view, { slug: 'slug-one' });
+  const row = page.messages.find((m: { seq: number }) => m.seq === 2);
+  assert.equal(row.text, '[Sent by the agent in the thread "" ()]\n\nThe work is done.');
+  assert.doesNotMatch(row.text, /Secret planning|abcd1234/);
+  const mikes = await call(s.ctx, share.view, { slug: 'slug-one', token: TOKEN });
+  assert.equal(mikes.messages.find((m: { seq: number }) => m.seq === 2).text, text);
+});
+
 test('stopping sharing stops the picture at once, before the runner drops the pictures, and sharing again brings it back', async () => {
   const s = await setup();
   await s.sharedAs('T', 'slug-one', 'off');

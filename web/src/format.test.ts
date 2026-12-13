@@ -29,3 +29,17 @@ test('sender extracts agent thread title and id for Desktop-style left-aligned c
     kind: 'move',
   });
 });
+
+test('sender can hide another thread\'s title and id on a public page', () => {
+  const m = { role: 'user', text: '[Sent by the agent in the thread "X engagement" (a5be0d95)]\n\nVoice guide is ready.' };
+  assert.deepEqual(sender(m, true), {
+    who: 'From another thread',
+    body: 'Voice guide is ready.',
+    kind: 'agent',
+  });
+  assert.deepEqual(sender({ role: 'user', text: '[Sent by the agent before moving to /tmp]\n\nCarry on.' }, true), {
+    who: 'The agent’s note before moving',
+    body: 'Carry on.',
+    kind: 'move',
+  });
+});

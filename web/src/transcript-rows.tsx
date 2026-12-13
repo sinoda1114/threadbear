@@ -8,7 +8,7 @@ import { foldedMessage } from './folded-message';
 import { FoldedLine } from './folded-line';
 import { scheduleCard, sender } from './format';
 import { pastedOf } from './picture-chips';
-import { go } from './route';
+import { go, threadPath as routeThreadPath } from './route';
 import { ReviewRow } from './review-row';
 import type { LabReviewLedger } from './lab-review';
 import { duration, gapLabel, startsTurn, type Item } from './turns';
@@ -28,8 +28,10 @@ export type TranscriptRowsProps = {
   buttonFor?: (m: PageMessage) => (id: string, title: ReactNode) => ReactNode;
   review?: LabReviewLedger;
   reviewAt?: number;
-  // On public shared links, surface pictures taken during folded work below
-  // the turn's reply, preserve #turn-N anchors, and show quiet per-turn durations.
+  // On public shared links, never name the thread another agent's message
+  // came from; surface pictures taken during folded work below the turn's
+  // reply, preserve #turn-N anchors, and show quiet per-turn durations.
+  hideThreadTitles?: boolean;
   showWorkPictures?: boolean;
   showTurnDurations?: boolean;
   turnAnchors?: boolean;
@@ -57,6 +59,7 @@ export function TranscriptRows({
   buttonFor,
   review,
   reviewAt,
+  hideThreadTitles = false,
   showWorkPictures = false,
   showTurnDurations = false,
   turnAnchors = false,
@@ -74,6 +77,7 @@ export function TranscriptRows({
   const liveFrom = useMemo(() => (busy ? lastTurnStartIndex(items) : items.length), [items, busy]);
   const turnMeta = useMemo(() => mapTurnMeta(items, after), [items, after]);
   const anchors = useMemo(() => (turnAnchors ? mapTurnAnchorIds(items) : new Map<number, string>()), [items, turnAnchors]);
+  const reviewThreadPath = threadPath ?? routeThreadPath;
 
   const renderItem = (item: Item<PageMessage>, index: number, inWorked: boolean): ReactNode => {
     const anchorId = !inWorked ? anchors.get(index) : undefined;
@@ -115,11 +119,11 @@ export function TranscriptRows({
     }
 
     const rowPics = inWorked && showWorkPictures && turnMeta.surfacedSeqs.has(m.seq) ? [] : (after.get(m.seq) ?? []);
-    const folded = m.seq === openingSeq ? undefined : foldedMessage(m);
+    const folded = m.seq === openingSeq ? undefined : foldedMessage(m, hideThreadTitles);
     if (!inWorked && folded && !opened.has(m.seq)) {
       return (
         <Fragment key={m.seq}>
-          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={threadPath ?? ((id) => `/t/${id}`)} /> : null}
+          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={reviewThreadPath} /> : null}
           <div id={anchorId} data-seq={m.seq}>
             <FoldedLine folded={folded} onOpen={() => toggleOpen(m.seq)} fullId={resolveThreadId ?? (() => undefined)} />
           </div>
@@ -134,7 +138,7 @@ export function TranscriptRows({
     if (card) {
       return (
         <Fragment key={m.seq}>
-          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={threadPath ?? ((id) => `/t/${id}`)} /> : null}
+          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={reviewThreadPath} /> : null}
           <div id={anchorId} className="msg msg-card" data-seq={m.seq}>
             {foldBack ? (
               <button type="button" className="msg-card-head fold-back" onClick={foldBack} title="Fold to one line">
@@ -157,7 +161,7 @@ export function TranscriptRows({
 
     // Another thread's agent message or move note: Desktop left-aligned card
     // (never a right-aligned user bubble).
-    const from = sender(m);
+    const from = sender(m, hideThreadTitles);
     if (from) {
       const targetId = from.threadId ? (resolveThreadId?.(from.threadId) ?? from.threadId) : undefined;
       const chip =
@@ -183,7 +187,7 @@ export function TranscriptRows({
         );
       return (
         <Fragment key={m.seq}>
-          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={threadPath ?? ((id) => `/t/${id}`)} /> : null}
+          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={reviewThreadPath} /> : null}
           <div id={anchorId} className="msg msg-card" data-seq={m.seq}>
             {foldBack ? (
               <button type="button" className="msg-card-head fold-back" onClick={foldBack} title="Fold to one line">
@@ -229,7 +233,7 @@ export function TranscriptRows({
       const userOrigin = m.origin && m.origin !== 'user' && m.origin !== 'phone' ? originLabel(m.origin) : undefined;
       return (
         <Fragment key={m.seq}>
-          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={threadPath ?? ((id) => `/t/${id}`)} /> : null}
+          {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={reviewThreadPath} /> : null}
           <div id={anchorId} className="msg user" data-seq={m.seq}>
             {userOrigin ? <div className="origin">{userOrigin}</div> : null}
             {!edited || shownText.trim() ? (
@@ -255,7 +259,7 @@ export function TranscriptRows({
 
     return (
       <Fragment key={m.seq}>
-        {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={threadPath ?? ((id) => `/t/${id}`)} /> : null}
+        {m.seq === reviewAt && review ? <ReviewRow review={review} threadPath={reviewThreadPath} /> : null}
         <div id={anchorId} className="msg assistant" data-seq={m.seq}>
           {m.plan ? (
             <PlanCard m={m} pictures={inText} rows={messages} threadPath={threadPath} button={buttonFor?.(m)} />

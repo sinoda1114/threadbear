@@ -154,6 +154,7 @@ function SharedThread({ slug, token, data, loading, onMore }: { slug: string; to
             pictures={data.images}
             busy={data.running}
             openingSeq={openingSeq}
+            hideThreadTitles
             showWorkPictures
             showTurnDurations
             turnAnchors

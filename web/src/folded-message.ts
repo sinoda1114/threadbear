@@ -10,7 +10,7 @@ import { gfm } from 'micromark-extension-gfm';
 
 export type Folded = { kind: 'schedule'; title: string; gist: string } | { kind: 'agent'; title: string; threadId: string; gist: string };
 
-export function foldedMessage(m: { role: string; origin?: string; text: string }): Folded | undefined {
+export function foldedMessage(m: { role: string; origin?: string; text: string }, hideThreadTitles = false): Folded | undefined {
   if (m.role !== 'user') return undefined;
   const nl = m.text.indexOf('\n');
   const first = (nl < 0 ? m.text : m.text.slice(0, nl)).trim();
@@ -27,6 +27,7 @@ export function foldedMessage(m: { role: string; origin?: string; text: string }
   const inner = first.slice(lead.length, -2);
   const split = inner.lastIndexOf('" (');
   if (split < 0) return undefined;
+  if (hideThreadTitles) return { kind: 'agent', title: 'From another thread', threadId: '', gist: gist(rest) };
   return { kind: 'agent', title: inner.slice(0, split), threadId: inner.slice(split + 3), gist: gist(rest) };
 }
 

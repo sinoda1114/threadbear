@@ -616,8 +616,11 @@ type ThreadShare = {
   (Sharing with specific people, by emailed code, was there on 28 Oct and
   went on 29 Oct; a record that still says `"people"` reads as `"off"`.)
 - Readers see the title, the text of each message, one line per tool
-  call and the thread's pictures. Never the folder, account, model, cost,
-  approvals or a composer, and never tool output.
+  call and the thread's pictures. A message sent by another thread's agent
+  keeps its text but names that thread only as another thread: its title
+  and id are stripped for anyone reading by the public link. Never the
+  folder, account, model, cost, approvals or a composer, and never tool
+  output.
 - Pictures go up only while a thread is shared: a message's attachments,
   what a tool handed back (a screenshot, an image it read or made) and
   pictures the agent wrote into its text as Markdown with a path on the

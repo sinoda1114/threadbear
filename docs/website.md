@@ -179,7 +179,10 @@ read-only and live, served by `share:view` (`convex/share.ts`), the only
 function that takes no phone token. It gives the title, when the thread
 started, the model, the messages (with origin, summary and turn, so the
 page folds each turn as the apps do), the tool lines and the thread's
-pictures, and nothing else; or `gone` for a link that isn't shared.
+pictures, and nothing else; or `gone` for a link that isn't shared. A
+message sent by another thread's agent keeps its text but not that
+thread's title or id, which the public page shows as "From another
+thread". Mike's own token reads the row as written.
 
 Both private threads (`/t/<id>`, `web/src/App.tsx`) and public shared links
 (`/s/<slug>`, `web/src/share.tsx`) draw through the same Desktop-matched

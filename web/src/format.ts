@@ -82,7 +82,7 @@ export type MessageSender = {
   threadId?: string;
 };
 
-export function sender(m: { role: string; origin?: string; text: string }): MessageSender | undefined {
+export function sender(m: { role: string; origin?: string; text: string }, hideThreadTitles = false): MessageSender | undefined {
   if (m.role !== 'user') return undefined;
   const nl = m.text.indexOf('\n');
   const first = (nl < 0 ? m.text : m.text.slice(0, nl)).trim();
@@ -95,6 +95,7 @@ export function sender(m: { role: string; origin?: string; text: string }): Mess
     if (split >= 0) {
       const threadTitle = inner.slice(0, split);
       const threadId = inner.slice(split + 3);
+      if (hideThreadTitles) return { who: 'From another thread', body, kind: 'agent' };
       return { who: threadTitle || 'From another thread', body, kind: 'agent', threadTitle, threadId };
     }
     return { who: 'From another thread', body, kind: 'agent' };

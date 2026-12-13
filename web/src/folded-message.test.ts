@@ -28,3 +28,13 @@ test('schedules and other threads fold to their gist', () => {
   assert.equal(user('[Sent by the agent in the thread "T" (12345678)]\n\nHi.', 'phone'), undefined, 'typed on the phone');
   assert.equal(foldedMessage({ role: 'assistant', origin: 'schedule', text: '[Scheduled: "T", Every hour]\nHi.' }), undefined);
 });
+
+test('a folded agent message can hide the sending thread on a public page', () => {
+  const m = { role: 'user', text: '[Sent by the agent in the thread "Email inbox" (a5be0d95)]\n\nNothing blocks you.' };
+  assert.deepEqual(foldedMessage(m, true), { kind: 'agent', title: 'From another thread', threadId: '', gist: 'Nothing blocks you.' });
+  assert.deepEqual(foldedMessage({ role: 'user', origin: 'schedule', text: '[Scheduled: "Email doorbell", Every hour]\nCheck.' }, true), {
+    kind: 'schedule',
+    title: 'Email doorbell',
+    gist: 'Check.',
+  });
+});
