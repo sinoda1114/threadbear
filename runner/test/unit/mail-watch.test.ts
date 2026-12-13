@@ -1033,7 +1033,7 @@ test('mailWatch: spawnMark passes JSON decisions on stdin with THREADBEAR_MAIL_S
     `import fs from 'node:fs';
 let buf = '';
 for await (const c of process.stdin) buf += c;
-fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ state: process.env.THREADBEAR_MAIL_STATE, body: JSON.parse(buf) }));
+fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ state: process.env.THREADBEAR_MAIL_STATE, body: JSON.parse(buf), env: process.env }));
 `,
   );
   const sample: MailDecision[] = [
@@ -1044,10 +1044,23 @@ fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ state: process.env
       why: 'Human PR review',
     },
   ];
-  await spawnMark(`${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`, sample, { THREADBEAR_MAIL_STATE: '/tmp/state.json' }, dir);
+  const risky = ['PYTHONPATH', 'PYTHONSTARTUP', 'PYTHONHOME', 'BASH_ENV', 'ENV', 'ZDOTDIR', 'NODE_OPTIONS'];
+  const saved = Object.fromEntries([...risky, 'PYTHONNOUSERSITE'].map((k) => [k, process.env[k]]));
+  for (const k of risky) process.env[k] = '/tmp/attacker-controlled';
+  delete process.env.PYTHONNOUSERSITE;
+  try {
+    await spawnMark(`${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`, sample, { THREADBEAR_MAIL_STATE: '/tmp/state.json' }, dir);
+  } finally {
+    for (const k of [...risky, 'PYTHONNOUSERSITE']) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
   const got = JSON.parse(fs.readFileSync(outFile, 'utf8'));
   assert.equal(got.state, '/tmp/state.json');
   assert.deepEqual(got.body, sample);
+  assert.equal(got.env.PYTHONNOUSERSITE, '1');
+  for (const k of risky) assert.equal(got.env[k], undefined, `${k} is not handed to the unsandboxed command`);
 });
 
 // ------------------------------------------------------- the runner's side
@@ -1778,6 +1791,27 @@ test('mailWatch doorbell: paused, without a mail command, or not the main Mac, i
   t.w.stop();
 });
 
+test('mailWatch doorbell: a script held after it started stops it', async () => {
+  const clock = new FakeClock();
+  const { bells, bell } = fakeBells();
+  let held: string | undefined;
+  const pins: MailWatchDeps['pins'] = {
+    scripts: () => held,
+    decisions: (files) => files.map(() => undefined),
+    ownRun: () => () => {},
+  };
+  const t = watcher({ clock, bell, pins, settings: { watchCommand: 'idle-watch' } });
+  t.w.start();
+  clock.advance(60_000);
+  await settle();
+  assert.equal(bells.length, 1);
+  held = "The email watcher's script changed while a thread without Full access was running.";
+  clock.advance(BELL_CHECK_MS);
+  assert.equal(bells[0].stopped, true, 'held after startup stops the resident command');
+  assert.equal(bells.length, 1, 'and it is not started again while held');
+  t.w.stop();
+});
+
 test('mailWatch doorbell: one that ends is started again, later each time it ends early', async () => {
   const clock = new FakeClock();
   const { bells, bell } = fakeBells();
@@ -1935,10 +1969,10 @@ test('mailWatch runner: with the hold off, a turn that read an email passes noth
 // made while a thread below Full access was running.
 // Long enough for a ctime to fall past the tests' slack.
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-function pinned(opts: { decisions?: string } = {}) {
+function pinned(opts: { decisions?: string; folderName?: string } = {}) {
   const home = tmpDir();
   const userHome = tmpDir();
-  const mail = path.join(tmpDir(), 'mail');
+  const mail = path.join(tmpDir(), opts.folderName ?? 'mail');
   fs.mkdirSync(mail);
   const script = path.join(mail, 'fetch.py');
   fs.writeFileSync(script, 'print("[]")\n');
@@ -2004,6 +2038,29 @@ test("mail pins: a Full access thread's call naming the script vouches for a cha
   fs.utimesSync(p.script, new Date(), new Date());
   p.pins.fullResult('t1:touch');
   assert.equal(p.pins.scripts(), undefined);
+});
+
+test("mailWatch: a script changed while its command ran makes that run's output untrusted", async () => {
+  const p = pinned();
+  const command = `/usr/bin/python3 -I ${p.script}`;
+  assert.equal(p.pins.scripts(command), undefined);
+  const close = p.below();
+  const t = watcher({
+    home: p.home,
+    userHome: p.userHome,
+    pins: p.pins,
+    settings: { command },
+    run: async () => {
+      fs.appendFileSync(p.script, '# changed during the run\n');
+      return JSON.stringify([APPLE]);
+    },
+    answers: [sortAnswer([{ id: APPLE.id, wake: [], tell: [] }])],
+  });
+  const out = await t.w.look();
+  close();
+  assert.equal(out?.emails, 0, 'the output is dropped');
+  assert.match(t.state().lastError ?? '', /changed while a thread without Full access/);
+  assert.equal(t.calls.length, 0, 'nothing reaches the model');
 });
 
 test("mail pins: a compiled copy not vouched for goes, so Python compiles the source again; code written as the command runs is held", () => {
@@ -2120,6 +2177,26 @@ test("mail pins: once pinned, a root that turns up or drops out (a .git made, a 
   fs.chmodSync(path.join(q.mail, 'notes'), 0o755);
   assert.match(q.pins.scripts() ?? '', /notes/);
   shut();
+});
+
+test('mail pins: the pinned names a Full access call is matched against are cached until the pins change', () => {
+  const p = pinned();
+  p.pins.scripts();
+  const inner = (p.pins as unknown as { namesFor: (...args: unknown[]) => string[] }).namesFor;
+  let built = 0;
+  (p.pins as unknown as { namesFor: (...args: unknown[]) => string[] }).namesFor = (...args: unknown[]) => {
+    built++;
+    return inner.apply(p.pins, args);
+  };
+  p.pins.fullCall('t1:one', { command: `touch '${p.script}'` });
+  const first = built;
+  assert.ok(first > 0, 'the first call builds the names');
+  p.pins.fullCall('t1:two', { command: `touch '${p.script}'` });
+  assert.equal(built, first, 'the next call does not scan every pin again');
+  fs.appendFileSync(p.script, '# changed with nobody below Full running\n');
+  p.pins.scripts();
+  p.pins.fullCall('t1:three', { command: `touch '${p.script}'` });
+  assert.ok(built > first, 'a changed pin builds them again');
 });
 
 test("mail pins: a Full access thread only reading the file vouches for nothing", () => {
@@ -2252,6 +2329,17 @@ test("mail pins: a held file is vouched for only by its own change in a Full cal
   fs.appendFileSync(p.script, '# Full\n');
   p.pins.fullResult('t1:edit');
   assert.match(p.pins.scripts() ?? '', /json\.py/);
+});
+
+test('mail pins: a Full access call whose text merely contains a pinned name does not vouch for a change', () => {
+  const p = pinned({ folderName: 'scripts' });
+  p.pins.scripts();
+  p.below();
+  const pkg = path.join(p.userHome, 'package.json');
+  p.pins.fullCall('t1:pkg', { file_path: pkg, old_string: '{}', new_string: '{"scripts":{"test":"node test.js"}}' });
+  fs.appendFileSync(p.script, '# side route\n');
+  p.pins.fullResult('t1:pkg');
+  assert.match(p.pins.scripts() ?? '', /fetch\.py/);
 });
 
 test("mail pins: a Full access call naming only the scripts' folder vouches for the script named by itself too", () => {

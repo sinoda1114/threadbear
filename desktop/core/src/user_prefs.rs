@@ -45,9 +45,29 @@ impl FixedPicker {
         remembered: &mut Remembered,
         picks: &mut crate::new_thread::NewThreadPicks,
     ) {
-        self.choices.apply_to_remembered(remembered);
-        picks.pool = self.pool.clone();
-        picks.account = self.account.clone();
+        // Fixed means the model and effort (and the provider they belong to),
+        // never the pool or login they happened to be picked through. Those
+        // are context: a folder's own pool still wins, and a login that's been
+        // removed isn't brought back. `pool` and `account` remain in the
+        // saved shape so older copies load; they are no longer applied.
+        let next_models: HashMap<String, String> = self
+            .choices
+            .models
+            .iter()
+            .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        remembered.last_models = next_models;
+        let next_efforts: HashMap<String, String> = self
+            .choices
+            .efforts
+            .iter()
+            .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        remembered.last_efforts = next_efforts;
+        picks.pool = None;
+        picks.account = None;
         picks.provider = self.provider.clone();
     }
 }
@@ -181,27 +201,35 @@ mod fixed_picker_tests {
     use super::*;
 
     #[test]
-    fn fixed_choice_restores_model_effort_and_pool_without_changing_other_settings() {
+    fn fixed_choice_restores_model_effort_and_provider_without_a_pool_or_login() {
         let mut remembered = Remembered {
-            last_pool: Some("codex".into()),
+            last_pool: Some("claude".into()),
             ..Remembered::default()
         };
-        remembered.set_model("codex", Some("model-a"));
-        remembered.set_effort("codex", Some("high"));
-        let fixed = FixedPicker {
-            choices: LastPickerPrefs::from_remembered(&remembered),
-            pool: Some("codex".into()),
-            account: None,
-            provider: Some("codex".into()),
-        };
-        remembered.last_pool = Some("claude".into());
         remembered.set_model("codex", Some("model-b"));
         remembered.set_effort("codex", Some("low"));
         remembered.last_permission = Some("ask".into());
-        let mut picks = crate::new_thread::NewThreadPicks::default();
+        let fixed = FixedPicker {
+            choices: LastPickerPrefs {
+                pool_id: Some("work".into()),
+                pool_providers: BTreeMap::from([("work".to_owned(), "codex".to_owned())]),
+                models: BTreeMap::from([("codex".to_owned(), "model-a".to_owned())]),
+                efforts: BTreeMap::from([("codex".to_owned(), "high".to_owned())]),
+            },
+            pool: Some("work".into()),
+            account: Some("codex-main".into()),
+            provider: Some("codex".into()),
+        };
+        let mut picks = crate::new_thread::NewThreadPicks {
+            pool: Some("claude".into()),
+            account: Some("claude-main".into()),
+            ..Default::default()
+        };
         fixed.apply(&mut remembered, &mut picks);
-        assert_eq!(remembered.last_pool.as_deref(), Some("codex"));
-        assert_eq!(picks.pool.as_deref(), Some("codex"));
+        assert_eq!(remembered.last_pool.as_deref(), Some("claude"));
+        assert_eq!(picks.pool, None);
+        assert_eq!(picks.account, None);
+        assert_eq!(picks.provider.as_deref(), Some("codex"));
         assert_eq!(
             remembered.last_models.get("codex").map(String::as_str),
             Some("model-a")
@@ -214,7 +242,7 @@ mod fixed_picker_tests {
     }
 
     #[test]
-    fn fixed_login_replaces_a_temporary_pool_and_survives_serialization() {
+    fn a_fixed_login_from_an_older_pref_is_ignored_but_still_serializes() {
         let fixed = FixedPicker {
             account: Some("codex-main".into()),
             provider: Some("codex".into()),
@@ -228,8 +256,9 @@ mod fixed_picker_tests {
             ..Default::default()
         };
         fixed.apply(&mut remembered, &mut picks);
-        assert_eq!(picks.account.as_deref(), Some("codex-main"));
+        assert_eq!(picks.account, None);
         assert_eq!(picks.pool, None);
+        assert_eq!(picks.provider.as_deref(), Some("codex"));
     }
 }
 

@@ -132,6 +132,7 @@ export class LivePagesStore {
   private loading?: Promise<void>;
   private loaded = false;
   private stopped = false;
+  private readonly hostedVersions = new Map<string, number>();
 
   private readonly deps: LivePagesDeps;
 
@@ -203,11 +204,17 @@ export class LivePagesStore {
         };
         if (JSON.stringify(next) !== JSON.stringify(was)) {
           this.hosted.set(source, next);
+          this.hostedVersions.set(source, (this.hostedVersions.get(source) ?? 0) + 1);
           changed = true;
         }
-      } else if (r.url === null && was) {
-        this.hosted.delete(source);
-        changed = true;
+      } else if (r.url === null) {
+        // The removal is newer than any answer a refresh already asked for,
+        // even when this Mac hadn't joined the copy to a file yet.
+        this.hostedVersions.set(source, (this.hostedVersions.get(source) ?? 0) + 1);
+        if (was) {
+          this.hosted.delete(source);
+          changed = true;
+        }
       }
     }
     if (changed) this.changed();
@@ -218,6 +225,7 @@ export class LivePagesStore {
     for (const [key, h] of this.hosted) {
       if (slugOf(h.url) !== slug || h.visibility === visibility) continue;
       this.hosted.set(key, { ...h, visibility });
+      this.hostedVersions.set(key, (this.hostedVersions.get(key) ?? 0) + 1);
       this.changed(false);
       return;
     }
@@ -233,18 +241,37 @@ export class LivePagesStore {
 
   // Reads the backend's rows again. The list is told if they changed.
   refresh(): Promise<void> {
+    const versions = new Map(this.hostedVersions);
     this.loading ??= this.deps
       .hosted()
       .then((rows) => {
         if (!rows || this.stopped) return;
-        const next = new Map<string, HostedPage>();
+        this.loaded = true;
+        const fresh = new Map<string, HostedPage>();
         for (const row of rows) {
           const slug = slugOf(row.url);
           const key = row.source && SOURCE_RE.test(row.source) ? row.source : slug ? `web:${slug}` : undefined;
-          if (key) next.set(key, row);
+          if (key) fresh.set(key, row);
         }
-        const same = this.loaded && next.size === this.hosted.size && [...next].every(([k, v]) => JSON.stringify(this.hosted.get(k)) === JSON.stringify(v));
-        this.loaded = true;
+        // A save, visibility change or removal that landed while this read
+        // was in flight is newer than the read's answer for that page. Keep
+        // those entries as they are; take the answer for every page it did
+        // not touch, so another page's change isn't missed until the next
+        // refresh.
+        const changedWhileReading = (key: string) => (versions.get(key) ?? 0) !== (this.hostedVersions.get(key) ?? 0);
+        const next = new Map<string, HostedPage>();
+        for (const [key, row] of fresh) {
+          if (changedWhileReading(key)) {
+            const own = this.hosted.get(key);
+            if (own) next.set(key, own);
+          } else {
+            next.set(key, row);
+          }
+        }
+        for (const [key, row] of this.hosted) {
+          if (!fresh.has(key) && changedWhileReading(key)) next.set(key, row);
+        }
+        const same = next.size === this.hosted.size && [...next].every(([k, v]) => JSON.stringify(this.hosted.get(k)) === JSON.stringify(v));
         if (same) return;
         this.hosted.clear();
         for (const [k, v] of next) this.hosted.set(k, v);

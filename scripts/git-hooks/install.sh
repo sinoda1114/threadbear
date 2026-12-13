@@ -46,7 +46,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 hooks="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)/hooks"
 
 # The number on a file's marker line, or nothing when its second line isn't one.
-version() { sed -n "2s/^# $2 \([0-9][0-9]*\)\$/\1/p" "$1" 2>/dev/null || true; }
+# A CRLF copy of one of ours is still one of ours: Windows checkouts made
+# those before .gitattributes covered the extensionless hooks (13 Dec 2026).
+version() { sed -n '2p' "$1" 2>/dev/null | tr -d '\r' | sed -n "s/^# $2 \([0-9][0-9]*\)\$/\1/p" || true; }
 
 # install <hook> <what it refuses from here on> <what nothing here stops without it>
 install() {

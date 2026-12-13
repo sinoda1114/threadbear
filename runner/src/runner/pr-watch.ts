@@ -60,7 +60,12 @@ export const prWatchPart = {
       this.prWatchAsking?.delete(key);
       if (!on) delete state[key];
       // One it watched by itself is the user's from here: kept in any repo.
-      else if (state[key]?.thread === threadId) delete state[key].auto;
+      // Its first look as a clicked wand primes again, so words the auto
+      // watch ignored as a stranger's are old talk, not news waiting to send.
+      else if (state[key]?.thread === threadId) {
+        delete state[key].auto;
+        delete state[key].primed;
+      }
       else state[key] = { url: `https://github.com/${ref.owner}/${ref.repo}/pull/${ref.number}`, thread: threadId, since: this.isoNow(), seen: [] };
     }
     this.savePrWatch();
@@ -250,7 +255,7 @@ export const prWatchPart = {
           // The runner's own note, not words Mike typed (as red-watch's are,
           // 8e7292052): stored without an origin, the apps and every look
           // back at a thread counted it as his.
-          if (a.kind === 'send') this.send(a.thread, a.text, [], { origin: 'runner', wakeReason: 'A pull request it watches needs a fix' });
+          if (a.kind === 'send') this.send(a.thread, a.text, [], { origin: 'runner', wakeReason: 'A pull request it watches needs a fix', outside: 'github' });
           else this.update({ threadId: a.thread, snoozedUntil: new Date(this.clock.now() + 86_400_000).toISOString() });
           for (const k of keys) if (state[k]) Object.assign(state[k], a.done, { error: undefined });
         } catch (e) {

@@ -15,7 +15,7 @@
     "test": "node ./test/helpers/run-test-files.mjs --import=./test/helpers/clean-env.ts --test-reporter=spec --test-timeout=300000 --test-force-exit \"test/unit/**/*.test.ts\"",
     "test:deploy": "bash test/deploy/run.sh",
     "test:e2e": "node --test --test-reporter=spec --test-concurrency=1 --test-timeout=600000 \"test/e2e/**/*.test.ts\"",
-    "test:oracles": "vitest run --config vitest.oracle.config.ts",
+    "test:oracles": "oracle-gaps --package . --source src/pools.ts --config vitest.oracle.config.ts --seed 20261208",
     "typecheck": "tsc --noEmit -p .",
     "context-budget": "UPDATE_CONTEXT_BUDGET=1 node --test test/unit/context-budget.test.ts",
     "experiment-docs": "UPDATE_EXPERIMENT_DOCS=1 node --test test/unit/experiment-docs.test.ts",

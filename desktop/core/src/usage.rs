@@ -428,7 +428,7 @@ pub fn when<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
         (Some(d), Some(n)) if (n.date_naive() - d.date_naive()).num_days().abs() < 7 => {
             format!("{} {}", day_name(&d, &n), clock(&d))
         }
-        (Some(d), _) => format!("{} {} {}", d.day(), MONTHS[d.month0() as usize], clock(&d)),
+        (Some(d), _) => format!("{} {}", date_words(at, zone), clock(&d)),
         _ => String::new(),
     }
 }
@@ -2050,7 +2050,7 @@ impl Chart {
             Range::Week => day_label(slot, now, zone),
             Range::Month if same_day(slot, now, zone) => crate::l10n::tr("Today").into_owned(),
             Range::Month => format!("{} {}", weekday(slot, zone), date_words(slot, zone)),
-            Range::Quarter => format!("Week from {}", date_words(slot, zone)),
+            Range::Quarter => crate::l10n::trf("Week from {0}", &[date_words(slot, zone)]),
         }
     }
 }
@@ -2058,7 +2058,11 @@ impl Chart {
 /// "24 Nov".
 pub fn date_words<Tz: TimeZone>(at: i64, zone: &Tz) -> String {
     local(at, zone).map_or_else(String::new, |d| {
-        format!("{} {}", d.day(), MONTHS[d.month0() as usize])
+        if crate::l10n::lang() == crate::l10n::Lang::Ja {
+            format!("{}月{}日", d.month0() + 1, d.day())
+        } else {
+            format!("{} {}", d.day(), MONTHS[d.month0() as usize])
+        }
     })
 }
 
@@ -3279,7 +3283,7 @@ fn login_row<Tz: TimeZone>(
         .flatten();
     let (mut headline, headline_tip) = headline(status, &meters);
     if let Some(read_at) = old_reading {
-        let words = format!("Numbers from {}", when(read_at, now, zone));
+        let words = crate::l10n::trf("Numbers from {0}", &[when(read_at, now, zone)]);
         headline = Some(match headline {
             Some(v) => {
                 let tone = v.tone;

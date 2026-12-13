@@ -636,4 +636,9 @@
 //    and the hash of its file's path, for the runner's Live pages list
 //    (artifacts.list). A backend before it has no such function, so a
 //    runner lists only the pages it has seen opened itself.
-export const API_VERSION = 137;
+// 138: sync:artifactsList takes optional `cursor` and `numItems` and pages
+//    through the hosted pages (`{ page, cursor, done }`), since old rows
+//    holding their HTML can make the whole list more than one call may
+//    read. Without `cursor` the answer stays the old bounded array, for a
+//    runner from before 138.
+export const API_VERSION = 138;

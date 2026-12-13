@@ -308,7 +308,6 @@ export async function storeIcon(src: string, dir: string, projectId: string, has
   } finally {
     await fs.promises.rm(copy, { force: true });
   }
-  removeIcons(dir, projectId, path.basename(ref.path));
   return ref;
 }
 

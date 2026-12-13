@@ -230,6 +230,42 @@ test("Alex's and agents' choices stay until set back to automatic, following the
   s.librarian.stop();
 });
 
+test("a chosen icon changed while the librarian follows an older one is never deleted by the stale follow", skipOnWindows(NO_RESIZE), async () => {
+  const s = setup();
+  const app = folder(s.root, 'racy', { 'src/index.ts': '' });
+  const original = path.join(s.root, 'original.png');
+  fs.writeFileSync(original, png(64, 64));
+  const p = s.projects.create({ title: 'Racy', folders: [app], by: 'mike' });
+  await s.projects.chooseIcon(p.id, { path: original }, 'mike');
+  type Rec = NonNullable<ReturnType<Projects['record']>>;
+  const rec = s.projects.record(p.id)!;
+  const oldCopy = rec.icon!.image!.path;
+
+  // The file the record pointed at changes, so the librarian starts copying
+  // it again. Before that copy finishes, the record is Mike's newer choice.
+  fs.writeFileSync(original, png(96, 96, [20, 160, 60]));
+  const follow = (s.librarian as unknown as { followChosenIcon(rec: Rec): Promise<void> }).followChosenIcon.bind(s.librarian);
+  const following = follow(rec);
+  const chosenCopy = path.join(s.projects.iconDir, `${p.id}-chosen.png`);
+  fs.writeFileSync(chosenCopy, png(8, 8));
+  const chosenSource = path.join(s.root, 'chosen.png');
+  fs.writeFileSync(chosenSource, png(8, 8));
+  const putIcon = (s.projects as unknown as { putIcon(rec: Rec, icon: Rec['icon']): unknown }).putIcon.bind(s.projects);
+  putIcon(s.projects.record(p.id)!, {
+    image: { path: chosenCopy, mediaType: 'image/png', width: 8, height: 8 },
+    from: chosenSource,
+    hash: 'chosen',
+    by: 'mike',
+    updatedAt: new Date().toISOString(),
+  });
+  await following;
+
+  assert.equal(s.projects.record(p.id)!.icon!.image!.path, chosenCopy);
+  assert.equal(fs.existsSync(chosenCopy), true, 'the newer choice survives');
+  assert.deepEqual(fs.readdirSync(s.projects.iconDir).sort(), [path.basename(oldCopy), path.basename(chosenCopy)].sort(), "the stale follow's own copy goes instead");
+  s.librarian.stop();
+});
+
 test('the phone gets a PNG as it is, and an SVG copy from before is not sent', async () => {
   const dir = tmpDir();
   const pngPath = path.join(dir, 'p1-aaa.png');
@@ -285,6 +321,18 @@ test('ImageMagick is only ever handed a picture, with its decoder named', () => 
   assert.equal(pictureKind(Buffer.from('\0\0\0\x18ftypheic', 'latin1')), 'heic');
   assert.equal(pictureKind(Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'latin1')), 'webp');
   assert.equal(pictureKind(Buffer.from('<?xml', 'latin1')), undefined);
+});
+
+test('storing a new icon leaves the project\'s older copies in place for the caller to retire after it commits', async () => {
+  const dir = tmpDir();
+  const icons = path.join(dir, 'icons');
+  fs.mkdirSync(icons, { recursive: true });
+  const oldCopy = path.join(icons, 'p1-old.png');
+  fs.writeFileSync(oldCopy, png(8, 8));
+  const src = path.join(dir, 'icon.png');
+  fs.writeFileSync(src, png(16, 16));
+  await storeIcon(src, icons, 'p1', 'new');
+  assert.equal(fs.existsSync(oldCopy), true, 'a copy committed meanwhile is never deleted before the new one is taken');
 });
 
 test("storing an icon that isn't a picture by its bytes is refused, not copied or converted", async () => {

@@ -58,6 +58,7 @@ import {
   runArtifactDataHttp,
   watchArtifactTables,
   artifactListItem,
+  artifactListPage,
   listArtifacts,
 } from './artifacts';
 
@@ -184,11 +185,11 @@ export const artifactAccessRequests = query({
 // visibility and path hash, read by the owner's runner when it starts or
 // the list is refreshed. Not the pages themselves.
 export const artifactsList = query({
-  args: { key: v.string() },
-  returns: v.array(artifactListItem),
-  handler: async (ctx, { key }) => {
+  args: { key: v.string(), cursor: v.optional(v.union(v.string(), v.null())), numItems: v.optional(v.number()) },
+  returns: v.union(v.array(artifactListItem), artifactListPage),
+  handler: async (ctx, { key, cursor, numItems }) => {
     await runnerAuth(ctx, key, 'artifactsList');
-    return listArtifacts(ctx);
+    return listArtifacts(ctx, cursor, numItems);
   },
 });
 

@@ -312,7 +312,113 @@ function isData(p: string, buf: Buffer | undefined): boolean {
   return true;
 }
 
-type FullCall = { start: number; end?: number; text: string };
+
+// The file references a tool call makes, not every word in its input. A
+// package.json edit whose text has a `"scripts"` object key doesn't name a
+// scripts folder; a shell word or a file argument exactly naming it does.
+const PATH_KEY = /path|file|dest|target|document|searchdirectory|^to$|^from$/i;
+const TEXT_KEY = /^(?:target|replacement|code)?content$|^instruction$|^description$/i;
+const PATCH_KEY = /^(?:patch|diff)(?:_?text)?$/i;
+const PATCH_HEADER = /^(?:\*\*\* (?:Add|Update|Delete) File: |\*\*\* Move to: |\+\+\+ |--- |Index: |(?:rename|copy) (?:from|to) |diff --git )(.+)$/gm;
+
+function patchRefs(text: string, out: Set<string>): void {
+  for (const m of text.matchAll(PATCH_HEADER)) {
+    const line = m[1].trim();
+    const names = m[0].startsWith('diff --git ') ? line.split(/ (?=["]?b\/)/) : [line];
+    for (const name of names) {
+      const p = name.trim().replace(/^"(.*)"$/, '$1').replace(/^[ab]\//, '').split('\t')[0].replace(/^"(.*)"$/, '$1');
+      if (p && p !== '/dev/null') out.add(p);
+    }
+  }
+}
+
+// Shell words, with quoting and the usual word breaks. This is deliberately
+// small: what it can't read it leaves out, so a complicated call fails to
+// vouch rather than inheriting a word from its text.
+function shellRefs(command: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: string | undefined;
+  let escaped = false;
+  const flush = () => {
+    if (cur) out.push(cur);
+    cur = '';
+  };
+  for (const ch of command) {
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = undefined;
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch) || ';|&<>()'.includes(ch)) {
+      flush();
+      continue;
+    }
+    cur += ch;
+  }
+  flush();
+  return out;
+}
+
+function callRefsInto(v: unknown, key: string, out: Set<string>, depth: number): void {
+  if (depth > 8 || out.size >= 1000) return;
+  if (typeof v === 'string') {
+    if (!v || v.length > 200_000) return;
+    if (key.toLowerCase() === 'command') {
+      for (const word of shellRefs(v)) out.add(word);
+      return;
+    }
+    if (PATH_KEY.test(key) && !TEXT_KEY.test(key)) out.add(v);
+    if (PATCH_KEY.test(key)) patchRefs(v, out);
+    return;
+  }
+  if (Array.isArray(v)) {
+    for (const x of v) callRefsInto(x, key, out, depth + 1);
+    return;
+  }
+  if (v && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) callRefsInto(x, k, out, depth + 1);
+  }
+}
+
+function callRefs(input: unknown): string[] {
+  const out = new Set<string>();
+  if (typeof input === 'string') for (const word of shellRefs(input)) out.add(word);
+  else callRefsInto(input, '', out, 0);
+  return [...out].map((r) => r.slice(0, 4096));
+}
+
+// Whether a reference is exactly a pinned name, or names it as the end of a
+// path. Never a substring inside another word (`package.json`'s `"scripts"`,
+// `/tmp/scripts2`).
+function refMatches(ref: string, name: string): boolean {
+  const one = (x: string) => {
+    const q = x.replace(/\\+/g, '/').replace(/\/+$/, '').toLowerCase();
+    return q === name || q.endsWith(`/${name}`);
+  };
+  if (one(ref)) return true;
+  const eq = ref.lastIndexOf('=');
+  return eq >= 0 && one(ref.slice(eq + 1));
+}
+
+function refsName(refs: string[], names: string[]): boolean {
+  return refs.some((r) => names.some((n) => refMatches(r, n)));
+}
+
+type FullCall = { start: number; end?: number; refs: string[] };
 
 export class MailPins {
   private readonly file: string;
@@ -322,6 +428,7 @@ export class MailPins {
   private readonly vouched = new Map<string, Set<string>>();
   private readonly fullCalls = new Map<string, FullCall>();
   private ownRuns: [number, number | undefined][] = [];
+  private namesCache: string[] | undefined;
   private warned = new Set<string>();
   private cutWarned = new Set<string>();
 
@@ -408,19 +515,11 @@ export class MailPins {
   fullCall(id: string, input: unknown, kind?: string): void {
     // Reading or searching changes nothing.
     if (kind === 'read' || kind === 'search' || kind === 'web' || kind === 'todo' || kind === 'image') return;
-    let text: string;
-    try {
-      text = (typeof input === 'string' ? input : JSON.stringify(input) ?? '').slice(0, 200_000).toLowerCase();
-    } catch {
-      return;
-    }
-    // Names are written with `/` (`tb/mail`); on Windows a call says
-    // `tb\mail`, doubled once JSON-quoted.
-    if (path.sep === '\\') text = text.replace(/\\+/g, '/');
-    if (!this.names().some((n) => text.includes(n))) return;
+    const refs = callRefs(input).map((r) => (path.sep === '\\' ? r.replace(/\\+/g, '/') : r));
+    if (!refs.length || !refsName(refs, this.names())) return;
     const now = this.now();
     for (const [k, c] of this.fullCalls) if ((c.end ?? c.start) < now - FULL_CALL_MAX_MS) this.fullCalls.delete(k);
-    this.fullCalls.set(id, { start: now, text });
+    this.fullCalls.set(id, { start: now, refs });
   }
 
   fullResult(id: string): void {
@@ -496,6 +595,7 @@ export class MailPins {
   }
 
   private names(): string[] {
+    if (this.namesCache) return this.namesCache;
     const out = new Set<string>();
     for (const key of Object.keys(this.state.files)) {
       const kind = key.slice(0, key.indexOf(':')) as 'scripts' | 'decisions';
@@ -503,7 +603,8 @@ export class MailPins {
       const root = this.state[kind].find((r) => p === r || p.startsWith(r + path.sep)) ?? p;
       for (const n of this.namesFor(kind, p, root)) out.add(n);
     }
-    return [...out];
+    this.namesCache = [...out];
+    return this.namesCache;
   }
 
   private fullCovers(kind: 'scripts' | 'decisions', p: string, root: string, t: number): boolean {
@@ -513,7 +614,7 @@ export class MailPins {
       // One whose result never came counts for an hour at most.
       const end = Math.min(c.end ?? now, c.start + FULL_CALL_MAX_MS);
       if (t < c.start - this.slack || t > end + this.slack) continue;
-      for (const n of names) if (c.text.includes(n)) return true;
+      for (const n of names) if (c.refs.some((r) => refMatches(r, n))) return true;
     }
     return false;
   }
@@ -694,7 +795,10 @@ export class MailPins {
         }
       }
     }
-    if (dirty) this.save();
+    if (dirty) {
+      this.namesCache = undefined;
+      this.save();
+    }
     return held;
   }
 
@@ -720,6 +824,7 @@ export class MailPins {
       files: raw.files,
       ...(raw.configs && typeof raw.configs === 'object' ? { configs: raw.configs } : {}),
     };
+    this.namesCache = undefined;
   }
 
   private save(): void {

@@ -189,8 +189,11 @@ type SyncConfig = {
 // API 136: a `create` command can say an agent's thread asked for it (`by:
 // "agent"`, `starter`). relay.ts AGENT_CREATE_API.
 // API 137: sync:artifactsList, every hosted page for the Live pages list.
-export const BACKEND_API_VERSION = 137;
+// API 138: it takes an optional cursor and pages through them, since rows
+// holding their HTML can make the whole list more than one call may read.
+export const BACKEND_API_VERSION = 138;
 export const ARTIFACT_LIST_API_VERSION = 137;
+export const ARTIFACT_LIST_PAGE_API_VERSION = 138;
 const HELD_CREATE_API_VERSION = 135;
 // API 131: optional Linear-style metadata (`list`, `priority`, `kind`, `links`) on projectTasks.
 export const PROJECT_TASK_METADATA_API_VERSION = 131;
@@ -2660,8 +2663,28 @@ export class ConvexSync {
     const key = this.deps.key;
     if (this.off || !key || !this.ownerKey()) return undefined;
     if (!this.backendHeard || (this.backendApiVersion ?? 0) < ARTIFACT_LIST_API_VERSION) return undefined;
-    const rows = (await this.backend('query', 'sync:artifactsList', { key })) as HostedPage[];
-    return rows.map((row) => ({ ...row, url: this.rewriteArtifactUrl(row.url) ?? row.url }));
+    const rewrite = (rows: HostedPage[]) => rows.map((row) => ({ ...row, url: this.rewriteArtifactUrl(row.url) ?? row.url }));
+    if ((this.backendApiVersion ?? 0) < ARTIFACT_LIST_PAGE_API_VERSION) {
+      const rows = (await this.backend('query', 'sync:artifactsList', { key })) as HostedPage[];
+      return rewrite(rows);
+    }
+    // API 138: read the whole list a page at a time. Rows from before file
+    // storage carry their page itself, so one unbounded read can be more
+    // than Convex answers.
+    const rows: HostedPage[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const got = (await this.backend('query', 'sync:artifactsList', { key, cursor, numItems: 200 })) as HostedPage[] | { page: HostedPage[]; cursor: string; done: boolean };
+      if (Array.isArray(got)) {
+        rows.push(...got);
+        break;
+      }
+      rows.push(...got.page);
+      if (got.done) break;
+      if (got.cursor === cursor) throw new Error('The hosted pages list cursor did not move.');
+      cursor = got.cursor;
+    }
+    return rewrite(rows);
   }
 
   // A hosted page's own tables, for its owner's Data view in the app

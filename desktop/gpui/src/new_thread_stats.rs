@@ -1201,7 +1201,10 @@ impl Threadbear {
         let local = Local;
         let snapshot = rules::compute_snapshot(
             self.threads.values().map(|t| &**t),
-            self.usage.stats.as_ref(),
+            self.usage
+                .new_thread_stats
+                .as_ref()
+                .or(self.usage.stats.as_ref()),
             &logins,
             &prefs,
             calendar_weeks,

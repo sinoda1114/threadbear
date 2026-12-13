@@ -24,6 +24,7 @@
   "Token Stats hasn't updated since {0}": "Token Stats が{0}から更新されていません",
   "Usage from Token Stats at {0}": "Token Stats の{0}時点の数値",
   "Numbers from {0}": "{0}時点の数値",
+  "Week from {0}": "{0}からの週",
   "Sign-in has ended": "サインインが切れています",
   "Sign-in ends {0}": "サインインは{0}に切れます",
   "Token has ended": "トークンが切れています",

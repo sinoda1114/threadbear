@@ -110,7 +110,7 @@ import {
 } from '../../src/pools.ts';
 
 // Independent contract constants (never imported at runtime from production).
-const MODEL_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'cursor', 'opencode', 'grok', 'antigravity'];
+const MODEL_PROVIDERS: readonly Provider[] = ['claude', 'codex', 'cursor', 'opencode', 'grok', 'antigravity', 'devin'];
 const MODEL_PROVIDER_NAMES: Record<Provider, string> = {
   claude: 'Claude',
   codex: 'Codex',
@@ -120,7 +120,7 @@ const MODEL_PROVIDER_NAMES: Record<Provider, string> = {
   antigravity: 'Gemini',
   devin: 'Devin',
 };
-const MODEL_ACP_ACCOUNT_IDS: readonly string[] = ['cursor-main', 'opencode-main', 'grok-main', 'antigravity-main'];
+const MODEL_ACP_ACCOUNT_IDS: readonly string[] = ['cursor-main', 'opencode-main', 'grok-main', 'antigravity-main', 'devin-main'];
 const MODEL_MIN_ROOM_PERCENT = 1;
 const MODEL_UNKNOWN_WAIT_MS = 30 * 60_000;
 const MODEL_WAIT_SLACK_MS = 60_000;
@@ -135,7 +135,7 @@ function observationOf(observations: ReadonlyArray<Observation>, checkpoint: str
 }
 
 function modelBackupDefault(provider: Provider): boolean {
-  return provider === 'grok' || provider === 'opencode';
+  return provider === 'grok' || provider === 'opencode' || provider === 'devin';
 }
 
 function modelIsBackup(pool: Pool, account: Account): boolean {
@@ -4099,7 +4099,19 @@ oracleProperty({
   check: (plan, observations, expected): Verdict => {
     const err = observationOf(observations, 'error');
     if (err) return violation('error', `unexpected error: ${String(err.value)}`, 'pool-list validity');
+    const defaultValid = observationOf(observations, 'defaultPoolsValid')?.value as ExpectedValidation | undefined;
+    // The law is independent of the model's own pool construction: whatever
+    // the expected list is, validating the built-in list must succeed, with
+    // every id unique. Comparing only with modelValidatePools(defaults) would
+    // let the model and production repeat the same duplicate-id mistake.
+    const defaultValidity =
+      !defaultValid || 'error' in defaultValid
+        ? violation('defaultPoolsValid', `defaultPools did not validate: ${JSON.stringify(defaultValid)}`, 'pool-list validity')
+        : new Set(defaultValid.pools.map((p) => p.id)).size !== defaultValid.pools.length
+          ? violation('defaultPoolsValid', `defaultPools validated with duplicate ids: ${JSON.stringify(defaultValid)}`, 'pool-list validity')
+          : undefined;
     return (
+      defaultValidity ??
       differs('defaultPools', 'pool-list validity', observationOf(observations, 'defaultPools')?.value, expected.defaultPools) ??
       differs('defaultPoolsValid', 'pool-list validity', observationOf(observations, 'defaultPoolsValid')?.value, expected.defaultPoolsValid) ??
       differs('readPools', 'pool-list validity', observationOf(observations, 'readPools')?.value, expected.readPools) ??

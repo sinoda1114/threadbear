@@ -186,3 +186,34 @@ test('check-suppressions: the script, against where a branch left main, with ESL
   assert.equal(mangled.status, 1);
   assert.match(mangled.stdout, /isn't what ESLint writes: "a\.js" "no-var" should be \{ "count"/);
 });
+
+// A file whose name starts with a dash is linted as a file, not read as an
+// ESLint flag: the file list goes after `--`. Without it ESLint exits with
+// "Invalid option" and the count of a real problem can't be checked at all.
+test('check-suppressions: a file named with a leading dash is linted, not taken as a flag', { skip: !eslintHere && "the root's packages aren't installed here" }, () => {
+  const dir = fs.realpathSync(tmpDir('check-suppressions-dash-'));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8', stdio: 'pipe' });
+  const write = (name: string, body: string) => fs.writeFileSync(path.join(dir, name), body);
+  const run = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, '--root', dir, ...args], { env, encoding: 'utf8' });
+
+  write('eslint.config.mjs', "export default [{ files: ['**/*.js'], rules: { 'no-var': 'error' } }];\n");
+  write('-dash.js', 'var one = 1;\nexport default one;\n');
+  write('eslint-suppressions.json', text({ '-dash.js': { 'no-var': 1 } }));
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  git('checkout', '-qb', 'thread/x');
+
+  // One more problem in the dash file, counted right: passes.
+  write('-dash.js', 'var one = 1;\nvar two = 2;\nexport default one + two;\n');
+  write('eslint-suppressions.json', text({ '-dash.js': { 'no-var': 2 } }));
+  const right = run();
+  assert.equal(right.status, 0, right.stdout + right.stderr);
+  assert.match(right.stdout, /1 raised count matches what ESLint finds/);
+  // Counted short, it says what ESLint really finds in it.
+  write('eslint-suppressions.json', text({ '-dash.js': { 'no-var': 3 } }));
+  const short = run();
+  assert.equal(short.status, 1, short.stdout + short.stderr);
+  assert.match(short.stdout, /-dash\.js {2}no-var: 3 written \(was 1\), ESLint finds 2/);
+});

@@ -11,7 +11,7 @@ import {
   validateTableSpecs,
   type ArtifactTableSpec,
 } from '../runner/src/artifact-tables';
-import { checkPhoneToken, sha256 } from './lib';
+import { checkPhoneToken, pageLimit, sha256 } from './lib';
 import { artifactAccessRequest } from './machines';
 import { utf8Bytes } from './runnerAccess';
 
@@ -121,17 +121,33 @@ export const artifactListItem = v.object({
   updatedAt: v.optional(v.number()),
 });
 
-export async function listArtifacts(ctx: QueryCtx): Promise<(typeof artifactListItem.type)[]> {
-  const rows = await ctx.db.query('artifacts').order('desc').take(ARTIFACT_LIST_MAX);
-  return rows.map((row) => ({
-    url: artifactUrl(row.slug),
-    title: row.title,
-    visibility: row.visibility ?? 'public',
-    hasTables: Boolean(row.hasTables),
-    ...(row.source !== undefined ? { source: row.source } : {}),
-    ...(row.bytes !== undefined ? { bytes: row.bytes } : {}),
-    ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
-  }));
+export const artifactListPage = v.object({ page: v.array(artifactListItem), cursor: v.string(), done: v.boolean() });
+
+const ARTIFACT_LIST_PAGE = 200;
+const ARTIFACT_LIST_PAGE_BYTES = 4 * 1024 * 1024;
+export async function listArtifacts(ctx: QueryCtx, cursor?: string | null, numItems?: number): Promise<(typeof artifactListItem.type)[] | (typeof artifactListPage.type)> {
+  const list = (rows: { slug: string; title: string; visibility?: ArtifactVisibility; hasTables?: boolean; source?: string; bytes?: number; updatedAt?: number }[]) =>
+    rows.map((row) => ({
+      url: artifactUrl(row.slug),
+      title: row.title,
+      visibility: row.visibility ?? 'public',
+      hasTables: Boolean(row.hasTables),
+      ...(row.source !== undefined ? { source: row.source } : {}),
+      ...(row.bytes !== undefined ? { bytes: row.bytes } : {}),
+      ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
+    }));
+  // From API 138 it goes a page at a time, as rows from before file
+  // storage carry their whole page and a deployment's whole list can be
+  // more than one call may read. Without a cursor the answer is the old
+  // bounded array, for a runner from before 138.
+  if (cursor !== undefined) {
+    const got = await ctx.db
+      .query('artifacts')
+      .order('desc')
+      .paginate({ numItems: pageLimit(numItems, ARTIFACT_LIST_PAGE, ARTIFACT_LIST_PAGE), cursor, maximumBytesRead: ARTIFACT_LIST_PAGE_BYTES });
+    return { page: list(got.page), cursor: got.continueCursor, done: got.isDone };
+  }
+  return list(await ctx.db.query('artifacts').order('desc').take(ARTIFACT_LIST_MAX));
 }
 
 function expectedMatches(expected: string | null | undefined, current: { slug: string } | null): boolean {

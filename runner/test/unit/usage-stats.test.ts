@@ -636,6 +636,29 @@ test('tally: Grok counts each ended turn once from usage.json, with cached input
   assert.deepEqual(hoursOf(t2, 'grok-main'), want, 'a restart counts nothing twice');
 });
 
+test('tally: an Antigravity file that cannot be read is tried again when it can', { skip: process.platform === 'win32' && 'file modes' }, async () => {
+  const home = tmpDir();
+  const dataDir = path.join(home, 'data');
+  fs.mkdirSync(dataDir);
+  const acp = path.join(home, '.gemini', 'antigravity-acp');
+  fs.mkdirSync(path.join(acp, 'conversations'), { recursive: true });
+  const file = path.join(acp, 'conversations', 'a.db');
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));');
+  const row = agyRow('2026-10-29T09:10:00Z', { input: 100, thinking: 30, answer: 20, read: 900 });
+  db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(0, row, row.length);
+  db.close();
+  const accounts: TallyAccount[] = [{ id: 'antigravity-main', provider: 'antigravity', configDir: acp }];
+  const clock = new FakeClock(NOW);
+  const t = new TokenTally({ dataDir, clock, log: nullLogger, accounts: () => accounts });
+  fs.chmodSync(file, 0);
+  await t.pass();
+  assert.deepEqual(hoursOf(t, 'antigravity-main'), []);
+  fs.chmodSync(file, 0o644);
+  await t.pass();
+  assert.deepEqual(hoursOf(t, 'antigravity-main'), [[H('2026-10-29T09:00:00Z'), 100, 50, 900, 0]]);
+});
+
 test('tally: Antigravity counts each model call once, waits for a call still running, skips what does not add up', async () => {
   const home = tmpDir();
   const dataDir = path.join(home, 'data');

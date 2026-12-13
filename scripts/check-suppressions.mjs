@@ -163,7 +163,7 @@ function realCounts(root, files) {
     // The type-aware rules take more than Node's default heap on a big file
     // (check.sh's lint step says the same of the whole lint).
     const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=4096`.trim() };
-    const r = spawnSync(process.execPath, [eslintBin(root), '--no-warn-ignored', '--format', 'json', '--suppressions-location', none, ...there],
+    const r = spawnSync(process.execPath, [eslintBin(root), '--no-warn-ignored', '--format', 'json', '--suppressions-location', none, '--', ...there],
       { cwd: root, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     // 0: no problems; 1: some, which is what's being counted; anything else: it didn't run.
     if (r.status !== 0 && r.status !== 1) throw new Error(`ESLint didn't run (exit ${r.status ?? r.signal}):\n${(r.stderr || r.stdout || String(r.error ?? '')).trim().slice(-2000)}`);

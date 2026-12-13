@@ -178,6 +178,16 @@ const PASSES_PER_THREAD_DAY = 3;
 const TEXT_CHARS = 1500;
 const DECISIONS_CHARS = 32_000;
 const COMMAND_TIMEOUT_MS = 120_000;
+// Interpreter startup switches a thread below Full access could otherwise
+// use to run code in the watcher's unsandboxed commands without touching a
+// pinned script. PYTHONNOUSERSITE keeps Python's user site-packages (and its
+// .pth files) out even when the owner's command doesn't use `python -I`.
+const STARTUP_ENV = ['PYTHONPATH', 'PYTHONSTARTUP', 'PYTHONHOME', 'BASH_ENV', 'ENV', 'ZDOTDIR', 'NODE_OPTIONS'];
+function mailCommandEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra, PYTHONNOUSERSITE: '1' };
+  for (const k of STARTUP_ENV) delete env[k];
+  return env;
+}
 
 type MailWatchHost = {
   mailThreads(): MailThread[];
@@ -342,6 +352,12 @@ export class MailWatch {
   syncBell(): void {
     const settings = this.d.settings();
     const want = !this.stopped && settings?.enabled !== false && Boolean(settings?.command?.trim()) && this.d.looks() ? settings?.watchCommand?.trim() || undefined : undefined;
+    if (this.bellOn && this.d.pins?.scripts(this.bellOn.command)) {
+      this.d.log.warn('email watch: stopping its doorbell, as its script is held');
+      this.stopBell();
+      this.bellFails = 0;
+      return;
+    }
     if (this.bellOn && this.bellOn.command !== want) {
       this.stopBell();
       this.bellFails = 0;
@@ -604,17 +620,23 @@ export class MailWatch {
     const held = this.d.pins?.scripts(command);
     if (held) throw new Error(held);
     const ran = this.d.pins?.ownRun();
+    let printed: string;
     try {
-      return await this.execCommand(command, env);
+      printed = await this.execCommand(command, env);
     } finally {
       ran?.();
     }
+    // The first check and the run are apart: what changed in between is
+    // held now, and this run's answer is not mail to sort.
+    const changed = this.d.pins?.scripts(command);
+    if (changed) throw new Error(changed);
+    return printed;
   }
 
   private execCommand(command: string, env: Record<string, string>): Promise<string> {
     if (this.d.run) return this.d.run(command, env);
     return new Promise((resolve, reject) => {
-      execFile('/bin/sh', ['-c', command], { cwd: this.d.userHome ?? os.homedir(), env: { ...process.env, ...env }, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      execFile('/bin/sh', ['-c', command], { cwd: this.d.userHome ?? os.homedir(), env: mailCommandEnv(env), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
         if (err) reject(new Error(`${err.message}${stderr ? `: ${String(stderr).trim().slice(0, 300)}` : ''}`));
         else resolve(String(stdout));
       });
@@ -851,7 +873,7 @@ class GaveUp extends Error {}
 // the shell started too. Its stdin stays open while the runner lives, so it
 // can end itself when the runner goes without stopping it (stdin at EOF).
 export function spawnBell(command: string, env: Record<string, string>, on: BellEvents, cwd = os.homedir()): Bell {
-  const child = spawn('/bin/sh', ['-c', command], { cwd, env: { ...process.env, ...env }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn('/bin/sh', ['-c', command], { cwd, env: mailCommandEnv(env), detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let errTail = '';
   let partial = '';
   child.stdout?.setEncoding('utf8');
@@ -892,7 +914,7 @@ export function spawnBell(command: string, env: Record<string, string>, on: Bell
 // argv, so email metadata stays out of ps and needs no shell escaping).
 export function spawnMark(command: string, decisions: MailDecision[], env: Record<string, string>, cwd = os.homedir()): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn('/bin/sh', ['-c', command], { cwd, env: { ...process.env, ...env }, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const child = spawn('/bin/sh', ['-c', command], { cwd, env: mailCommandEnv(env), detached: true, stdio: ['pipe', 'ignore', 'pipe'] });
     let errTail = '';
     let settled = false;
     const finish = (err?: Error) => {

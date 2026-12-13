@@ -1333,18 +1333,18 @@ impl SettingsWindow {
                     .update(cx, |app, cx| {
                         app.new_thread.prefs.fixed_picker = on.then(|| {
                             let logins = app.draft_logins();
-                            let (pool, account, provider) = app.with_draft(&logins, |draft| {
-                                let pool = draft.pool_id();
-                                let account = pool.is_none().then(|| draft.account_id());
-                                (pool, account, Some(draft.provider()))
-                            });
+                            let provider = app.with_draft(&logins, |draft| Some(draft.provider()));
                             threadbear_core::user_prefs::FixedPicker {
                                 choices:
                                     threadbear_core::user_prefs::LastPickerPrefs::from_remembered(
                                         &app.new_thread.prefs.remembered,
                                     ),
-                                pool,
-                                account,
+                                // Fixed remembers the model and effort only:
+                                // the pool or login they were picked through
+                                // belongs to that draft's folder, not to every
+                                // new thread on this device.
+                                pool: None,
+                                account: None,
                                 provider,
                             }
                         });

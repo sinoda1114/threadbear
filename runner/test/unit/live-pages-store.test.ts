@@ -188,6 +188,52 @@ test('live pages: what a sync or a removal answers updates the list without aski
   assert.equal(asked, 1);
 });
 
+test('live pages: a web copy saved while the list was loading is not dropped by the stale answer', async () => {
+  let answer: (rows: HostedPage[]) => void = () => {};
+  const s = setup({
+    hosted: () =>
+      new Promise<HostedPage[]>((resolve) => {
+        answer = resolve;
+      }),
+  });
+  const file = s.page('a.html');
+  const loading = s.store.refresh();
+  const url = 'https://site.example/a/' + 'd'.repeat(32);
+  s.store.managed(pageSource(file), { path: file, result: { available: true, url, visibility: 'private', hasTables: false, changed: true } });
+  answer([]);
+  await loading;
+  const row = only(s.store.list());
+  assert.equal(row.url, url);
+  assert.equal(row.visibility, 'private');
+
+  const again = s.store.refresh();
+  s.store.managed(pageSource(file), { result: { available: true, url: null, visibility: null, changed: true } });
+  answer([{ url, title: 'a', visibility: 'private', hasTables: false, source: pageSource(file) }]);
+  await again;
+  assert.equal(only(s.store.list()).url, undefined);
+});
+
+test('live pages: a slow answer still adds web copies the local change did not touch', async () => {
+  let answer: (rows: HostedPage[]) => void = () => {};
+  const s = setup({
+    hosted: () =>
+      new Promise<HostedPage[]>((resolve) => {
+        answer = resolve;
+      }),
+  });
+  const file = s.page('a.html');
+  const loading = s.store.refresh();
+  const mine = 'https://site.example/a/' + 'd'.repeat(32);
+  const other = 'https://site.example/a/' + 'e'.repeat(32);
+  s.store.managed(pageSource(file), { path: file, result: { available: true, url: mine, visibility: 'private', hasTables: false, changed: true } });
+  answer([{ url: other, title: 'other', visibility: 'public', hasTables: false }]);
+  await loading;
+  const rows = s.store.list();
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((r) => r.url === mine)?.visibility, 'private');
+  assert.equal(rows.find((r) => r.url === other)?.title, 'other');
+});
+
 test('live pages: the record outlives a restart and a burst of changes tells the app once', () => {
   const s = setup({ threads: { t1: { title: 'One', projects: [] } } });
   const a = s.page('a.html');

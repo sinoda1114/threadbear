@@ -477,6 +477,12 @@ test("each hook is installed by itself: someone else's is left alone and said on
     fs.chmodSync(hook, 0o644);
     assert.match(install().stdout, new RegExp(`^${name}: .* is refused again \\(its run bit was off\\)$`, 'm'));
     assert.ok(fs.statSync(hook).mode & 0o100);
+    // A CRLF copy of ours (a Windows checkout before the hooks had eol=lf)
+    // is still ours: setup puts the LF copy back rather than leaving it as
+    // someone else's for ever.
+    fs.writeFileSync(hook, ours.replace(/\n/g, '\r\n'), { mode: 0o755 });
+    assert.match(install().stdout, new RegExp(`^${name}: .* is refused from here on`, 'm'));
+    assert.equal(fs.readFileSync(hook, 'utf8'), ours);
   }
   // Run from inside another repo's git hook, it still installs here and not there.
   const { main: elsewhere } = repos();

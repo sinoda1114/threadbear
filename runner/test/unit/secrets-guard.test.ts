@@ -640,6 +640,19 @@ test("a mail command's script is found after a cd, on PATH, in sh -c and behind 
   got = mailScriptProtection(data, userHome, envPath);
   assert.ok(got.trees.includes(path.join(early, 'fetch-mail')) && got.trees.includes(path.join(bin, 'fetch-mail')), got.trees.join(' '));
   assert.ok(got.trees.includes(path.join(userHome, 'nothing', 'fetch-mail')), "the command's own PATH is searched first");
+  // Shell keywords are not the programs they introduce: the command after
+  // `then` or `do` is what PATH resolves, and sudo is a wrapper too.
+  set({
+    command: `if true; then python3 ${path.join(mail, 'fetch.py')}; fi`,
+    watchCommand: `while true; do python3 ${path.join(mail, 'bell.py')}; done`,
+    markCommand: `sudo python3 ${path.join(mail, 'fetch.py')}`,
+  });
+  got = mailScriptProtection(data, userHome, envPath);
+  assert.deepEqual(got.unknown, []);
+  assert.ok(got.trees.includes(path.join(mail, 'fetch.py')), got.trees.join(' '));
+  assert.ok(got.trees.includes(path.join(mail, 'bell.py')), got.trees.join(' '));
+  assert.ok(got.trees.includes(path.join(early, 'python3')), 'a python3 put earlier on PATH would run instead');
+  assert.ok(!got.trees.includes(path.join(early, 'then')), 'the keyword itself is no program');
   // Nothing found anywhere is still unknown.
   set({ command: "bash -lc 'not-installed --watch'" });
   assert.deepEqual(mailScriptProtection(data, userHome, envPath).unknown, ['command']);

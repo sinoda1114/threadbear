@@ -374,9 +374,11 @@ export class TokenTally {
     } else {
       // Against the wall clock, as mtimes are.
       const read = await readAgyCalls(file.path, c.offset, Date.now() - file.mtimeMs > IDS_QUIET_MS, file.wal);
-      // Not a conversation, or damaged: left alone until it changes.
-      spent = read?.calls ?? [];
-      if (read) c.offset = read.next;
+      // Not a conversation, or damaged: try again next time, with the
+      // cursor where it was. Stamping the file here would never look again.
+      if (!read) return;
+      spent = read.calls;
+      c.offset = read.next;
     }
     for (const s of spent) {
       if (s.at < keepFrom) continue;

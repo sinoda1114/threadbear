@@ -199,8 +199,18 @@ const WRAPPERS: Record<string, string[]> = {
   caffeinate: ['-t', '-w'],
   arch: [],
   stdbuf: ['-i', '-o', '-e'],
+  sudo: ['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '--close-from', '-T', '--command-timeout', '-U', '--other-user', '-r', '--role', '-t', '--type'],
+  xargs: ['-I', '--replace', '-L', '--max-lines', '-n', '--max-args', '-P', '--max-procs', '-s', '--max-chars', '-S', '--buffer-size'],
 };
 const SHELLS = /^(?:sh|bash|zsh|dash|ksh|mksh|fish)$/;
+// Shell grammar words that introduce or separate commands. They are never
+// looked up on PATH themselves: without this `if …; then python3 x.py; fi`
+// made `then` the command and python3 went unprotected (the 13 Dec 2026
+// review). `time` is in WRAPPERS instead, as it is also a program that runs.
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'in', '!', '{', '}']);
+// `for x in …` and `case x in …` have no command in their opening words;
+// what `do` or the cases run is in the commands after them.
+const CONTROL_HEADS = new Set(['for', 'case']);
 // What a shell runs itself, never a program PATH finds (Gemini's third
 // review: `set -e` would otherwise deny a `set` in every PATH folder).
 const BUILTINS = new Set(['.', ':', '[', 'alias', 'bg', 'break', 'builtin', 'cd', 'command', 'continue', 'declare', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'fg', 'getopts', 'hash', 'jobs', 'kill', 'let', 'local', 'popd', 'printf', 'pushd', 'pwd', 'read', 'readonly', 'return', 'set', 'shift', 'shopt', 'source', 'test', 'trap', 'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset', 'wait']);
@@ -269,7 +279,8 @@ function mailCommandParts(command: string, userHome: string, base = userHome, de
       for (const w of words.slice(1)) if (w.startsWith('PATH=')) searchPath = pathValue(w.slice(5), searchPath);
       continue;
     }
-    for (;;) {
+    if (CONTROL_HEADS.has(words[0] ?? '')) continue;
+    wrappers: for (;;) {
       while (i < words.length && /^[A-Za-z_]\w*=/.test(words[i])) {
         if (words[i].startsWith('PATH=')) herePath = pathValue(words[i].slice(5), herePath);
         i++;
@@ -278,6 +289,10 @@ function mailCommandParts(command: string, userHome: string, base = userHome, de
       if (i >= words.length) {
         searchPath = herePath;
         break;
+      }
+      if (KEYWORDS.has(words[i] ?? '')) {
+        i++;
+        continue wrappers;
       }
       const name = path.basename(words[i] ?? '');
       const takes = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined;
@@ -319,6 +334,16 @@ function mailCommandParts(command: string, userHome: string, base = userHome, de
       continue;
     }
     out.push({ words: rest, program, base: here, ...(herePath !== undefined ? { searchPath: herePath } : {}) });
+    // `find … -exec python3 x.py \;` runs a command too, after `-exec`.
+    // The simple-command grammar can't split that command off as a shell
+    // does, so read its program here; its `{}` and end mark stay harmless.
+    if (program === 'find') {
+      for (let n = 0; n < rest.length; n++) {
+        if ((rest[n] === '-exec' || rest[n] === '-execdir') && rest[n + 1] && rest[n + 1] !== ';') {
+          out.push({ words: rest.slice(n + 1), program: rest[n + 1], base: here, ...(herePath !== undefined ? { searchPath: herePath } : {}) });
+        }
+      }
+    }
     if (program && SHELLS.test(path.basename(program)) && depth < 3) {
       // The first option with a c in it (`-c`, `-lc`, `-ec`) takes the string.
       for (let n = 1; n < rest.length; n++) {

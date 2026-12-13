@@ -26,7 +26,7 @@ import type { ProjectRecord, Projects } from './projects.ts';
 import { LINKS_MAX, NOTES_LONG, WHY_MAX } from './projects.ts';
 import { atomicWriteFileSync, readJsonSync } from './fsutil.ts';
 import { findUp, isInside } from './patches.ts';
-import { SYMBOLS, fileHash, findIcons, storeIcon, storedIconOk } from './project-icons.ts';
+import { SYMBOLS, fileHash, findIcons, removeIcons, storeIcon, storedIconOk } from './project-icons.ts';
 import { userLine } from './user-name.ts';
 import { DREAM_INDEX_SHOWN, DREAM_SYSTEM, dreamPrompt } from './dream-prompt.ts';
 import { trimEndOf, trimStartOf } from './linear-text.ts';
@@ -2006,7 +2006,12 @@ export class Librarian {
       }
       if (this.stopped) return;
       if (image) {
-        this.projects.setFoundIcon(rec.id, { image, from: candidate.path, hash });
+        const project = this.projects.setFoundIcon(rec.id, { image, from: candidate.path, hash });
+        if (!project) {
+          await fs.promises.rm(image.path, { force: true });
+          return;
+        }
+        removeIcons(this.projects.iconDir, rec.id, path.basename(image.path));
         this.log.info('librarian found an icon', { projectId: rec.id, from: candidate.path });
         return;
       }
@@ -2045,8 +2050,17 @@ export class Librarian {
       this.log.warn('librarian could not copy a chosen icon again', { projectId: rec.id, from, error: String(e) });
       return;
     }
-    if (this.stopped) return;
-    if (this.projects.refreshChosenIcon(rec.id, from, { image, hash })) this.log.info('librarian followed a chosen icon', { projectId: rec.id, from });
+    if (this.stopped) {
+      await fs.promises.rm(image.path, { force: true });
+      return;
+    }
+    const project = this.projects.refreshChosenIcon(rec.id, from, { image, hash });
+    if (!project) {
+      await fs.promises.rm(image.path, { force: true });
+      return;
+    }
+    removeIcons(this.projects.iconDir, rec.id, path.basename(image.path));
+    this.log.info('librarian followed a chosen icon', { projectId: rec.id, from });
   }
 
   // A symbol for a project with no picture, from SYMBOLS. Not while paused,

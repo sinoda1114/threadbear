@@ -370,6 +370,8 @@ The whole log: $host:$base/stage.log"
     if [ "$mode" = "--caught" ]; then
       old="$(there "cat $base/relaunch.old 2>/dev/null")"
       [ -n "$old" ] || die "relaunch --arm first"
+      # It goes into the remote shell unquoted below: a pid, nothing else.
+      [[ "$old" =~ ^[0-9]+$ ]] || die "relaunch.old isn't a pid"
       there "for i in \$(seq 1 150); do p=\$(sed -E 's/.*\"app\":([0-9]+).*/\\1/' \"$app_json\"); [ \"\$p\" != $old ] && [ -f \"\$(dirname \"$app_json\")/automation.json\" ] && break; sleep 0.2; done"
       # The supervisor's relaunch skips what dev-app.sh's start and rebuild
       # do once it's up (ready()): the look and the window size it was given.
@@ -382,6 +384,8 @@ The whole log: $host:$base/stage.log"
       there "rm -f $base/stage.json"
     else
       old="$(there "cat \"$app_json\"" | sed -E 's/.*"app":([0-9]+).*/\1/')"
+      # Interpolated into the remote shell at --arm below: a pid, nothing else.
+      [[ "$old" =~ ^[0-9]+$ ]] || die "couldn't find the old app's pid"
       if [ "$mode" != "--arm" ]; then there "rm -f $base/stage.json"; fi
       there "echo 0 > $base/relaunch.pid"
       if [ "$mode" = "--arm" ]; then

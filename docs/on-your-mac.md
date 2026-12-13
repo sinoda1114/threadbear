@@ -1055,7 +1055,9 @@ output cannot renew image work. Rejected oversized output imports no images.
   commands name, or anything in a script's folder (unless other work shares
   the folder: your home, the top of a git checkout, a `bin` folder, the folder threads
   start in; then only the file), so keep them in a folder of their own and
-  name each by its full path. The runner holds no mail
+  name each by its full path. The commands run with Python's user
+  site-packages off and without interpreter startup variables such as
+  `PYTHONPATH`, `PYTHONSTARTUP`, `BASH_ENV` or `NODE_OPTIONS`. The runner holds no mail
   login and reads no mailbox itself. Automated CI/build run notifications
   (GitHub Actions and GitLab pipelines) are dropped before sorting; each other
   new email's sender, subject and first 1,500 characters go to the model, with

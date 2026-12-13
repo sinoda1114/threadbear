@@ -195,7 +195,7 @@ pub fn reset_words<Tz: TimeZone>(at: i64, now: i64, zone: &Tz) -> String {
 /// today, "tomorrow", "Thu", "12 Nov".
 pub fn reset_day<Tz: TimeZone>(date: &DateTime<Tz>, now: &DateTime<Tz>) -> String {
     if date <= now {
-        return "now".to_owned();
+        return crate::l10n::tr("now").into_owned();
     }
     if date.date_naive() == now.date_naive() {
         return clock(date);
@@ -203,6 +203,9 @@ pub fn reset_day<Tz: TimeZone>(date: &DateTime<Tz>, now: &DateTime<Tz>) -> Strin
     let days = (date.date_naive() - now.date_naive()).num_days();
     if days < 7 {
         return day_name(date, now);
+    }
+    if crate::l10n::lang() == crate::l10n::Lang::Ja {
+        return format!("{}月{}日", date.month0() + 1, date.day());
     }
     format!("{} {}", date.day(), MONTHS[date.month0() as usize])
 }
@@ -1064,9 +1067,16 @@ impl Draft<'_> {
             .or(self.logins.defaults.pool_id.as_deref())
     }
 
+    fn pinned_account(&self) -> Option<&str> {
+        self.picks
+            .account
+            .as_deref()
+            .filter(|a| self.logins.account(a).is_some())
+    }
+
     /// `AppModel.newThreadPoolId`: None when it's pinned to a login.
     pub fn pool_id(&self) -> Option<String> {
-        if !self.uses_pools() || self.picks.account.is_some() {
+        if !self.uses_pools() || self.pinned_account().is_some() {
             return None;
         }
         new_thread_pool(
@@ -1120,12 +1130,7 @@ impl Draft<'_> {
 
     /// `AppModel.newThreadAccountId`.
     pub fn account_id(&self) -> String {
-        if let Some(account) = self
-            .picks
-            .account
-            .as_deref()
-            .filter(|a| self.picks.runner.is_none() || self.logins.account(a).is_some())
-        {
+        if let Some(account) = self.pinned_account() {
             return account.to_owned();
         }
         if let Some(pool) = self.pool() {
@@ -1657,6 +1662,32 @@ mod tests {
         let d = draft(&l, &picks, &mem);
         assert_eq!(d.pool_id().as_deref(), Some("work"));
         assert_eq!(d.note(None, true), "Starts in app on the Work pool");
+    }
+
+    #[test]
+    fn a_missing_pinned_login_falls_back_to_a_real_one() {
+        let l = with_pools();
+        let picks = NewThreadPicks {
+            account: Some("claude-gone".into()),
+            ..Default::default()
+        };
+        let mem = Remembered::default();
+        let d = draft(&l, &picks, &mem);
+        assert_eq!(d.account_id(), "claude-main");
+    }
+
+    #[test]
+    fn a_missing_pinned_login_leaves_the_folder_pool_in_charge() {
+        let l = with_pools();
+        let picks = NewThreadPicks {
+            account: Some("claude-gone".into()),
+            cwd: Some("/Users/alex/dev/work/app".into()),
+            ..Default::default()
+        };
+        let mem = Remembered::default();
+        let d = draft(&l, &picks, &mem);
+        assert_eq!(d.pool_id().as_deref(), Some("work"));
+        assert_eq!(d.account_id(), "claude-2");
     }
 
     #[test]

@@ -248,7 +248,10 @@ export function memoryBackend(root = CONVEX) {
         // read reach it, at least one row a page.
         async paginate({ numItems, cursor, maximumBytesRead }: { numItems: number; cursor: string | null; maximumBytesRead?: number }) {
           const keyOf = (r: Row) => [...order.map((f) => get(r, f)), r._creationTime];
-          const after = (k: unknown[], c: unknown[]) => k.reduce<number>((acc, x, i) => acc || cmp(x, c[i]), 0) > 0;
+          const after = (k: unknown[], c: unknown[]) => {
+            const d = k.reduce<number>((acc, x, i) => acc || cmp(x, c[i]), 0);
+            return desc ? d < 0 : d > 0;
+          };
           const last = cursor ? (JSON.parse(cursor) as unknown[]) : undefined;
           const all = rows().filter((r) => !last || after(keyOf(r), last));
           // Convex runs one paginated query a function, no more.

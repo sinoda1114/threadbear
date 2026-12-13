@@ -784,16 +784,20 @@ export class Projects {
       const hash = await fileHash(src);
       if (!hash) throw bad(`Picture not found (or over 10 MB): ${src}`);
       const image = await storeIcon(src, this.iconDir, rec.id, hash);
-      return this.putIcon(this.must(rec.id), { image, from: src, hash, by, updatedAt: this.iso() });
+      const project = this.putIcon(this.must(rec.id), { image, from: src, hash, by, updatedAt: this.iso() });
+      removeIcons(this.iconDir, rec.id, path.basename(image.path));
+      return project;
     }
     if (choice.symbol !== undefined) {
       const symbol = choice.symbol.trim();
       if (!/^[a-z0-9]+(\.[a-z0-9]+)*$/.test(symbol) || symbol.length > 80) throw bad(`Not an SF Symbol name: ${choice.symbol}`);
+      const project = this.putIcon(rec, { symbol, by, updatedAt: this.iso() });
       removeIcons(this.iconDir, rec.id);
-      return this.putIcon(rec, { symbol, by, updatedAt: this.iso() });
+      return project;
     }
+    const project = this.putIcon(rec, undefined);
     removeIcons(this.iconDir, rec.id);
-    return this.putIcon(rec, undefined);
+    return project;
   }
 
   private putIcon(rec: ProjectRecord, icon: StoredIcon | undefined): Project {

@@ -320,6 +320,7 @@ test('a wand turned on in the runner sends the PR\'s problem to its thread and s
   // Sent as the runner's note, not as words Mike typed (as red-watch's are).
   const sent = h.events(thread.id).find((e) => e.type === 'user.message' && String(e.text).startsWith('PR watch:'));
   assert.equal(sent?.type === 'user.message' ? sent.origin : undefined, 'runner');
+  assert.equal(h.runner.get(thread.id).outside?.source, 'github');
   assert.ok(h.runner.prWatchTimer, 'the next look booked');
   assert.deepEqual(h.runner.listPrWatch().watches.map((w) => [w.url, w.threadId]), [[URL, thread.id]]);
 
@@ -363,6 +364,11 @@ test('a PR a thread opens is watched for it by itself, and a wand turned off sta
   h.clock.advance(2_000);
   await until(() => Boolean(JSON.parse(fs.readFileSync(path.join(home, 'pr-watch.json'), 'utf8'))[KEY].primed), 'a look');
   assert.equal(h.runner.get(thread.id).snoozedUntil, undefined);
+
+  // Turning its wand on by hand reprimes it: words an auto watch ignored
+  // are old talk, not news waiting to be sent.
+  h.runner.setPrWatch(thread.id, [URL], true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'pr-watch.json'), 'utf8'))[KEY].primed, undefined);
 
   h.runner.setPrWatch(thread.id, [URL], false);
   h.runner.send(thread.id, 'Again');

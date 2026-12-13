@@ -59,8 +59,11 @@ fn honey_pool(logins: &RunnerLogins, draft: Option<String>) -> Option<String> {
 
 /// The Usage panel's and the icon's state (`Threadbear::usage`).
 pub(crate) struct UsageState {
-    /// `usage.stats`'s last answer.
+    /// `usage.stats`'s last answer for the panel's own range.
     pub(crate) stats: Option<Stats>,
+    /// The 92-day answer the new-thread stats horizon asks for. Kept apart:
+    /// the panel's shorter ranges must not cut its long tail off.
+    pub(crate) new_thread_stats: Option<Stats>,
     /// `usageStatsSupported`: None until the runner has answered, false from
     /// one older than `usage.stats` (its spend isn't shown, and it isn't asked
     /// again).
@@ -155,6 +158,7 @@ impl UsageState {
             width: Rc::new(Cell::new(0.)),
             pot: Pot::default(),
             view: None,
+            new_thread_stats: None,
             new_thread_fetch: None,
             new_thread_fetched_at: None,
         }
@@ -209,11 +213,14 @@ impl Threadbear {
         {
             return;
         }
-        let fresh = self
+        // A try counts even when it fails: rendering the new-thread page is
+        // continuous while it's open, so a missing answer must not become a
+        // new RPC every frame. Another try comes after the usual minute.
+        if self
             .usage
             .new_thread_fetched_at
-            .is_some_and(|at| at.elapsed() < REFRESH);
-        if fresh && self.usage.stats.is_some() {
+            .is_some_and(|at| at.elapsed() < REFRESH)
+        {
             return;
         }
         self.usage.new_thread_fetched_at = Some(Instant::now());
@@ -224,7 +231,7 @@ impl Threadbear {
                 t.usage.new_thread_fetch = None;
                 match res {
                     Ok(v) => {
-                        t.usage.stats = Some(Stats::decode(&v));
+                        t.usage.new_thread_stats = Some(Stats::decode(&v));
                         t.usage.supported = Some(true);
                         cx.notify();
                     }

@@ -434,6 +434,23 @@ test('artifactsList gives the owner every page for the Live pages list, and neve
   await assert.rejects(call(b.ctx, sync.artifactsList, { key: 'someone-else' }));
 });
 
+test('artifactsList pages the hosted pages without their HTML', async () => {
+  const b = await setup();
+  const html = `<p>${'x'.repeat(400 * 1024)}</p>`;
+  for (const [n, title] of ['first', 'second', 'third'].entries()) {
+    await b.ctx.db.insert('artifacts', { slug: `${n}${'0'.repeat(31)}`, title, html, visibility: 'public', updatedAt: n + 1 });
+  }
+  const first = await call(b.ctx, sync.artifactsList, { key: OWNER, cursor: null, numItems: 2 });
+  assert.equal(first.page.length, 2);
+  assert.equal(first.done, false);
+  assert.ok(first.cursor);
+  assert.ok(!JSON.stringify(first).includes('<p>'), 'the listing never carries the page itself');
+  const second = await call(b.ctx, sync.artifactsList, { key: OWNER, cursor: first.cursor, numItems: 2 });
+  assert.equal(second.page.length, 1);
+  assert.equal(second.done, true);
+  assert.deepEqual([...first.page, ...second.page].map((r: { title: string }) => r.title).sort(), ['first', 'second', 'third']);
+});
+
 test('ConvexSync lists hosted pages only from an owner backend of API 137, with links at the site the user opens', async () => {
   const make = (apiVersion: number, key = OWNER) => {
     const h = makeHarness();
@@ -481,4 +498,44 @@ test('ConvexSync lists hosted pages only from an owner backend of API 137, with 
   assert.equal(await old.cs.artifactsList(), undefined);
   assert.ok(!old.asked.includes('sync:artifactsList'));
   old.cs.stop();
+});
+
+test('ConvexSync pages through hosted pages on an API 138 backend', async () => {
+  const h = makeHarness();
+  const cursors: unknown[] = [];
+  const row = (n: number) => ({ url: `https://test.convex.site/a/${String(n).repeat(32)}`, title: `Page ${n}`, visibility: 'public', hasTables: false });
+  const cs = new ConvexSync({
+    config: { enabled: true, url: 'https://test.convex.cloud', runnerId: 'mac1', name: 'Mac' },
+    key: OWNER,
+    version: '0.1.0',
+    startedAt: '2026-12-13T00:00:00Z',
+    home: tmpDir('artifact-list-pages'),
+    runner: {
+      onNotification: (fn) => h.runner.onNotification(fn),
+      list: (inc) => h.runner.list(inc),
+      get: (id) => h.runner.get(id),
+      events: (id, o) => h.runner.events(id, o),
+    },
+    clock: h.clock,
+    log: nullLogger,
+    publish: () => {},
+    post: async (_kind, fn, args) => {
+      if (fn === 'sync:heartbeat') return { apiVersion: BACKEND_API_VERSION };
+      if (fn === 'sync:artifactsList') {
+        cursors.push(args.cursor);
+        if (args.cursor === null) return { page: [row(1)], cursor: 'c1', done: false };
+        if (args.cursor === 'c1') return { page: [row(2)], cursor: 'c2', done: true };
+        return [];
+      }
+      return null;
+    },
+  });
+  cs.start();
+  await tick();
+  await tick();
+  const rows = await cs.artifactsList();
+  cs.stop();
+  assert.equal(rows?.length, 2);
+  assert.deepEqual(rows?.map((r) => r.title), ['Page 1', 'Page 2']);
+  assert.deepEqual(cursors, [null, 'c1']);
 });

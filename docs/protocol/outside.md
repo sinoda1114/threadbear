@@ -279,6 +279,12 @@ access's:
   its `#!` or its mode) changed while the watcher's own command ran (the
   doorbell's first minute).
 
+The commands run with `PYTHONNOUSERSITE=1` and without the interpreter
+startup variables a thread below Full access could otherwise point at its
+own files (`PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONHOME`, `BASH_ENV`, `ENV`,
+`ZDOTDIR`, `NODE_OPTIONS`). After the fetching command exits its pins are
+checked again; if one changed while it ran, what it printed is dropped.
+
 The command about to run has to be one runner.json has as it's checked:
 one read before runner.json changed waits for the next look.
 
