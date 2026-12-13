@@ -236,6 +236,29 @@ test('a binary set by hand, or one that is missing, is spawned as given', () => 
 
 // ---- A real process
 
+test('initialize timeout logs process and stream diagnostics without stream contents', async () => {
+  const f = await fake();
+  const entries: { message: string; extra?: Record<string, unknown> }[] = [];
+  const log = { ...nullLogger, info: (message: string, extra?: Record<string, unknown>) => entries.push({ message, extra }) };
+  const p = proc(f.bin, { log, timings: { requestMs: 2000, closeWaitMs: 2000 } });
+  const started = p.start();
+  const conn = await f.next();
+  await conn.request('initialize');
+  conn.stderr('private stderr\n');
+  conn.raw('{"method":"private notification"}\n');
+  await assert.rejects(started, /didn't answer initialize/);
+  const diagnostic = entries.find((e) => e.message === 'codex initialize timed out');
+  assert.ok(diagnostic);
+  assert.equal(diagnostic.extra?.threadId, 'test');
+  assert.equal(diagnostic.extra?.pid, p.pid);
+  assert.ok(Number(diagnostic.extra?.stdoutBytes) > 0);
+  assert.ok(Number(diagnostic.extra?.stderrLineBytes) > 0);
+  assert.ok(Array.isArray(diagnostic.extra?.loadAverage));
+  assert.doesNotMatch(JSON.stringify(diagnostic), /private/);
+  await p.close();
+  await conn.closed;
+});
+
 test('handshake: initialize with the opt-outs, then initialized; version and binary recorded', async () => {
   const f = await fake();
   const p = proc(f.bin, { args: ['--disable', 'memories'] });
