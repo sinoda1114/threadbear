@@ -1257,11 +1257,7 @@ impl Draft<'_> {
         let weekly = if account.signed_out || account.plan_ended {
             Some(0.)
         } else if let Some(u) = usage.as_ref() {
-            let week = u
-                .windows
-                .iter()
-                .find(|w| w.kind == "weekly")
-                .or_else(|| tightest(u));
+            let week = u.windows.iter().find(|w| w.kind == "weekly");
             if u.blocked {
                 Some(0.)
             } else {
@@ -1766,6 +1762,30 @@ mod tests {
         assert!(groups[0].active);
         assert_eq!(groups[0].cards.len(), 2);
         assert!(!groups[1].active);
+    }
+
+    #[test]
+    fn a_room_card_without_a_weekly_window_has_no_weekly_bar() {
+        let l = RunnerLogins::from_hello(&json!({
+            "accounts": [
+                { "id": "five-only", "provider": "claude", "email": "five@example.com", "usage": { "blocked": false, "windows": [{ "kind": "five_hour", "title": "5-hour", "remainingPercent": 40.0 }] } },
+                { "id": "both", "provider": "claude", "email": "both@example.com", "usage": usage(70.0, 80.0) }
+            ],
+            "pools": [], "defaults": { "cwd": "/x", "accountId": "five-only" }
+        }));
+        let (picks, mem) = (NewThreadPicks::default(), Remembered::default());
+        let now = FixedOffset::east_opt(0)
+            .unwrap()
+            .timestamp_millis_opt(0)
+            .unwrap();
+        let cards = draft(&l, &picks, &mem).room_cards(&now);
+        let five_only = cards
+            .iter()
+            .find(|c| c.id == "five-only")
+            .expect("the login's card");
+        assert_eq!(five_only.line, "5h 40% left");
+        assert_eq!(five_only.five_hour, Some(0.4));
+        assert_eq!(five_only.weekly, None);
     }
 
     #[test]
