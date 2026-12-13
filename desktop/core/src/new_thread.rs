@@ -1275,7 +1275,8 @@ impl Draft<'_> {
             } else if account.signed_out {
                 crate::l10n::tr("Signed out").into_owned()
             } else {
-                room_line(usage.as_ref()).unwrap_or_else(|| crate::l10n::tr("Nothing known yet").into_owned())
+                room_line(usage.as_ref())
+                    .unwrap_or_else(|| crate::l10n::tr("Nothing known yet").into_owned())
             },
             tooltip: room_tooltip(account, now),
             selected: !in_pool && account.id == selected_id,
