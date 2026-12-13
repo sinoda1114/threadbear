@@ -13,7 +13,6 @@
 //     artifacts.manage answers, so a page saving never reads them all again.
 // A thread's projects are looked up as the list is read, so a thread filed
 // into a project later moves its pages with it.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Clock, TimerHandle } from './clock.ts';
@@ -22,6 +21,7 @@ import type { Notification, Runner } from './runner.ts';
 import { ErrorCode, RpcError, type PersistedEvent } from './protocol.ts';
 import { atomicWriteFileSync, readJsonSync } from './fsutil.ts';
 import { pagesInEvent, PIN_TOOL } from './share-images.ts';
+import { pageSource, realPagePath } from './artifact-paths.ts';
 
 export type PageVisibility = 'private' | 'public';
 
@@ -74,7 +74,7 @@ export type LivePage = {
 };
 
 export type ShownPage = { path: string; title?: string };
-type ManageResult = { available?: boolean; url?: string | null; visibility?: PageVisibility | null; hasTables?: boolean; changed?: boolean };
+type ManageResult = { available?: boolean; url?: string | null; visibility?: PageVisibility | null; hasTables?: boolean; changed?: boolean; migratedFrom?: string };
 
 const PAGES_KEPT = 5000;
 // Opening the same page again within the hour is the same visit.
@@ -89,14 +89,10 @@ const PAGE_RE = /\.html?$/i;
 // The file a path leads to, as the app names it when it opens one (a link
 // to a page is that page), or the path itself when it can't be followed.
 function realPage(file: string): string {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
+  return realPagePath(file);
 }
 
-export const pageSource = (realPath: string): string => crypto.createHash('sha256').update(realPath).digest('hex');
+export { pageSource } from './artifact-paths.ts';
 
 const slugOf = (url: string): string | undefined => {
   try {
@@ -142,7 +138,24 @@ export class LivePagesStore {
     const saved = readJsonSync<{ pages?: unknown }>(this.file);
     for (const raw of Array.isArray(saved?.pages) ? saved.pages : []) {
       const e = readEntry(raw);
-      if (e) this.entries.set(pageSource(e.path), e);
+      if (!e) continue;
+      // Rows from before canonical keys can name two spellings of one file
+      // (/tmp and /private/tmp, or a link and its target). They are one page:
+      // keep the canonical path and carry both rows' threads and counts.
+      const canonical = { ...e, path: realPage(e.path) };
+      const id = pageSource(canonical.path);
+      const had = this.entries.get(id);
+      if (!had) {
+        this.entries.set(id, canonical);
+        continue;
+      }
+      had.title ??= canonical.title;
+      had.shownByAgent ||= canonical.shownByAgent;
+      had.opens += canonical.opens;
+      had.firstSeenAt = Math.min(had.firstSeenAt, canonical.firstSeenAt);
+      had.lastOpenedAt = Math.max(had.lastOpenedAt ?? 0, canonical.lastOpenedAt ?? 0) || undefined;
+      for (const threadId of canonical.threadIds) if (!had.threadIds.includes(threadId)) had.threadIds.push(threadId);
+      if (had.threadIds.length > THREADS_KEPT) had.threadIds.splice(0, had.threadIds.length - THREADS_KEPT);
     }
   }
 
@@ -191,6 +204,10 @@ export class LivePagesStore {
       changed = Boolean(this.entry(opts.path).made);
     }
     if (r.available === true) {
+      if (typeof r.migratedFrom === 'string' && SOURCE_RE.test(r.migratedFrom) && r.migratedFrom !== source && this.hosted.delete(r.migratedFrom)) {
+        this.hostedVersions.set(r.migratedFrom, (this.hostedVersions.get(r.migratedFrom) ?? 0) + 1);
+        changed = true;
+      }
       const was = this.hosted.get(source);
       if (typeof r.url === 'string') {
         const next: HostedPage = {

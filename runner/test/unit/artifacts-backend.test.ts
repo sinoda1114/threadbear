@@ -88,6 +88,55 @@ test('sync stores large HTML in file storage as private by default, updates in p
   assert.equal(await call(b.ctx, sync.hostedArtifact, { slug }), null);
 });
 
+test('a hosted page keyed by an unresolved path moves to the canonical path hash, keeping its link', async () => {
+  const b = await setup();
+  const legacy = '4'.repeat(64);
+  const canonical = '5'.repeat(64);
+  const made = await call(b.ctx, sync.manageArtifact, {
+    key: OWNER,
+    source: legacy,
+    change: { action: 'sync', title: 'Party', html: '<!doctype html><title>Party</title>', digest: DIGEST_A },
+  });
+  const status = await call(b.ctx, sync.manageArtifact, {
+    key: OWNER,
+    source: canonical,
+    change: { action: 'status', migrateFrom: [legacy] },
+  });
+  assert.equal(status.url, made.url);
+  assert.equal(status.digest, DIGEST_A);
+  assert.equal(status.migratedFrom, legacy);
+  assert.equal(b.rows('artifacts').length, 1);
+  assert.equal(b.rows('artifacts')[0].source, canonical);
+  const oldKey = await call(b.ctx, sync.manageArtifact, { key: OWNER, source: legacy, change: { action: 'status' } });
+  assert.equal(oldKey.url, null);
+});
+
+test('a canonical web copy already in place wins over a legacy duplicate, which is kept rather than merged away', async () => {
+  const b = await setup();
+  const legacy = '4'.repeat(64);
+  const canonical = '5'.repeat(64);
+  const old = await call(b.ctx, sync.manageArtifact, {
+    key: OWNER,
+    source: legacy,
+    change: { action: 'sync', title: 'Old copy', html: '<!doctype html><title>Old</title>' },
+  });
+  const current = await call(b.ctx, sync.manageArtifact, {
+    key: OWNER,
+    source: canonical,
+    change: { action: 'sync', title: 'Current copy', html: '<!doctype html><title>Current</title>' },
+  });
+  const status = await call(b.ctx, sync.manageArtifact, {
+    key: OWNER,
+    source: canonical,
+    change: { action: 'status', migrateFrom: [legacy] },
+  });
+  assert.equal(status.url, current.url);
+  assert.equal(status.migratedFrom, undefined);
+  assert.notEqual(status.url, old.url);
+  assert.equal(b.rows('artifacts').length, 2);
+  assert.equal((await call(b.ctx, sync.manageArtifact, { key: OWNER, source: legacy, change: { action: 'status' } })).url, old.url);
+});
+
 test('sync rejects files over 10 MiB without throwing so the blob deletion commits', async () => {
   const b = await setup();
   const huge = b.file('too-big', MAX_ARTIFACT_BYTES + 1);
@@ -406,6 +455,89 @@ test('ConvexSync watches artifact access requests on owner key >= API 129 and pu
   );
 
   await cs.stop();
+});
+
+
+test('ConvexSync carries legacy page hashes only to a backend that can move them', async () => {
+  const h = makeHarness();
+  const make = (post: (kind: string, fn: string, args: Record<string, unknown>) => Promise<unknown>, upload?: () => Promise<string>) => new ConvexSync({
+    config: { enabled: true, url: 'https://test.convex.cloud', runnerId: 'mac1', name: 'Mac' },
+    key: OWNER,
+    version: '0.1.0',
+    startedAt: '2026-12-13T00:00:00Z',
+    home: tmpDir('artifact-migration-sync'),
+    runner: {
+      onNotification: (fn) => h.runner.onNotification(fn),
+      list: (inc) => h.runner.list(inc),
+      get: (id) => h.runner.get(id),
+      events: (id, o) => h.runner.events(id, o),
+    },
+    clock: h.clock,
+    log: nullLogger,
+    publish: () => {},
+    post,
+    ...(upload ? { upload } : {}),
+  });
+  const canonical = 'c'.repeat(64);
+  const legacy = 'd'.repeat(64);
+  const empty = { url: null, visibility: null, digest: null, changed: false };
+
+  // Before the first heartbeat there is no version to go by. The first try
+  // names the old key; an older backend refuses it in validation, before any
+  // write, and the same status goes again without it.
+  const earlyCalls: Record<string, unknown>[] = [];
+  const early = make(async (_kind, fn, args) => {
+    if (fn === 'sync:manageArtifact') {
+      const change = args.change as Record<string, unknown>;
+      earlyCalls.push({ ...change });
+      if ('migrateFrom' in change) throw new Error('Argument validation failed: change.migrateFrom is not in the validator');
+      return empty;
+    }
+    return null;
+  });
+  await early.manageArtifact(canonical, { action: 'status', migrateFrom: [legacy] });
+  assert.equal(earlyCalls.length, 2);
+  assert.deepEqual(earlyCalls[0].migrateFrom, [legacy]);
+  assert.equal('migrateFrom' in earlyCalls[1], false);
+
+  // Once a heartbeat has answered, an old backend is never offered the field;
+  // a current one is.
+  const heard = async (apiVersion: number) => {
+    const calls: Record<string, unknown>[] = [];
+    const cs = make(async (_kind, fn, args) => {
+      if (fn === 'sync:heartbeat') return { apiVersion };
+      if (fn === 'sync:manageArtifact') {
+        calls.push({ ...(args.change as Record<string, unknown>) });
+        return empty;
+      }
+      return null;
+    });
+    cs.start();
+    await tick();
+    await tick();
+    await cs.manageArtifact(canonical, { action: 'status', migrateFrom: [legacy] });
+    cs.stop();
+    return calls;
+  };
+  assert.equal('migrateFrom' in (await heard(139))[0], false);
+  assert.deepEqual((await heard(BACKEND_API_VERSION))[0].migrateFrom, [legacy]);
+
+  // A sync's answer carries the move through too: the Live pages list uses it
+  // to drop the copy it still has under the old hash.
+  const slug = 'e'.repeat(32);
+  const url = `https://test.convex.site/a/${slug}`;
+  const syncing = make(async (_kind, fn, args) => {
+    if (fn === 'sync:manageArtifact') {
+      const change = args.change as Record<string, unknown>;
+      if (change.action === 'status') return { ...empty, hasTables: false, tables: [], migratedFrom: legacy };
+      if (change.action === 'sync') return { url, visibility: 'private', digest: DIGEST_A, hasTables: false, changed: true };
+    }
+    if (fn === 'sync:iconUploadUrl') return 'https://upload.example';
+    return null;
+  }, async () => 'storage-id');
+  const synced = (await syncing.syncArtifact(canonical, { title: 'Page', bytes: Buffer.from('<!doctype html>'), digest: DIGEST_A, migrateFrom: [legacy] })) as { migratedFrom?: string; url?: string };
+  assert.equal(synced.url, url);
+  assert.equal(synced.migratedFrom, legacy);
 });
 
 test('artifactsList gives the owner every page for the Live pages list, and never the page itself', async () => {

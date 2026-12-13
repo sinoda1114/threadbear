@@ -367,8 +367,10 @@ async function storeArtifact(
   };
 }
 
+const artifactMigration = { migrateFrom: v.optional(v.array(v.string())) };
+
 export const artifactChange = v.union(
-  v.object({ action: v.literal('status') }),
+  v.object({ action: v.literal('status'), ...artifactMigration }),
   v.object({
     action: v.literal('sync'),
     title: v.string(),
@@ -381,11 +383,13 @@ export const artifactChange = v.union(
     // The runner couldn't be sure of the page's declaration (mayDropTables
     // false): checked against the tables stored when this saves.
     tablesAmbiguous: v.optional(v.boolean()),
+    ...artifactMigration,
   }),
   v.object({
     action: v.literal('setVisibility'),
     visibility: artifactVisibility,
     expected: v.optional(v.string()),
+    ...artifactMigration,
   }),
   v.object({
     action: v.literal('publish'),
@@ -398,8 +402,9 @@ export const artifactChange = v.union(
     // The runner couldn't be sure of the page's declaration (mayDropTables
     // false): checked against the tables stored when this saves.
     tablesAmbiguous: v.optional(v.boolean()),
+    ...artifactMigration,
   }),
-  v.object({ action: v.literal('unpublish'), expected: v.string() }),
+  v.object({ action: v.literal('unpublish'), expected: v.string(), ...artifactMigration }),
 );
 
 export const artifactManageResult = v.object({
@@ -409,6 +414,8 @@ export const artifactManageResult = v.object({
   hasTables: v.optional(v.boolean()),
   tables: v.optional(v.array(artifactTableSpec)),
   changed: v.boolean(),
+  // The legacy path hash this call moved the row from, when it did.
+  migratedFrom: v.optional(v.string()),
   error: v.optional(v.string()),
 });
 
@@ -422,7 +429,24 @@ export async function manageArtifact(
     if ('storageId' in change && change.storageId) await deps.freeStorage(change.storageId);
     return { url: null, visibility: null, digest: null, hasTables: false, changed: false, error: 'This file could not be identified.' };
   }
-  const current = await ctx.db.query('artifacts').withIndex('by_source', (q) => q.eq('source', source)).unique();
+  let migratedFrom: string | undefined;
+  let current = await ctx.db.query('artifacts').withIndex('by_source', (q) => q.eq('source', source)).unique();
+  if (!current && 'migrateFrom' in change && Array.isArray(change.migrateFrom)) {
+    // A runner from before canonical path keys may have filed this page under
+    // a link's spelling. Move the row itself, so its link, storage and tables
+    // carry on; when the canonical key is already taken, leave the duplicate
+    // untouched rather than merging one page's data over another's.
+    const candidates = [...new Set(change.migrateFrom.filter((x) => DIGEST_RE.test(x) && x !== source))].slice(0, 4);
+    for (const from of candidates) {
+      const old = await ctx.db.query('artifacts').withIndex('by_source', (q) => q.eq('source', from)).unique();
+      if (!old) continue;
+      await ctx.db.patch('artifacts', old._id, { source });
+      current = { ...old, source };
+      migratedFrom = from;
+      break;
+    }
+  }
+  const migration = migratedFrom ? { migratedFrom } : {};
   const url = current ? artifactUrl(current.slug) : null;
   const visibility = visibilityOf(current);
   const digest = current?.digest ?? null;
@@ -432,14 +456,14 @@ export async function manageArtifact(
     // The stored tables too, so a runner can tell that unchanged bytes still
     // need their declaration sent (one synced by a runner from before API 121).
     const tables = current && hasTables ? await ctx.runQuery(components.artifactData.lib.listTables, { slug: current.slug }) : undefined;
-    return { url, visibility, digest, hasTables, ...(tables ? { tables } : {}), changed: false };
+    return { url, visibility, digest, hasTables, ...(tables ? { tables } : {}), changed: false, ...migration };
   }
 
   if (!expectedMatches(change.expected, current)) {
     if ('storageId' in change && change.storageId) {
       await deps.freeStorage(change.storageId);
     }
-    return { url, visibility, digest, hasTables, changed: false };
+    return { url, visibility, digest, hasTables, changed: false, ...migration };
   }
 
   if (change.action === 'unpublish') {
@@ -454,13 +478,13 @@ export async function manageArtifact(
       await revokeDataTokensForSlug(ctx, oldSlug);
     }
     await settlePendingAccessRequests(ctx, oldSlug, 'EXPIRE');
-    return { url: null, visibility: null, digest: null, hasTables: false, changed: true };
+    return { url: null, visibility: null, digest: null, hasTables: false, changed: true, ...migration };
   }
 
   if (change.action === 'setVisibility') {
     if (!current) return { url: null, visibility: null, digest: null, hasTables: false, changed: false };
     if (visibility === change.visibility) {
-      return { url, visibility, digest, hasTables, changed: true };
+      return { url, visibility, digest, hasTables, changed: true, ...migration };
     }
     await ctx.db.patch('artifacts', current._id, {
       visibility: change.visibility,
@@ -469,7 +493,7 @@ export async function manageArtifact(
     if (change.visibility === 'public') {
       await settlePendingAccessRequests(ctx, current.slug, 'APPROVE');
     }
-    return { url, visibility: change.visibility, digest, hasTables, changed: true };
+    return { url, visibility: change.visibility, digest, hasTables, changed: true, ...migration };
   }
 
   if (change.action === 'sync' || change.action === 'publish') {
@@ -487,15 +511,15 @@ export async function manageArtifact(
     );
     // Return validation errors instead of throwing so any freed storageId deletion commits.
     if (!saved.ok) {
-      return { url, visibility, digest, hasTables, changed: false, error: saved.error };
+      return { url, visibility, digest, hasTables, changed: false, ...migration, error: saved.error };
     }
     if (saved.visibility === 'public' && current) {
       await settlePendingAccessRequests(ctx, current.slug, 'APPROVE');
     }
-    return { url: saved.url, visibility: saved.visibility, digest: saved.digest, hasTables: saved.hasTables, changed: true };
+    return { url: saved.url, visibility: saved.visibility, digest: saved.digest, hasTables: saved.hasTables, changed: true, ...migration };
   }
 
-  return { url, visibility, digest, hasTables, changed: false };
+  return { url, visibility, digest, hasTables, changed: false, ...migration };
 }
 
 // Signing in to a hosted page (Daybreak 247). Every load of a private page,

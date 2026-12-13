@@ -641,9 +641,12 @@
 //    holding their HTML can make the whole list more than one call may
 //    read. Without `cursor` the answer stays the old bounded array, for a
 //    runner from before 138.
+// 140: sync:manageArtifact takes optional `migrateFrom` path hashes. When
+//    the canonical source has no row and one of those does, the row itself
+//    moves to the canonical source, keeping its link, storage and tables.
 // 139: thread rows can carry `outside` (the short source whose hold is on
 //    the thread). relay:fileRequest takes that synced state over the asking
 //    runner's own say-so, so an omitted or different `outside` there can't
 //    drop a hold the backend knows. A runner sends it only to a backend of
 //    139 or later.
-export const API_VERSION = 139;
+export const API_VERSION = 140;

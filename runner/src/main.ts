@@ -57,6 +57,7 @@ import { MacScreen } from './mac-screen.ts';
 import { Projects, drainProjectMethods, projectMethods } from './projects.ts';
 import { ProjectTaskStore, drainTaskMethods, taskMethods, type TasksSource } from './project-tasks-store.ts';
 import { LivePagesStore, livePageMethods, wireLivePages, type HostedPage } from './live-pages-store.ts';
+import { artifactPath } from './artifact-paths.ts';
 import { Coordinators, coordinatorMethods } from './coordinators.ts';
 import { Librarian, librarianMethods } from './librarian.ts';
 import { ConnectorsMonitor, connectorsMethods } from './connectors.ts';
@@ -1777,7 +1778,7 @@ async function main(): Promise<void> {
     else if (n.method === 'thread.deleted') updates.threadChanged(n.params.threadId);
   });
   const artifactWatches = new ArtifactWatches({
-    slug: (source) => sync.artifactWatchSlug(source),
+    slug: (source, migrateFrom) => sync.artifactWatchSlug(source, migrateFrom),
     subscribe: (slug, onUpdate, onError) => sync.subscribeArtifactData(slug, onUpdate, onError),
     changed: (file) => runner.publish({ method: 'artifacts.dataChanged', params: { path: file } }),
   });
@@ -1889,9 +1890,9 @@ async function main(): Promise<void> {
       req = { op: 'remove', table, id: r.id, ...(tableId ? { tableId } : {}), ...(createdAt !== undefined ? { createdAt } : {}) };
     }
     else throw new RpcError(ErrorCode.badParams, 'Ask for tables, list or remove.');
-    const source = crypto.createHash('sha256').update(p.path).digest('hex');
+    const artifact = artifactPath(p.path);
     const expected = typeof p.expected === 'string' && p.expected.length <= 4096 ? p.expected : undefined;
-    return sync.artifactData(source, req, expected);
+    return sync.artifactData(artifact.source, req, expected, artifact.migrateFrom);
   };
   // While a page's Data view is open the app asks every minute, naming the
   // view; its rows changing sends `artifacts.dataChanged` with the page's
@@ -1903,8 +1904,8 @@ async function main(): Promise<void> {
     if (typeof p.view !== 'string' || p.view.length === 0 || p.view.length > 200) {
       throw new RpcError(ErrorCode.badParams, 'Name the Data view.');
     }
-    const source = crypto.createHash('sha256').update(p.path).digest('hex');
-    return artifactWatches.watch(p.path, source, p.view, p.on !== false);
+    const artifact = artifactPath(p.path);
+    return artifactWatches.watch(artifact.path, artifact.source, p.view, p.on !== false, artifact.migrateFrom);
   };
   methods['artifacts.accessRequests'] = () => ({ requests: sync.artifactAccessRequests() });
   methods['artifacts.resolveAccessRequest'] = (p) => {
@@ -1919,22 +1920,24 @@ async function main(): Promise<void> {
   };
   // A page's web copy, by its file: looked up, synced, shared or taken down.
   const manageFile = (p: Record<string, unknown> & { path: string }): unknown => {
-    const source = crypto.createHash('sha256').update(p.path).digest('hex');
-    const title = Array.from(path.basename(p.path, path.extname(p.path))).slice(0, 60).join('').trim() || 'HTML page';
+    const artifact = artifactPath(p.path);
+    const source = artifact.source;
+    const migration = artifact.migrateFrom.length ? { migrateFrom: artifact.migrateFrom } : {};
+    const title = Array.from(path.basename(artifact.path, path.extname(artifact.path))).slice(0, 60).join('').trim() || 'HTML page';
     const visibility = p.visibility === 'private' || p.visibility === 'public' ? p.visibility : undefined;
-    if (p.action === 'status') return sync.manageArtifact(source, { action: 'status' });
+    if (p.action === 'status') return sync.manageArtifact(source, { action: 'status', ...migration });
     if (p.action === 'unpublish' && typeof p.expected === 'string') {
-      return sync.manageArtifact(source, { action: 'unpublish', expected: p.expected });
+      return sync.manageArtifact(source, { action: 'unpublish', expected: p.expected, ...migration });
     }
     if (p.action === 'setVisibility' && visibility) {
       const expected = typeof p.expected === 'string' ? p.expected : undefined;
-      return sync.manageArtifact(source, { action: 'setVisibility', visibility, ...(expected ? { expected } : {}) });
+      return sync.manageArtifact(source, { action: 'setVisibility', visibility, ...(expected ? { expected } : {}), ...migration });
     }
     if (p.action === 'sync') {
       const expectedDigest = typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest) ? p.digest : undefined;
       const expected = p.expected === null || typeof p.expected === 'string' ? p.expected : undefined;
-      const { bytes, digest } = readArtifactFile(p.path, expectedDigest);
-      return sync.syncArtifact(source, { title, bytes, digest, ...(visibility ? { visibility } : {}), ...(expected !== undefined ? { expected } : {}) });
+      const { bytes, digest } = readArtifactFile(artifact.path, expectedDigest);
+      return sync.syncArtifact(source, { title, bytes, digest, ...(visibility ? { visibility } : {}), ...(expected !== undefined ? { expected } : {}), ...migration });
     }
     if (p.action === 'publish' && (p.expected === null || typeof p.expected === 'string')) {
       if (typeof p.html === 'string') {
@@ -1944,11 +1947,11 @@ async function main(): Promise<void> {
           throw new RpcError(ErrorCode.badParams, 'Web links support HTML files up to 10 MB.');
         }
         const digest = crypto.createHash('sha256').update(bytes).digest('hex');
-        return sync.syncArtifact(source, { title, bytes, digest, visibility: 'public', expected: p.expected });
+        return sync.syncArtifact(source, { title, bytes, digest, visibility: 'public', expected: p.expected, ...migration });
       }
       const expectedDigest = typeof p.digest === 'string' && /^[0-9a-f]{64}$/.test(p.digest) ? p.digest : undefined;
-      const { bytes, digest } = readArtifactFile(p.path, expectedDigest);
-      return sync.syncArtifact(source, { title, bytes, digest, visibility: 'public', expected: p.expected });
+      const { bytes, digest } = readArtifactFile(artifact.path, expectedDigest);
+      return sync.syncArtifact(source, { title, bytes, digest, visibility: 'public', expected: p.expected, ...migration });
     }
     throw new RpcError(ErrorCode.badParams, 'Choose a UTF-8 HTML file up to 10 MB.');
   };
@@ -1973,7 +1976,8 @@ async function main(): Promise<void> {
     if (typeof p.path !== 'string' || !path.isAbsolute(p.path) || !/\.html?$/i.test(p.path) || p.path.length > 4096) {
       throw new RpcError(ErrorCode.badParams, 'Choose a local HTML file.');
     }
-    return listed(crypto.createHash('sha256').update(p.path).digest('hex'), p.path, manageFile(p as Record<string, unknown> & { path: string }));
+    const artifact = artifactPath(p.path);
+    return listed(artifact.source, artifact.path, manageFile(p as Record<string, unknown> & { path: string }));
   };
   // runner.status carries the CLI statuses too (protocol, "runner.status").
   const restartStatus = methods['runner.status'];

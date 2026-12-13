@@ -21,7 +21,7 @@ const MAX_VIEWS = 8;
 export type ArtifactWatchDeps = {
   // The page's web copy now, if it has tables and the backend can be watched;
   // throws when that couldn't be found out (the backend didn't answer).
-  slug(source: string): Promise<string | undefined>;
+  slug(source: string, migrateFrom?: string[]): Promise<string | undefined>;
   subscribe(slug: string, onUpdate: (value: unknown) => void, onError: (error: Error) => void): (() => void) | undefined;
   changed(path: string): void;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -65,7 +65,7 @@ export class ArtifactWatches {
     return this.watches.size;
   }
 
-  async watch(path: string, source: string, view: string, on: boolean): Promise<{ watching: boolean }> {
+  async watch(path: string, source: string, view: string, on: boolean, migrateFrom?: string[]): Promise<{ watching: boolean }> {
     const askKey = `${source}\n${view}`;
     const ask = ++this.seq;
     this.asks.set(askKey, ask);
@@ -77,7 +77,7 @@ export class ArtifactWatches {
     let slug: string | undefined;
     let known = true;
     try {
-      slug = await this.deps.slug(source);
+      slug = await this.deps.slug(source, migrateFrom);
     } catch {
       known = false;
     }

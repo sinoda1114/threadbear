@@ -193,7 +193,9 @@ type SyncConfig = {
 // holding their HTML can make the whole list more than one call may read.
 // API 139: a thread row carries `outside`, the source whose hold is on it,
 // so relay:fileRequest can check a held-back start against the synced state.
-export const BACKEND_API_VERSION = 139;
+// API 140: sync:manageArtifact can move a hosted page from a legacy path hash
+// (`migrateFrom`) to the canonical one, keeping the row and its tables.
+export const BACKEND_API_VERSION = 140;
 export const ARTIFACT_LIST_API_VERSION = 137;
 const ARTIFACT_LIST_PAGE_API_VERSION = 138;
 export const THREAD_OUTSIDE_API_VERSION = 139;
@@ -228,6 +230,7 @@ const PHONE_VIDEOS_API_VERSION = 114;
 // backend's validator would turn the row down, so it goes without.
 export const APPROVAL_REASON_API_VERSION = 113;
 const ARTIFACTS_API_VERSION = 109;
+const ARTIFACT_MIGRATION_API_VERSION = 140;
 // A page's rows for its owner, in pages, with table row counts.
 const ARTIFACT_DATA_API_VERSION = 123;
 // sync:artifactDataWatch: an open Data view follows its page's rows.
@@ -2645,12 +2648,34 @@ export class ConvexSync {
     return want !== null && want === this.artifactSlugFromUrl(currentUrl);
   }
 
+  // sync:manageArtifact, with a legacy path hash only when this backend can
+  // move it (API 140). Before the first heartbeat the migration is tried; an
+  // older backend refuses it in validation, before the mutation can run, so
+  // only that failure is tried again without it.
+  private async manageArtifactBackend(source: string, change: Record<string, unknown>): Promise<unknown> {
+    const key = this.deps.key;
+    const migrateFrom = Array.isArray(change.migrateFrom) ? [...new Set(change.migrateFrom.filter((x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x) && x !== source))].slice(0, 4) : [];
+    const withoutMigration = { ...change };
+    delete withoutMigration.migrateFrom;
+    const tooOld = this.backendHeard && (this.backendApiVersion ?? 0) < ARTIFACT_MIGRATION_API_VERSION;
+    const first = migrateFrom.length && !tooOld ? { ...withoutMigration, migrateFrom } : withoutMigration;
+    try {
+      return await this.backend('mutation', 'sync:manageArtifact', { key, source, change: first });
+    } catch (e) {
+      const message = (e as Error)?.message ?? String(e);
+      if (migrateFrom.length && !tooOld && /validator|extra propert|unexpected propert/i.test(message)) {
+        return await this.backend('mutation', 'sync:manageArtifact', { key, source, change: withoutMigration });
+      }
+      throw e;
+    }
+  }
+
   async manageArtifact(source: string, change: Record<string, unknown>): Promise<unknown> {
     const key = this.deps.key;
     if (this.off || !key || !this.ownerKey() || (this.backendHeard && (this.backendApiVersion ?? 0) < ARTIFACTS_API_VERSION)) return { available: false };
     // Before the first heartbeat, ask the deployment directly. A preview
     // restored at launch can find its link without waiting for sync to wake.
-    const result = (await this.backend('mutation', 'sync:manageArtifact', { key, source, change })) as {
+    const result = (await this.manageArtifactBackend(source, change)) as {
       url: string | null;
       visibility?: 'private' | 'public' | null;
       digest?: string | null;
@@ -2699,13 +2724,13 @@ export class ConvexSync {
 
   // A hosted page's own tables, for its owner's Data view in the app
   // (API 123): the page is found by its file, as manageArtifact finds it.
-  async artifactData(source: string, req: Record<string, unknown>, expected?: string): Promise<unknown> {
+  async artifactData(source: string, req: Record<string, unknown>, expected?: string, migrateFrom?: string[]): Promise<unknown> {
     const key = this.deps.key;
     if (this.off || !key || !this.ownerKey()) throw new Error('Connect Threadbear to its backend to see a page\'s data.');
     if (this.backendHeard && (this.backendApiVersion ?? 0) < ARTIFACT_DATA_API_VERSION) {
       throw new Error('Update the Threadbear backend to see a page\'s data.');
     }
-    const status = (await this.backend('mutation', 'sync:manageArtifact', { key, source, change: { action: 'status' } })) as { url: string | null; hasTables?: boolean };
+    const status = (await this.manageArtifactBackend(source, { action: 'status', ...(migrateFrom?.length ? { migrateFrom } : {}) })) as { url: string | null; hasTables?: boolean };
     const slug = status.url ? /\/a\/([a-f0-9]{32})$/.exec(new URL(status.url).pathname)?.[1] : undefined;
     if (!slug || !status.hasTables) throw new Error('This page has no saved data.');
     // The app names the web copy its rows came from: one put up in its place
@@ -2722,11 +2747,11 @@ export class ConvexSync {
   // The web copy an open Data view follows, while the backend can be
   // watched (API 125) and the page has tables; otherwise none, and the app
   // keeps its Refresh.
-  async artifactWatchSlug(source: string): Promise<string | undefined> {
+  async artifactWatchSlug(source: string, migrateFrom?: string[]): Promise<string | undefined> {
     const key = this.deps.key;
     if (this.off || !this.running || !key || !this.ownerKey() || !this.subscriber) return undefined;
     if ((this.backendApiVersion ?? 0) < ARTIFACT_WATCH_API_VERSION) return undefined;
-    const status = (await this.backend('mutation', 'sync:manageArtifact', { key, source, change: { action: 'status' } })) as { url: string | null; hasTables?: boolean };
+    const status = (await this.manageArtifactBackend(source, { action: 'status', ...(migrateFrom?.length ? { migrateFrom } : {}) })) as { url: string | null; hasTables?: boolean };
     if (!status.url || !status.hasTables) return undefined;
     return /\/a\/([a-f0-9]{32})$/.exec(new URL(status.url).pathname)?.[1];
   }
@@ -2739,7 +2764,7 @@ export class ConvexSync {
 
   async syncArtifact(
     source: string,
-    opts: { title: string; bytes: Buffer; digest: string; visibility?: 'private' | 'public'; expected?: string | null },
+    opts: { title: string; bytes: Buffer; digest: string; visibility?: 'private' | 'public'; expected?: string | null; migrateFrom?: string[] },
   ): Promise<unknown> {
     const key = this.deps.key;
     if (this.off || !key || !this.ownerKey() || (this.backendHeard && (this.backendApiVersion ?? 0) < ARTIFACTS_API_VERSION)) {
@@ -2749,20 +2774,18 @@ export class ConvexSync {
     // (returns `visibility`) before uploading any bytes, skips re-uploading
     // unchanged digests, and anchors `expected` so a delayed sync never
     // recreates a web copy that was removed meanwhile.
-    const current = (await this.backend('mutation', 'sync:manageArtifact', {
-      key,
-      source,
-      change: { action: 'status' },
-    })) as {
+    const current = (await this.manageArtifactBackend(source, { action: 'status', ...(opts.migrateFrom?.length ? { migrateFrom: opts.migrateFrom } : {}) })) as {
       url: string | null;
       visibility?: 'private' | 'public' | null;
       digest?: string | null;
       hasTables?: boolean;
       tables?: ArtifactTableSpec[];
       changed: boolean;
+      migratedFrom?: string;
       error?: string;
     };
     if (current.error) throw new Error(current.error);
+    const migration = current.migratedFrom ? { migratedFrom: current.migratedFrom } : {};
 
     // A backend that knows tables (API 121, so its status says hasTables)
     // gets the page's declaration with every upload, empty included, so
@@ -2804,6 +2827,7 @@ export class ConvexSync {
         visibility: result.url ? 'public' : null,
         digest: opts.digest,
         changed: result.changed,
+        ...migration,
       };
     }
 
@@ -2815,6 +2839,7 @@ export class ConvexSync {
         digest: current.digest ?? null,
         hasTables: Boolean(current.hasTables),
         changed: false,
+        ...migration,
       };
     }
 
@@ -2835,6 +2860,7 @@ export class ConvexSync {
           digest: updated.digest ?? opts.digest,
           hasTables: Boolean(current.hasTables),
           changed: updated.changed,
+          ...migration,
         };
       }
       return {
@@ -2844,26 +2870,23 @@ export class ConvexSync {
         digest: current.digest ?? opts.digest,
         hasTables: Boolean(current.hasTables),
         changed: false,
+        ...migration,
       };
     }
 
     const uploadUrl = (await this.backend('mutation', 'sync:iconUploadUrl', { key })) as string;
     const storageId = await this.upload(uploadUrl, opts.bytes, 'application/octet-stream');
-    const result = (await this.backend('mutation', 'sync:manageArtifact', {
-      key,
-      source,
-      change: {
-        action: 'sync',
-        title: opts.title,
-        storageId,
-        digest: opts.digest,
-        expected,
-        ...(opts.visibility ? { visibility: opts.visibility } : {}),
-        ...(tables !== undefined ? { tables } : {}),
-        // The backend checks again against what's stored as it saves: another
-        // sync may have added tables since the status above.
-        ...(tablesAmbiguous ? { tablesAmbiguous } : {}),
-      },
+    const result = (await this.manageArtifactBackend(source, {
+      action: 'sync',
+      title: opts.title,
+      storageId,
+      digest: opts.digest,
+      expected,
+      ...(opts.visibility ? { visibility: opts.visibility } : {}),
+      ...(tables !== undefined ? { tables } : {}),
+      // The backend checks again against what's stored as it saves: another
+      // sync may have added tables since the status above.
+      ...(tablesAmbiguous ? { tablesAmbiguous } : {}),
     })) as { url: string | null; visibility?: 'private' | 'public' | null; digest?: string | null; hasTables?: boolean; changed: boolean; error?: string };
     if (result.error) throw new Error(result.error);
     return {
@@ -2873,6 +2896,7 @@ export class ConvexSync {
       visibility: result.visibility ?? (result.url ? 'private' : null),
       digest: result.digest ?? opts.digest,
       changed: result.changed,
+      ...migration,
     };
   }
 

@@ -6,6 +6,7 @@ import { FakeClock } from '../../src/clock.ts';
 import { nullLogger } from '../../src/log.ts';
 import { LivePagesStore, livePageMethods, pageSource, wireLivePages, type HostedPage, type LivePage } from '../../src/live-pages-store.ts';
 import { pagesInEvent, PIN_TOOL } from '../../src/share-images.ts';
+import { artifactPath, legacyPathHints } from '../../src/artifact-paths.ts';
 import type { Notification } from '../../src/runner.ts';
 import { tmpDir } from '../helpers/tmp.ts';
 
@@ -115,6 +116,66 @@ test('live pages: a link to the same file is the same page', () => {
   assert.equal(row.id, pageSource(file));
   assert.equal(row.path, file);
   assert.equal(row.opens, 2);
+});
+
+test("live pages: rows saved under a link spelling join the file's canonical page", () => {
+  const s = setup();
+  const file = s.page('target.html');
+  const link = path.join(s.dir, 'old-link.html');
+  fs.symlinkSync(file, link);
+  fs.writeFileSync(
+    path.join(s.dir, 'live-pages.json'),
+    JSON.stringify({
+      pages: [
+        { path: link, title: 'Linked copy', threadIds: ['t1'], opens: 1, firstSeenAt: 10, lastOpenedAt: 20 },
+        { path: file, title: 'Canonical copy', threadIds: ['t2'], shownByAgent: true, opens: 2, firstSeenAt: 5, lastOpenedAt: 30 },
+      ],
+    }),
+  );
+  const rows = s.make().list();
+  const row = only(rows);
+  assert.equal(row.id, pageSource(file));
+  assert.equal(row.path, file);
+  assert.equal(row.opens, 3);
+  assert.equal(row.title, 'Linked copy');
+  assert.equal(row.shownByAgent, true);
+  assert.equal(row.at, 30);
+});
+
+test('live pages: a migrated web copy leaves its legacy hash behind', () => {
+  const s = setup();
+  const file = s.page('migrated.html');
+  const legacy = 'a'.repeat(64);
+  const canonical = pageSource(file);
+  const url = `https://site.example/a/${'b'.repeat(32)}`;
+  s.store.managed(legacy, { result: { available: true, url, visibility: 'private', changed: true } });
+  assert.equal(s.store.list().length, 1);
+  s.store.managed(canonical, { path: file, result: { available: true, url, visibility: 'private', changed: false, migratedFrom: legacy } });
+  const row = only(s.store.list());
+  assert.equal(row.id, canonical);
+  assert.equal(row.path, file);
+  assert.equal(row.url, url);
+});
+
+test("live pages: artifact paths use the file's real path, even through a link whose target is not there yet", () => {
+  const dir = fs.realpathSync(tmpDir());
+  const target = path.join(dir, 'target');
+  fs.mkdirSync(target);
+  const link = path.join(dir, 'link');
+  fs.symlinkSync(target, link);
+  const missing = path.join(link, 'missing.html');
+  const identity = artifactPath(missing);
+  const canonical = path.join(target, 'missing.html');
+  assert.equal(identity.path, canonical);
+  assert.equal(identity.source, pageSource(canonical));
+  assert.deepEqual(identity.migrateFrom, [pageSource(missing), pageSource(canonical.replace(/^\/private\//, '/'))]);
+});
+
+test('live pages: a canonical macOS /private path names its former /tmp-style key for migration', () => {
+  assert.deepEqual(legacyPathHints('/private/tmp/x.html', '/private/tmp/x.html'), ['/tmp/x.html']);
+  assert.deepEqual(legacyPathHints('/private/var/folders/x.html', '/private/var/folders/x.html'), ['/var/folders/x.html']);
+  assert.deepEqual(legacyPathHints('/tmp/x.html', '/private/tmp/x.html'), ['/tmp/x.html']);
+  assert.deepEqual(legacyPathHints('/Users/a/x.html', '/Users/a/x.html'), []);
 });
 
 test('live pages: a page whose file has gone says so, and can be taken off the list', () => {
