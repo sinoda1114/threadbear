@@ -609,6 +609,7 @@ oracleProperty({
       'weekly-reset-order-and-prefer-tie',
       'current-sticky',
       'prefer-unknown-room',
+      'prefer-ineligible-unknown-room',
       'ineligible-excluded',
     ],
     constructed: [
@@ -805,6 +806,26 @@ oracleProperty({
         }),
       },
       {
+        // A preferred login whose usage is unknown still loses when it is signed out:
+        // unknown room is not eligibility. The healthy known-room login behind it
+        // makes the wrong early return visible.
+        name: 'prefer-ineligible-unknown-room',
+        enters: ['prefer-ineligible-unknown-room'],
+        build: (base): FailoverHistory => ({
+          ...base,
+          queryProviderIdx: 0,
+          threadIdx: 0,
+          currentIdx: undefined,
+          preferIdx: 0,
+          excludeMask: 0,
+          useFractionalFloor: false,
+          accounts: [
+            makeSimpleAccountSpec({ providerIdx: 0, signedOut: true, hasUsage: false }),
+            makeSimpleAccountSpec({ providerIdx: 0, fivePct: 80, weekPct: 80, weekResetDeltaMins: 200 }),
+          ],
+        }),
+      },
+      {
         name: 'ineligible-excluded',
         enters: ['ineligible-excluded'],
         build: (base): FailoverHistory => ({
@@ -863,6 +884,15 @@ oracleProperty({
     if (plan.pickOpts.prefer !== undefined && expected.picked === plan.pickOpts.prefer) {
       const pref = plan.accounts.find((a) => a.id === plan.pickOpts.prefer);
       if (pref && modelAccountRoom(pref) === undefined) reached.add('prefer-unknown-room');
+    }
+    if (plan.pickOpts.prefer !== undefined) {
+      const pref = plan.accounts.find((a) => a.id === plan.pickOpts.prefer);
+      const hasHealthyAlternative = plan.accounts.some(
+        (a) => a.id !== pref?.id && a.provider === plan.pickOpts.provider && modelLoginOk(a) && modelAccountRoom(a) !== undefined,
+      );
+      if (pref && modelLoginOut(pref) && modelAccountRoom(pref) === undefined && hasHealthyAlternative) {
+        reached.add('prefer-ineligible-unknown-room');
+      }
     }
     const eligibleMains = plan.pool.accountIds
       .map((id) => plan.accounts.find((a) => a.id === id))
@@ -1350,6 +1380,7 @@ oracleProperty({
       'parse-invalid-rejected',
       'signed-out-or-plan-ended',
       'blocked-no-holding-fallback',
+      'blocked-no-holding-reset-at-now',
       'exact-boundaries',
       'pct-one-not-holding',
       'spend-limit-with-room',
@@ -1502,6 +1533,21 @@ oracleProperty({
         }),
       },
       {
+        // A reset exactly at now is not a future reset. With no holding window
+        // and no active dryUntil, backAt must stay unknown rather than waking now.
+        name: 'blocked-no-holding-reset-at-now',
+        enters: ['blocked-no-holding-reset-at-now'],
+        build: (base): WindowResetHistory => ({
+          ...base,
+          signedOut: false,
+          planEnded: false,
+          blocked: true,
+          dryKind: 'none',
+          messageSpec: { ...DEFAULT_MSG_SPEC, durationKind: 'none', prefixKind: 'none' },
+          windows: [{ kind: 'five_hour', pctMode: 'one', pctVal: 1, resetKind: 'now', resetDeltaMins: 10 }],
+        }),
+      },
+      {
         // Exact boundaries: resetsAt === now (not future!), dryUntil === Infinity, huge overflow duration.
         name: 'exact-boundaries',
         enters: ['exact-boundaries'],
@@ -1621,6 +1667,14 @@ oracleProperty({
     }
     if (!plan.account.signedOut && !plan.account.planEnded && plan.account.usage?.blocked && exhausted.length === 0 && !activeDry && main.length > 0) {
       reached.add('blocked-no-holding-fallback');
+      const minPct = Math.min(...main.map((w) => w.remainingPercent));
+      if (
+        main.some(
+          (w) => w.remainingPercent === minPct && w.resetsAt !== undefined && Date.parse(w.resetsAt) === plan.now,
+        )
+      ) {
+        reached.add('blocked-no-holding-reset-at-now');
+      }
     }
     if (
       main.some((w) => w.resetsAt !== undefined && Date.parse(w.resetsAt) === plan.now) ||
@@ -4076,20 +4130,29 @@ oracleProperty({
   },
   driver: (plan, observe) => {
     try {
+      // A throw is part of validatePools' public result for this law, so record
+      // it beside each call instead of letting one bad entry erase the rest.
+      const validationOf = (raw: unknown): unknown => {
+        try {
+          return validatePools(raw, plan.accounts);
+        } catch (err) {
+          return { threw: err instanceof Error ? err.message : String(err) };
+        }
+      };
       const defaults = defaultPools(plan.accounts, plan.notes, plan.folders);
       observe('defaultPools', defaults);
-      observe('defaultPoolsValid', validatePools(defaults, plan.accounts));
+      observe('defaultPoolsValid', validationOf(defaults));
       observe('readPools', readPools({ pools: plan.rawPools, accountNotes: plan.notes }, plan.accounts, plan.folders));
-      observe('validateRaw', validatePools(plan.rawPools, plan.accounts));
+      observe('validateRaw', validationOf(plan.rawPools));
       const rawArr = Array.isArray(plan.rawPools) ? (plan.rawPools as unknown[]) : undefined;
       if (rawArr) {
         observe(
           'perEntryValidations',
-          rawArr.map((entry) => validatePools([entry], plan.accounts)),
+          rawArr.map((entry) => validationOf([entry])),
         );
         observe(
           'pairValidations',
-          rawArr.slice(1).map((entry, idx) => validatePools([rawArr[idx], entry], plan.accounts)),
+          rawArr.slice(1).map((entry, idx) => validationOf([rawArr[idx], entry])),
         );
       }
     } catch (err) {
@@ -4099,6 +4162,25 @@ oracleProperty({
   check: (plan, observations, expected): Verdict => {
     const err = observationOf(observations, 'error');
     if (err) return violation('error', `unexpected error: ${String(err.value)}`, 'pool-list validity');
+    const validationShapeProblem = (value: unknown): string | undefined => {
+      if (typeof value !== 'object' || value === null) return `validation result is ${String(value)}`;
+      const v = value as { threw?: unknown; pools?: unknown; error?: unknown };
+      if (v.threw !== undefined) return `validatePools threw: ${String(v.threw)}`;
+      if (v.error !== undefined) return typeof v.error === 'string' && v.error.length > 0 ? undefined : 'error is not a descriptive string';
+      return Array.isArray(v.pools) ? undefined : 'result has neither a pools array nor an error string';
+    };
+    const validationValues: Array<[string, unknown]> = [
+      ['defaultPoolsValid', observationOf(observations, 'defaultPoolsValid')?.value],
+      ['validateRaw', observationOf(observations, 'validateRaw')?.value],
+    ];
+    const perEntry = observationOf(observations, 'perEntryValidations')?.value;
+    if (Array.isArray(perEntry)) perEntry.forEach((value, i) => validationValues.push([`perEntryValidations[${i}]`, value]));
+    const pairs = observationOf(observations, 'pairValidations')?.value;
+    if (Array.isArray(pairs)) pairs.forEach((value, i) => validationValues.push([`pairValidations[${i}]`, value]));
+    for (const [checkpoint, value] of validationValues) {
+      const problem = validationShapeProblem(value);
+      if (problem) return violation(checkpoint, problem, 'pool-list validity');
+    }
     const defaultValid = observationOf(observations, 'defaultPoolsValid')?.value as ExpectedValidation | undefined;
     // The law is independent of the model's own pool construction: whatever
     // the expected list is, validating the built-in list must succeed, with
