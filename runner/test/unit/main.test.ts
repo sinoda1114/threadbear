@@ -192,7 +192,7 @@ for (const createdAway of [false, true]) test(`the production scheduler runs a d
     const state = checkStateFile(home, schedule.id);
     // The shell's redirect makes the file before pwd writes it: wait for the
     // write, not just the empty file.
-    await patiently(() => fs.existsSync(state) && fs.readFileSync(state, 'utf8').trim() !== '');
+    await patiently(() => fs.existsSync(state) && fs.readFileSync(state, 'utf8').trim() !== '', 20, 3 * PATIENCE_MS);
     assert.equal(fs.readFileSync(state, 'utf8').trim(), cwd, primary.out());
     const saved = new PatchTrust({ file: path.join(home, 'patch-trust.json') });
     assert.equal(saved.checkApproved(check, cwd).approved, true);

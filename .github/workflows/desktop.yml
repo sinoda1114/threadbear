@@ -32,6 +32,7 @@ on:
       - runner/src/reviews.ts
       - runner/src/safe-cut.ts
       - runner/src/samples.ts
+      - runner/src/wake-when.ts
       - runner/src/well-formed-json.ts
       - web/src/sections.ts
       - web/src/format.ts
@@ -51,6 +52,7 @@ on:
       - runner/src/reviews.ts
       - runner/src/safe-cut.ts
       - runner/src/samples.ts
+      - runner/src/wake-when.ts
       - runner/src/well-formed-json.ts
       - web/src/sections.ts
       - web/src/format.ts

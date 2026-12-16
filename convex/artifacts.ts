@@ -126,7 +126,7 @@ export const artifactListPage = v.object({ page: v.array(artifactListItem), curs
 const ARTIFACT_LIST_PAGE = 200;
 const ARTIFACT_LIST_PAGE_BYTES = 4 * 1024 * 1024;
 export async function listArtifacts(ctx: QueryCtx, cursor?: string | null, numItems?: number): Promise<(typeof artifactListItem.type)[] | (typeof artifactListPage.type)> {
-  const list = (rows: { slug: string; title: string; visibility?: ArtifactVisibility; hasTables?: boolean; source?: string; bytes?: number; updatedAt?: number }[]) =>
+  const list = (rows: { _creationTime: number; slug: string; title: string; visibility?: ArtifactVisibility; hasTables?: boolean; source?: string; bytes?: number; updatedAt?: number }[]) =>
     rows.map((row) => ({
       url: artifactUrl(row.slug),
       title: row.title,
@@ -134,12 +134,12 @@ export async function listArtifacts(ctx: QueryCtx, cursor?: string | null, numIt
       hasTables: Boolean(row.hasTables),
       ...(row.source !== undefined ? { source: row.source } : {}),
       ...(row.bytes !== undefined ? { bytes: row.bytes } : {}),
-      ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
+      updatedAt: row.updatedAt ?? Math.floor(row._creationTime),
     }));
-  // From API 138 it goes a page at a time, as rows from before file
+  // From API 142 it goes a page at a time, as rows from before file
   // storage carry their whole page and a deployment's whole list can be
   // more than one call may read. Without a cursor the answer is the old
-  // bounded array, for a runner from before 138.
+  // bounded array, for a runner from before 142.
   if (cursor !== undefined) {
     const got = await ctx.db
       .query('artifacts')
