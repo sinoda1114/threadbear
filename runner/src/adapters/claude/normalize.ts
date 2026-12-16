@@ -616,7 +616,7 @@ export function parseClaudeUsage(reply: AnyMsg | null, email?: string): Extract<
     const used = [row.percent_precise, row.utilization_precise, row.percent, row.utilization].find(Number.isFinite);
     if (used === undefined) return;
     const window: UsageWindow = { ...shape, remainingPercent: Math.max(0, Math.min(100, Math.round((100 - used) * 100) / 100)) };
-    if (typeof row.resets_at === 'string' && Number.isFinite(Date.parse(row.resets_at))) window.resetsAt = new Date(row.resets_at).toISOString();
+    if (typeof row.resets_at === 'string' && Number.isFinite(Date.parse(row.resets_at))) window.resetsAt = row.resets_at;
     byTitle.set(shape.title, window);
   }
   function addModel(name: unknown, row: AnyMsg) {

@@ -145,7 +145,7 @@ export class LimitRecheck {
     if (this.stopped) return;
     const account = this.deps.accounts().find((a) => a.id === accountId);
     const adapter = account ? this.deps.adapters[account.provider] : undefined;
-    if (!adapter?.limitsPollMs || adapter.limitsPollAfterTurn === false || !adapter.readLimits) return;
+    if (account?.provider === 'claude' || !adapter?.limitsPollMs || adapter.limitsPollAfterTurn === false || !adapter.readLimits) return;
     const at = this.deps.clock.now() + AFTER_TURN_DELAY_MS;
     this.wanted.set(accountId, Math.max(at, this.wanted.get(accountId) ?? 0));
     this.soonFor(accountId);

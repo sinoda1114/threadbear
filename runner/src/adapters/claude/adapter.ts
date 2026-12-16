@@ -17,7 +17,7 @@ import type { SlashCommand } from '../../slash-commands.ts';
 import { frontmatter } from '../../claude-trust.ts';
 import { cutPointBefore, sessionTranscriptPath } from '../../transcripts.ts';
 import type { Logger } from '../../log.ts';
-import { ClaudeNormalizer, fileContext, parseClaudeUsage } from './normalize.ts';
+import { ClaudeNormalizer, fileContext } from './normalize.ts';
 import { cliBinaryKey, groupSpawner, type ProcessRegistry } from '../../proc.ts';
 import { prepareImageForModel } from '../../media.ts';
 import { placePictures } from '../../pictures.ts';
@@ -209,18 +209,17 @@ export class ClaudeAdapter implements AgentAdapter {
     return this.readWithoutTurn(account, 'models', signal, async (q) => modelChoices((await q.initializationResult()).models ?? []));
   }
 
-  readonly limitsPollMs = 10 * 60_000;
-
   async readLimits(account: Account, signal = AbortSignal.timeout(30_000)): Promise<Extract<AdapterOutput, { kind: 'limits' }> | null> {
     if (account.yearToken && !account.email) return null;
     try {
       return await this.readWithoutTurn(account, 'limits', signal, async (q) => {
-        const email = (await q.accountInfo()).email?.trim();
+        const info = await q.accountInfo();
+        const email = info.email?.trim();
         // A year token takes precedence for turns. Its folder can still
         // have a regular sign-in belonging to someone else.
         if (account.yearToken && (!email || email.toLowerCase() !== account.email?.toLowerCase())) return null;
         const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-        return parseClaudeUsage(usage, email);
+        return limitsFromUsage(usage, info);
       });
     } catch {
       // Older CLIs lack this control. A failed probe says nothing about
@@ -253,47 +252,6 @@ export class ClaudeAdapter implements AgentAdapter {
     } finally {
       signal.removeEventListener('abort', onAbort);
       prompt.end();
-      try {
-        q.close();
-      } catch {
-        // already closed
-      }
-      abort.abort();
-    }
-  }
-
-  // Reads the login's current plan usage without a turn. The official CLI
-  // owns its OAuth login; Threadbear only starts it with no prompt and asks
-  // the get_usage control method, as its own /usage screen does. No settings
-  // or tools load, and skipBehaviors keeps the read off local transcripts.
-  async readLimits(account: Account): Promise<Extract<AdapterOutput, { kind: 'limits' }> | null> {
-    const { deps } = this;
-    const never = { async *[Symbol.asyncIterator]() { await new Promise<never>(() => {}); } } as AsyncIterable<SDKUserMessage>;
-    const abort = new AbortController();
-    const options: Options = {
-      cwd: os.tmpdir(),
-      pathToClaudeCodeExecutable: deps.claudePath,
-      env: cliEnv(account),
-      settingSources: [],
-      tools: [],
-      abortController: abort,
-      spawnClaudeCodeProcess: groupSpawner(deps.registry, deps.log, () => {}, `limits:${account.id}`),
-    };
-    const queryFn = deps.queryFn ?? sdkQuery;
-    const q = queryFn({ prompt: never, options });
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('get_usage took too long')), 30_000);
-    });
-    try {
-      const work = Promise.all([
-        q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
-        q.accountInfo().catch(() => undefined),
-      ]);
-      const [usage, info] = await Promise.race([work, deadline]);
-      return limitsFromUsage(usage, info);
-    } finally {
-      if (timer) clearTimeout(timer);
       try {
         q.close();
       } catch {
