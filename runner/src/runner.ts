@@ -6864,7 +6864,6 @@ export class Runner {
     const ordinary = (q.origin === undefined || q.origin === 'phone')
       && !q.scheduleId
       && !q.wakeReason
-      && !q.helperRunId
       && !q.beforeMessage
       && !q.retryAfterInterrupt
       && !q.reviewId

@@ -19,7 +19,6 @@ import { call, load, memoryBackend } from './convex-memory.ts';
 import { ConvexSync, isNoteForBackend } from '../../src/sync.ts';
 import { Relay } from '../../src/relay.ts';
 import { nullLogger } from '../../src/log.ts';
-import { isPlaceNote } from '../../src/place-notes.ts';
 import type { Ask, ImageRef, LabReviewLedger, LooseEnd } from '../../src/protocol.ts';
 import type { Post, Upload } from '../../src/sync.ts';
 

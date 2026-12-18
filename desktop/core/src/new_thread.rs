@@ -1288,7 +1288,6 @@ impl Draft<'_> {
         let weekly = if account.signed_out || account.plan_ended {
             Some(0.)
         } else if let Some(u) = usage.as_ref() {
-            let week = u.windows.iter().find(|w| w.kind == "weekly");
             if u.blocked {
                 Some(0.)
             } else {

@@ -519,7 +519,7 @@ test('ConvexSync carries legacy page hashes only to a backend that can move them
     cs.stop();
     return calls;
   };
-  assert.equal('migrateFrom' in (await heard(143))[0], false);
+  assert.equal('migrateFrom' in (await heard(148))[0], false);
   assert.deepEqual((await heard(BACKEND_API_VERSION))[0].migrateFrom, [legacy]);
 
   // A sync's answer carries the move through too: the Live pages list uses it
@@ -657,7 +657,7 @@ test('ConvexSync lists hosted pages only from an owner backend of API 137, with 
   old.cs.stop();
 });
 
-test('ConvexSync pages through hosted pages on an API 142 backend', async () => {
+test('ConvexSync pages through hosted pages on an API 147 backend', async () => {
   const h = makeHarness();
   const cursors: unknown[] = [];
   const row = (n: number) => ({ url: `https://test.convex.site/a/${String(n).repeat(32)}`, title: `Page ${n}`, visibility: 'public', hasTables: false });

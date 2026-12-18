@@ -2707,7 +2707,7 @@ export class ConvexSync {
   }
 
   // sync:manageArtifact, with a legacy path hash only when this backend can
-  // move it (API 144). Before the first heartbeat the migration is tried; an
+  // move it (API 149). Before the first heartbeat the migration is tried; an
   // older backend refuses it in validation, before the mutation can run, so
   // only that failure is tried again without it.
   private async manageArtifactBackend(source: string, change: Record<string, unknown>): Promise<unknown> {
@@ -2761,7 +2761,7 @@ export class ConvexSync {
       const rows = (await this.backend('query', 'sync:artifactsList', { key })) as HostedPage[];
       return rewrite(rows);
     }
-    // API 142: read the whole list a page at a time. Rows from before file
+    // API 147: read the whole list a page at a time. Rows from before file
     // storage carry their page itself, so one unbounded read can be more
     // than Convex answers.
     const rows: HostedPage[] = [];

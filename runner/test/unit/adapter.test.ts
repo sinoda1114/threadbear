@@ -1882,7 +1882,7 @@ test('Claude readLimits asks a promptless CLI for get_usage and polls without an
       close: () => { state.closed = true; },
     };
   }) as never;
-  const adapter = new ClaudeAdapter({ claudePath: '/nonexistent', registry: new ProcessRegistry(dir, nullLogger), log: nullLogger, queryFn: fn, sandboxProblem: () => undefined });
+  const adapter = new ClaudeAdapter({ claudePath: '/nonexistent', registry: new ProcessRegistry(dir, nullLogger), log: nullLogger, queryFn: fn });
   const reading = await adapter.readLimits!({ id: 'claude-3', provider: 'claude', title: 'x', configDir: dir });
   assert.equal(reading?.blocked, false);
   assert.equal(reading?.email, 'someone@example.com');
