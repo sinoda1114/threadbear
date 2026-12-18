@@ -648,17 +648,37 @@
 //    for the desktop viewer. Earlier backends still offer Open on web.
 // 141: Tasks workspace. A heartbeat opts in to capture from the phone and
 // browser. Tasks can have several projects, tags and an activity history.
-// 142: sync:artifactsList takes optional `cursor` and `numItems` and pages
+// API 142: phone:create accepts a retry key for queued text threads.
+// API 143: the other-runner lists can say when a personal cloud runner can be woken.
+// 144: which runners get the main Mac's memory is the owner's word, one
+//    runner at a time (runners.memoryAccess; sync:setRunnerMemoryAccess and
+//    sync:listRunnerMemoryAccess, owner only). sync:memorySince answers a
+//    runner key not switched on with no rows, `seq` 0 and `access` ("off" or
+//    "unset"; "on" with its rows otherwise), and sync:offerMemory refuses it.
+//    Never chosen counts as not on, so every runner with a key of its own
+//    stops getting memory until the main Mac switches it on. A runner from
+//    before reads the answer as nothing new and keeps what it has; a backend
+//    from before gives no `access`, which a runner takes as on.
+// 145: thread rows carry `doneTasks` ({ closes: [{ taskId, number, title,
+//    on }], offers: [{ text, number? }] }), the done card's Tasks strip with
+//    the Tasks experiment on, and phone:update takes `{ trackOffer: text }`
+//    and `{ taskClosing: { taskId, on } }` for its ticks
+//    (docs/protocol/task-workspace.md, "On the phone and the website"). An
+//    older runner sends no strip, so no app offers the ticks to it.
+// 146: sync:deleteProjectTasks removes tasks the user deleted for good, with
+//    their activity, and keeps the runner's task counts right. A runner from
+//    before never calls it; one from after won't call it on an older backend.
+// 147: sync:artifactsList takes optional `cursor` and `numItems` and pages
 //    through the hosted pages (`{ page, cursor, done }`), since old rows
 //    holding their HTML can make the whole list more than one call may
 //    read. Without `cursor` the answer stays the old bounded array, for a
-//    runner from before 142.
-// 144: sync:manageArtifact takes optional `migrateFrom` path hashes. When
+//    runner from before 147.
+// 149: sync:manageArtifact takes optional `migrateFrom` path hashes. When
 //    the canonical source has no row and one of those does, the row itself
 //    moves to the canonical source, keeping its link, storage and tables.
-// 143: thread rows can carry `outside` (the short source whose hold is on
+// 148: thread rows can carry `outside` (the short source whose hold is on
 //    the thread). relay:fileRequest takes that synced state over the asking
 //    runner's own say-so, so an omitted or different `outside` there can't
 //    drop a hold the backend knows. A runner sends it only to a backend of
-//    143 or later.
-export const API_VERSION = 144;
+//    148 or later.
+export const API_VERSION = 149;

@@ -267,7 +267,6 @@ export const newThreadsPart = {
     creatorMode?: PermissionMode;
     fromThread?: true;
     detached?: boolean;
-    coordinatorHelperFor?: string;
     id?: string;
     queueOnly?: boolean;
     keepPick?: boolean;
@@ -294,7 +293,7 @@ export const newThreadsPart = {
     this.threads.set(rec.id, st);
     // What Mike picked last is what the next thread starts on, so a
     // schedule's own login or pool (a 9:00 standup's) doesn't move it.
-    if (params.keepPick || params.origin === 'schedule' || params.coordinatorHelperFor) {
+    if (params.keepPick || params.origin === 'schedule') {
       /* keep the last pick */
     } else if (!poolId) this.rememberAccount(account.id);
     else if (params.poolId !== undefined) this.rememberPool(poolId);
@@ -325,7 +324,6 @@ export const newThreadsPart = {
     creatorMode?: PermissionMode;
     fromThread?: true;
     detached?: boolean;
-    coordinatorHelperFor?: string;
     id?: string;
     queueOnly?: boolean;
   }, ids?: { id: string; sessionId: string }, probed?: ReadonlySet<string>): { rec: ThreadRecord; account: Account; poolId?: string; notes: string[]; loginNote?: string } {
@@ -375,7 +373,7 @@ export const newThreadsPart = {
     }
     accountId ??= this.defaultAccountId();
     const account = this.accounts.get(accountId);
-    if (!account) throw new RpcError(ErrorCode.accountNotFound, `No account called ${accountId}`);
+    if (!account) throw new RpcError(ErrorCode.accountNotFound, accountId === 'codex-main' ? this.formatLoginNotice(accountId, 'codex') : `No account called ${accountId}`);
     const fallbackModel = usesFallback ? this.scheduleFallbackModel(account, this.clock.now()) : undefined;
     if (usesFallback) model = fallbackModel ?? undefined;
     this.checkProvider(account);
@@ -411,7 +409,6 @@ export const newThreadsPart = {
       lastTurnCompletedSeq: 0,
       queue: [],
       pendingApprovals: [],
-      ...(params.coordinatorHelperFor ? { coordinatorHelperFor: params.coordinatorHelperFor } : {}),
     };
     const selectedModel = usesFallback ? model : model || this.defaultModelFor(account.provider);
     const checked = this.checkSettings(account, selectedModel, params.effort ?? this.defaultEffortFor(account.provider));
