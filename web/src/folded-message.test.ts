@@ -51,6 +51,9 @@ test('a folded agent message can hide the sending thread on a public page', () =
   assert.deepEqual(foldedMessage({ role: 'user', origin: 'schedule', text: '[Scheduled: "Email doorbell", Every hour]\nCheck.' }, true), {
     kind: 'schedule',
     title: 'Email doorbell',
+    when: 'Every hour',
+    found: undefined,
+    body: 'Check.',
     gist: 'Check.',
   });
 });

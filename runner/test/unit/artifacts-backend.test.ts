@@ -519,7 +519,7 @@ test('ConvexSync carries legacy page hashes only to a backend that can move them
     cs.stop();
     return calls;
   };
-  assert.equal('migrateFrom' in (await heard(148))[0], false);
+  assert.equal('migrateFrom' in (await heard(158))[0], false);
   assert.deepEqual((await heard(BACKEND_API_VERSION))[0].migrateFrom, [legacy]);
 
   // A sync's answer carries the move through too: the Live pages list uses it

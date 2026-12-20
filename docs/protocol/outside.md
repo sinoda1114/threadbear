@@ -106,7 +106,7 @@ desktop app confirms first via an alert dialog before sending it):
   schedules) starts held back, on another runner too (the `create` command
   and a runner key's request carry `outside`, the source as the thread asked,
   from backend API 135; a runner key's request is checked against the asking
-  thread's synced hold from API 148, so its own say-so can't drop one the
+  thread's synced hold from API 158, so its own say-so can't drop one the
   backend knows; an older backend would drop it, so the start is refused
   through one, and a runner from before 10 Dec 2026 ignores it and starts
   the thread free, as before), and its `send_message`, `tb send`,

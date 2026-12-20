@@ -44,7 +44,7 @@ import type { AddTextAnswer, DropAnswer, ArchiveTextBackend, TextThreadAnswer } 
 import type { ArchiveLimits } from './archive-limits.ts';
 import { agentsStillWorking, ARCHIVE_VERDICTS, ErrorCode, isEffortLevel, isPermissionMode, isProvider, remoteCreateModeOf, sentByAgent } from './protocol.ts';
 import { askRuleOf, literal, unliteral, type AskViews } from './rule-cards.ts';
-import type { Account, ArchiveVerdict, UnarchiveVerdict, ApprovalDecision, ApprovalOption, AskAnswer, DesignReview, EffortLevel, ReviewDraft, ImageRef, LabReviewLedger, EventBody, OpenAsk, OpenAsk, PermissionMode, PersistedEvent, Pool, Project, Provider, Question, ReplyButton, Schedule, ThreadStartedBy, ThreadSummary } from './protocol.ts';
+import type { Account, ArchiveVerdict, UnarchiveVerdict, ApprovalDecision, ApprovalOption, AskAnswer, DesignReview, EffortLevel, ReviewDraft, ImageRef, LabReviewLedger, EventBody, OpenAsk, PermissionMode, PersistedEvent, Pool, Project, Provider, Question, ReplyButton, Schedule, ThreadStartedBy, ThreadSummary } from './protocol.ts';
 import { REMOTE_ALLOW_REFUSED, remoteAllowRefused, remoteCardShowsAll, summaryField } from './tools.ts';
 import type { Notification } from './runner.ts';
 import type { ScheduleBackend, StoredSchedule } from './schedules.ts';
@@ -2776,7 +2776,7 @@ export class ConvexSync {
   }
 
   // sync:manageArtifact, with a legacy path hash only when this backend can
-  // move it (API 149). Before the first heartbeat the migration is tried; an
+  // move it (API 159). Before the first heartbeat the migration is tried; an
   // older backend refuses it in validation, before the mutation can run, so
   // only that failure is tried again without it.
   private async manageArtifactBackend(source: string, change: Record<string, unknown>): Promise<unknown> {
@@ -2830,7 +2830,7 @@ export class ConvexSync {
       const rows = (await this.backend('query', 'sync:artifactsList', { key })) as HostedPage[];
       return rewrite(rows);
     }
-    // API 147: read the whole list a page at a time. Rows from before file
+    // API 157: read the whole list a page at a time. Rows from before file
     // storage carry their page itself, so one unbounded read can be more
     // than Convex answers.
     const rows: HostedPage[] = [];

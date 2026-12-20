@@ -18,7 +18,6 @@ import { FakeAccounts, makeHarness, tick, tmpDir, withCodex } from './fakes.ts';
 import { call, load, memoryBackend } from './convex-memory.ts';
 import { ConvexSync, isNoteForBackend } from '../../src/sync.ts';
 import type { AdapterOutput } from '../../src/adapters/types.ts';
-import { ConvexSync } from '../../src/sync.ts';
 import { Relay } from '../../src/relay.ts';
 import { nullLogger } from '../../src/log.ts';
 import type { Ask, ImageRef, LabReviewLedger, LooseEnd } from '../../src/protocol.ts';

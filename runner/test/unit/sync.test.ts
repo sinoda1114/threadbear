@@ -2100,82 +2100,89 @@ test("a gone folder's move goes up as a note row, and no other folder note does"
 // the notes joining it to its source (codex review, 6 Dec).
 test("a queued message's split notes go up as note rows", () => {
   const at = '2026-12-06T10:00:00.000Z';
+  const assertNote = (actual: unknown, expected: unknown) => {
+    if (expected && typeof expected === 'object' && 'text' in expected && typeof expected.text === 'string') {
+      assert.deepEqual(actual, { ...expected, noteCard: noteCard(expected.text) });
+    } else {
+      assert.deepEqual(actual, expected);
+    }
+  };
   // Both notes are plain words, so the rows go up as written; the
   // parity scenario checks them reaching another Mac and the phone.
   const source = "Split a queued message into its own thread: “do the thing”";
   const target = "Split from first: this message was queued behind another turn there.";
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text: source, split: true } as never), { threadId: 't', seq: 4, role: 'note', text: source, at });
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text: source, split: true } as never), { threadId: 't', seq: 4, role: 'note', text: source, at });
+  assertNote(toMessageDoc('t2', { type: 'system.note', seq: 1, ts: at, threadId: 't2', text: target, split: true } as never), { threadId: 't2', seq: 1, role: 'note', text: target, at });
   // Every synced note flattens its links, every link it holds included —
   // a note logged while the split notes still carried theirs, and any
   // other note whose title or name kept one (a split-only match would
   // have let those through, codex review 6 Dec).
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 6, ts: at, threadId: 't', text: 'Split a queued message into [its own thread](thread:t2): “Do [that](https://x) next”', split: true } as never), { threadId: 't', seq: 6, role: 'note', text: 'Split a queued message into its own thread: “Do that next”', at });
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 2, ts: at, threadId: 't2', text: 'Split from [first](thread:t): this message was queued behind another turn there.', split: true } as never), { threadId: 't2', seq: 2, role: 'note', text: target, at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 6, ts: at, threadId: 't', text: 'Split a queued message into [its own thread](thread:t2): “Do [that](https://x) next”', split: true } as never), { threadId: 't', seq: 6, role: 'note', text: 'Split a queued message into its own thread: “Do that next”', at });
+  assertNote(toMessageDoc('t2', { type: 'system.note', seq: 2, ts: at, threadId: 't2', text: 'Split from [first](thread:t): this message was queued behind another turn there.', split: true } as never), { threadId: 't2', seq: 2, role: 'note', text: target, at });
   const markdownTitle = 'Split from Check [the PR](https://github.com/x/y/pull/9) first: this message was queued behind another turn there.';
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 3, ts: at, threadId: 't2', text: markdownTitle, split: true } as never), { threadId: 't2', seq: 3, role: 'note', text: 'Split from Check the PR first: this message was queued behind another turn there.', at });
+  assertNote(toMessageDoc('t2', { type: 'system.note', seq: 3, ts: at, threadId: 't2', text: markdownTitle, split: true } as never), { threadId: 't2', seq: 3, role: 'note', text: 'Split from Check the PR first: this message was queued behind another turn there.', at });
   const threadLinkTitle = 'Split from Review [other](thread:abc) today: this message was queued behind another turn there.';
-  assert.deepEqual(toMessageDoc('t2', { type: 'system.note', seq: 5, ts: at, threadId: 't2', text: threadLinkTitle, split: true } as never), { threadId: 't2', seq: 5, role: 'note', text: 'Split from Review other today: this message was queued behind another turn there.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 7, ts: at, threadId: 't', text: 'Moved to [alex](thread:x): the 5-hour limit hit.', login: true } as never), { threadId: 't', seq: 7, role: 'note', text: 'Moved to alex: the 5-hour limit hit.', at });
+  assertNote(toMessageDoc('t2', { type: 'system.note', seq: 5, ts: at, threadId: 't2', text: threadLinkTitle, split: true } as never), { threadId: 't2', seq: 5, role: 'note', text: 'Split from Review other today: this message was queued behind another turn there.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 7, ts: at, threadId: 't', text: 'Moved to [alex](thread:x): the 5-hour limit hit.', login: true } as never), { threadId: 't', seq: 7, role: 'note', text: 'Moved to alex: the 5-hour limit hit.', at });
   // Words that only hold the marks — no real target — stay as written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 8, ts: at, threadId: 't', text: 'Back in; see handlers[0](event) for it.', login: true } as never), { threadId: 't', seq: 8, role: 'note', text: 'Back in; see handlers[0](event) for it.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 8, ts: at, threadId: 't', text: 'Back in; see handlers[0](event) for it.', login: true } as never), { threadId: 't', seq: 8, role: 'note', text: 'Back in; see handlers[0](event) for it.', at });
   // Other link shapes flatten: a file path, a bare host, a paren inside
   // the target. A scheme's colon followed by a space, a spread `...arg`,
   // aren't links and stay.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 9, ts: at, threadId: 't', text: 'See [the guide](docs/guide.md) and [it](www.example.com).', login: true } as never), { threadId: 't', seq: 9, role: 'note', text: 'See the guide and it.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 10, ts: at, threadId: 't', text: 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.', login: true } as never), { threadId: 't', seq: 10, role: 'note', text: 'See Mercury now.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 11, ts: at, threadId: 't', text: 'As [1](note: see above) says, handlers[0](...args) does it.', login: true } as never), { threadId: 't', seq: 11, role: 'note', text: 'As [1](note: see above) says, handlers[0](...args) does it.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 9, ts: at, threadId: 't', text: 'See [the guide](docs/guide.md) and [it](www.example.com).', login: true } as never), { threadId: 't', seq: 9, role: 'note', text: 'See the guide and it.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 10, ts: at, threadId: 't', text: 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.', login: true } as never), { threadId: 't', seq: 10, role: 'note', text: 'See Mercury now.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 11, ts: at, threadId: 't', text: 'As [1](note: see above) says, handlers[0](...args) does it.', login: true } as never), { threadId: 't', seq: 11, role: 'note', text: 'As [1](note: see above) says, handlers[0](...args) does it.', at });
   // A paragraph separator in a label keeps the link marks from reading
   // as one — squash it to a space and the next pass would take the link
   // the words never had. It stays a break in the row.
   for (const sep of ['\u2028', '\u2029']) {
     const broken = `See [a${sep}b](https://target.example) now.`;
-    assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: broken, split: true } as never), { threadId: 't', seq: 21, role: 'note', text: broken, at });
+    assertNote(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: broken, split: true } as never), { threadId: 't', seq: 21, role: 'note', text: broken, at });
   }
   // Trailing blanks past the bound aren't words left behind — the row
   // ends whole, without the cut mark.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: `done${' '.repeat(5000)}`, split: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'done', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: `done${' '.repeat(5000)}`, split: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'done', at });
   // A name with an unknown extension, a bracket inside a label, a link
   // inside code: a link shape, real words, and not a link.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 12, ts: at, threadId: 't', text: 'Fix handlers[0](event.target) crash.', login: true } as never), { threadId: 't', seq: 12, role: 'note', text: 'Fix handlers[0](event.target) crash.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 13, ts: at, threadId: 't', text: 'See [[prod] deploy](https://x) done.', login: true } as never), { threadId: 't', seq: 13, role: 'note', text: 'See [prod] deploy done.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 14, ts: at, threadId: 't', text: 'Run `handlers[0](https://x)` first.', login: true } as never), { threadId: 't', seq: 14, role: 'note', text: 'Run `handlers[0](https://x)` first.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 12, ts: at, threadId: 't', text: 'Fix handlers[0](event.target) crash.', login: true } as never), { threadId: 't', seq: 12, role: 'note', text: 'Fix handlers[0](event.target) crash.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 13, ts: at, threadId: 't', text: 'See [[prod] deploy](https://x) done.', login: true } as never), { threadId: 't', seq: 13, role: 'note', text: 'See [prod] deploy done.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 14, ts: at, threadId: 't', text: 'Run `handlers[0](https://x)` first.', login: true } as never), { threadId: 't', seq: 14, role: 'note', text: 'Run `handlers[0](https://x)` first.', at });
   // An unmatched `[` or backtick, and a link nested in words that only
   // hold the marks, don't stop the real links flattening.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 15, ts: at, threadId: 't', text: 'See [draft, then [the guide](https://x).', login: true } as never), { threadId: 't', seq: 15, role: 'note', text: 'See [draft, then the guide.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 16, ts: at, threadId: 't', text: "it's `x and [a](https://y) too", login: true } as never), { threadId: 't', seq: 16, role: 'note', text: "it's `x and a too", at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 17, ts: at, threadId: 't', text: 'Run handlers[[a](https://x)](event) now.', login: true } as never), { threadId: 't', seq: 17, role: 'note', text: 'Run handlers[a](event) now.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 15, ts: at, threadId: 't', text: 'See [draft, then [the guide](https://x).', login: true } as never), { threadId: 't', seq: 15, role: 'note', text: 'See [draft, then the guide.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 16, ts: at, threadId: 't', text: "it's `x and [a](https://y) too", login: true } as never), { threadId: 't', seq: 16, role: 'note', text: "it's `x and a too", at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 17, ts: at, threadId: 't', text: 'Run handlers[[a](https://x)](event) now.', login: true } as never), { threadId: 't', seq: 17, role: 'note', text: 'Run handlers[a](event) now.', at });
   // Words an unclosed `( ends aren't a link's stub: nothing is trimmed
   // when the row wasn't cut.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 18, ts: at, threadId: 't', text: 'why does f[0](x fail', login: true } as never), { threadId: 't', seq: 18, role: 'note', text: 'why does f[0](x fail', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 19, ts: at, threadId: 't', text: 'See [handovers](updates.md#handovers) too.', login: true } as never), { threadId: 't', seq: 19, role: 'note', text: 'See handovers too.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 18, ts: at, threadId: 't', text: 'why does f[0](x fail', login: true } as never), { threadId: 't', seq: 18, role: 'note', text: 'why does f[0](x fail', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 19, ts: at, threadId: 't', text: 'See [handovers](updates.md#handovers) too.', login: true } as never), { threadId: 't', seq: 19, role: 'note', text: 'See handovers too.', at });
   // A bare-word or query target is a link when the "[" stands alone —
   // glued to a word it's a call's marks and stays as written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 20, ts: at, threadId: 't', text: 'Read [the license](LICENSE) first.', login: true } as never), { threadId: 't', seq: 20, role: 'note', text: 'Read the license first.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: 'Open [help](?tab=help) now.', login: true } as never), { threadId: 't', seq: 21, role: 'note', text: 'Open help now.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: 'Call handlers[0](event) now.', login: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'Call handlers[0](event) now.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 23, ts: at, threadId: 't', text: 'See [draft](<docs/Draft (old.md>) here.', login: true } as never), { threadId: 't', seq: 23, role: 'note', text: 'See draft here.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 20, ts: at, threadId: 't', text: 'Read [the license](LICENSE) first.', login: true } as never), { threadId: 't', seq: 20, role: 'note', text: 'Read the license first.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 21, ts: at, threadId: 't', text: 'Open [help](?tab=help) now.', login: true } as never), { threadId: 't', seq: 21, role: 'note', text: 'Open help now.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 22, ts: at, threadId: 't', text: 'Call handlers[0](event) now.', login: true } as never), { threadId: 't', seq: 22, role: 'note', text: 'Call handlers[0](event) now.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 23, ts: at, threadId: 't', text: 'See [draft](<docs/Draft (old.md>) here.', login: true } as never), { threadId: 't', seq: 23, role: 'note', text: 'See draft here.', at });
   // A longer code run doesn't close a shorter one.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 24, ts: at, threadId: 't', text: 'try `a``b` then [x](https://z)', login: true } as never), { threadId: 't', seq: 24, role: 'note', text: 'try `a``b` then x', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 24, ts: at, threadId: 't', text: 'try `a``b` then [x](https://z)', login: true } as never), { threadId: 't', seq: 24, role: 'note', text: 'try `a``b` then x', at });
   // An escaped mark, a scrub mask, a quoted title with a paren, a glued
   // label with a space: literal, words, a link, a link.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 25, ts: at, threadId: 't', text: 'like \\[label](docs/guide.md) written', login: true } as never), { threadId: 't', seq: 25, role: 'note', text: 'like \\[label](docs/guide.md) written', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 26, ts: at, threadId: 't', text: 'token=[REDACTED](prod) now', login: true } as never), { threadId: 't', seq: 26, role: 'note', text: 'token=[REDACTED](prod) now', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 27, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part 1 ) notes") end.', login: true } as never), { threadId: 't', seq: 27, role: 'note', text: 'See guide end.', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 28, ts: at, threadId: 't', text: 'Read[the guide](docs/guide.md) next.', login: true } as never), { threadId: 't', seq: 28, role: 'note', text: 'Read the guide next.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 25, ts: at, threadId: 't', text: 'like \\[label](docs/guide.md) written', login: true } as never), { threadId: 't', seq: 25, role: 'note', text: 'like \\[label](docs/guide.md) written', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 26, ts: at, threadId: 't', text: 'token=[REDACTED](prod) now', login: true } as never), { threadId: 't', seq: 26, role: 'note', text: 'token=[REDACTED](prod) now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 27, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part 1 ) notes") end.', login: true } as never), { threadId: 't', seq: 27, role: 'note', text: 'See guide end.', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 28, ts: at, threadId: 't', text: 'Read[the guide](docs/guide.md) next.', login: true } as never), { threadId: 't', seq: 28, role: 'note', text: 'Read the guide next.', at });
   // A glued label that reads as code — operators and commas — isn't a
   // prose label, so the call stays written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 29, ts: at, threadId: 't', text: 'Fix arr[i + 1](n) crash', login: true } as never), { threadId: 't', seq: 29, role: 'note', text: 'Fix arr[i + 1](n) crash', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 30, ts: at, threadId: 't', text: 'Call fns[a, b](x) twice', login: true } as never), { threadId: 't', seq: 30, role: 'note', text: 'Call fns[a, b](x) twice', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 29, ts: at, threadId: 't', text: 'Fix arr[i + 1](n) crash', login: true } as never), { threadId: 't', seq: 29, role: 'note', text: 'Fix arr[i + 1](n) crash', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 30, ts: at, threadId: 't', text: 'Call fns[a, b](x) twice', login: true } as never), { threadId: 't', seq: 30, role: 'note', text: 'Call fns[a, b](x) twice', at });
   // A <> target can hold a quoted title of its own.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 31, ts: at, threadId: 't', text: 'See [g](<docs/User Guide.md> "Ref") ok', login: true } as never), { threadId: 't', seq: 31, role: 'note', text: 'See g ok', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 31, ts: at, threadId: 't', text: 'See [g](<docs/User Guide.md> "Ref") ok', login: true } as never), { threadId: 't', seq: 31, role: 'note', text: 'See g ok', at });
   // An escaped backtick opens no code span.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 32, ts: at, threadId: 't', text: 'x \\` [y](https://z) w', login: true } as never), { threadId: 't', seq: 32, role: 'note', text: 'x \\` y w', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 32, ts: at, threadId: 't', text: 'x \\` [y](https://z) w', login: true } as never), { threadId: 't', seq: 32, role: 'note', text: 'x \\` y w', at });
   // A whole row that's just a link's stub still leaves the cut mark.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 33, ts: at, threadId: 't', text: '[label](' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 33, role: 'note', text: '…', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 33, ts: at, threadId: 't', text: '[label](' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 33, role: 'note', text: '…', at });
   // A stub half-written inside a code span isn't dropped — the span's
   // closer sits past the cut, so the code stays.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 34, ts: at, threadId: 't', text: '`a [b](f' + 'r'.repeat(495) + '`' + 'z'.repeat(100), login: true } as never)?.text.startsWith('`a [b](f'), true);
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 34, ts: at, threadId: 't', text: '`a [b](f' + 'r'.repeat(495) + '`' + 'z'.repeat(100), login: true } as never)?.text.startsWith('`a [b](f'), true);
   // A cut that left no mark still gets one.
   {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 35, ts: at, threadId: 't', text: 'w'.repeat(600), login: true } as never);
@@ -2183,32 +2190,32 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // A quoted title's parens are the title's, and a bare target's parens
   // stay balanced: both ends find the real ")".
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 36, ts: at, threadId: 't', text: 'See [Mercury](https://example.com/Mercury_(planet) "See ) in title") next', login: true } as never), { threadId: 't', seq: 36, role: 'note', text: 'See Mercury next', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 36, ts: at, threadId: 't', text: 'See [Mercury](https://example.com/Mercury_(planet) "See ) in title") next', login: true } as never), { threadId: 't', seq: 36, role: 'note', text: 'See Mercury next', at });
   // A <…> target is a link even glued.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 37, ts: at, threadId: 't', text: 'See[guide](<docs/User Guide.md>) here', login: true } as never), { threadId: 't', seq: 37, role: 'note', text: 'See guide here', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 37, ts: at, threadId: 't', text: 'See[guide](<docs/User Guide.md>) here', login: true } as never), { threadId: 't', seq: 37, role: 'note', text: 'See guide here', at });
   // A bare target with a space isn't a link: it stays written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 38, ts: at, threadId: 't', text: 'Try [this](https://x.com/foo bar) now', login: true } as never), { threadId: 't', seq: 38, role: 'note', text: 'Try [this](https://x.com/foo bar) now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 38, ts: at, threadId: 't', text: 'Try [this](https://x.com/foo bar) now', login: true } as never), { threadId: 't', seq: 38, role: 'note', text: 'Try [this](https://x.com/foo bar) now', at });
   // Escaped marks in a flattened label read as the marks.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 39, ts: at, threadId: 't', text: 'See [Fix the \\[share\\] button](thread:abc-1) done', login: true } as never), { threadId: 't', seq: 39, role: 'note', text: 'See Fix the [share] button done', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 39, ts: at, threadId: 't', text: 'See [Fix the \\[share\\] button](thread:abc-1) done', login: true } as never), { threadId: 't', seq: 39, role: 'note', text: 'See Fix the [share] button done', at });
   // A stub's fragment can hold balanced parens.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 40, ts: at, threadId: 't', text: '[wiki](https://x/Mercury_(planet)?q=' + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 40, role: 'note', text: '…', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 40, ts: at, threadId: 't', text: '[wiki](https://x/Mercury_(planet)?q=' + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 40, role: 'note', text: '…', at });
   // The apps' own schemes take blanks inside the parens.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 41, ts: at, threadId: 't', text: 'See [the test](work:npm test) done', login: true } as never), { threadId: 't', seq: 41, role: 'note', text: 'See the test done', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 41, ts: at, threadId: 't', text: 'See [the test](work:npm test) done', login: true } as never), { threadId: 't', seq: 41, role: 'note', text: 'See the test done', at });
   // Blanks between a quoted title and the ")" are still one link.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 42, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "See ) in the title" ) next', login: true } as never), { threadId: 't', seq: 42, role: 'note', text: 'See guide next', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 42, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "See ) in the title" ) next', login: true } as never), { threadId: 't', seq: 42, role: 'note', text: 'See guide next', at });
   // A paren inside a quoted title is the title's: the link still ends
   // at its own ")".
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 43, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part (draft") now', login: true } as never), { threadId: 't', seq: 43, role: 'note', text: 'See guide now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 43, ts: at, threadId: 't', text: 'See [guide](docs/guide.md "Part (draft") now', login: true } as never), { threadId: 't', seq: 43, role: 'note', text: 'See guide now', at });
   // A chip's escaped brackets read as the label's letters — but the
   // label they make is itself link-shaped, so the flat pass flattens it
   // in turn: what's left is a fixed point, the same on every surface.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 44, ts: at, threadId: 't', text: 'See [\\[b\\](https://x)](thread:a) ok', login: true } as never), { threadId: 't', seq: 44, role: 'note', text: 'See b ok', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 44, ts: at, threadId: 't', text: 'See [\\[b\\](https://x)](thread:a) ok', login: true } as never), { threadId: 't', seq: 44, role: 'note', text: 'See b ok', at });
   // A note already flattened keeps its words: `flat` says the pass ran
   // at the source, so link-shaped letters in it stay as they stand.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 49, ts: at, threadId: 't', text: 'See [b](https://x) ok', login: true, flat: true } as never), { threadId: 't', seq: 49, role: 'note', text: 'See [b](https://x) ok', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 49, ts: at, threadId: 't', text: 'See [b](https://x) ok', login: true, flat: true } as never), { threadId: 't', seq: 49, role: 'note', text: 'See [b](https://x) ok', at });
   // A glued "[" with a strong fragment is still a stub — the cut link
   // would have flattened, so its half-written marks drop too.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 45, ts: at, threadId: 't', text: 'See[guide](https://' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 45, role: 'note', text: 'See…', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 45, ts: at, threadId: 't', text: 'See[guide](https://' + 'x'.repeat(600), login: true } as never), { threadId: 't', seq: 45, role: 'note', text: 'See…', at });
   // A glued "[" with a code-looking label and a plain fragment isn't.
   {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 46, ts: at, threadId: 't', text: 'Fix arr[i + 1](n' + 'x'.repeat(600), login: true } as never);
@@ -2222,18 +2229,18 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // A backslash inside code is a letter, so `\` still closes the span —
   // and the link inside it stays written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 50, ts: at, threadId: 't', text: 'x `a [y](https://z)\\` b', login: true } as never), { threadId: 't', seq: 50, role: 'note', text: 'x `a [y](https://z)\\` b', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 50, ts: at, threadId: 't', text: 'x `a [y](https://z)\\` b', login: true } as never), { threadId: 't', seq: 50, role: 'note', text: 'x `a [y](https://z)\\` b', at });
   // A mask's label before an unmistakable target is the mask's own —
   // the row keeps it, flattened; before "(prod)" it stays words (seq 26).
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 51, ts: at, threadId: 't', text: 'token=[REDACTED](https://z) now', login: true } as never), { threadId: 't', seq: 51, role: 'note', text: 'token=REDACTED now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 51, ts: at, threadId: 't', text: 'token=[REDACTED](https://z) now', login: true } as never), { threadId: 't', seq: 51, role: 'note', text: 'token=REDACTED now', at });
   // A path whose last leg carries a file's `.ext` is plainly a link's,
   // even glued — while a bare word still isn't (seq 22), and a sum's
   // `arr[i](n/2.0)` isn't either.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 52, ts: at, threadId: 't', text: 'See[guide](docs/guide.md) here', login: true } as never), { threadId: 't', seq: 52, role: 'note', text: 'See guide here', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 55, ts: at, threadId: 't', text: 'Fix arr[i](n/2.0) now', login: true } as never), { threadId: 't', seq: 55, role: 'note', text: 'Fix arr[i](n/2.0) now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 52, ts: at, threadId: 't', text: 'See[guide](docs/guide.md) here', login: true } as never), { threadId: 't', seq: 52, role: 'note', text: 'See guide here', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 55, ts: at, threadId: 't', text: 'Fix arr[i](n/2.0) now', login: true } as never), { threadId: 't', seq: 55, role: 'note', text: 'Fix arr[i](n/2.0) now', at });
   // A link's own blanks before its target, and a title holding a paren,
   // still flatten — the markup doesn't reach the row as written.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 56, ts: at, threadId: 't', text: 'See [g]( https://x "Draft (copy" ) here', login: true } as never), { threadId: 't', seq: 56, role: 'note', text: 'See g here', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 56, ts: at, threadId: 't', text: 'See [g]( https://x "Draft (copy" ) here', login: true } as never), { threadId: 't', seq: 56, role: 'note', text: 'See g here', at });
   // A code span that only closes past the bound still reads as code:
   // its half-written link isn't a stub, so the visible code words stay.
   {
@@ -2244,7 +2251,7 @@ test("a queued message's split notes go up as note rows", () => {
   // A link that opens inside the bound but closes inside `inside` still
   // gives its label — the URL doesn't eat the row as a stub would (the
   // words after its ")" sit past the bound, so the mark says so).
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 53, ts: at, threadId: 't', text: '[label](https://' + 'x'.repeat(5000) + ') tail', login: true } as never), { threadId: 't', seq: 53, role: 'note', text: 'label…', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 53, ts: at, threadId: 't', text: '[label](https://' + 'x'.repeat(5000) + ') tail', login: true } as never), { threadId: 't', seq: 53, role: 'note', text: 'label…', at });
   // Private-use letters in the input don't stop code parking: a link
   // inside a span still can't be read as one after a rewrite.
   {
@@ -2253,16 +2260,16 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // A link that borrows past the bound to close still counts as read —
   // nothing of the row was left out, so it doesn't earn the cut mark.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 58, ts: at, threadId: 't', text: 'See [Guide](https://' + 'y'.repeat(4300) + ')', login: true } as never), { threadId: 't', seq: 58, role: 'note', text: 'See Guide', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 58, ts: at, threadId: 't', text: 'See [Guide](https://' + 'y'.repeat(4300) + ')', login: true } as never), { threadId: 't', seq: 58, role: 'note', text: 'See Guide', at });
   // A quoted title's backtick is a letter: it can't hide its own
   // link's ")" or un-make the real span that follows.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 59, ts: at, threadId: 't', text: 'See [a](https://x "Use ` here") more `[s](https://y)` tail', login: true } as never), { threadId: 't', seq: 59, role: 'note', text: 'See a more `[s](https://y)` tail', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 59, ts: at, threadId: 't', text: 'See [a](https://x "Use ` here") more `[s](https://y)` tail', login: true } as never), { threadId: 't', seq: 59, role: 'note', text: 'See a more `[s](https://y)` tail', at });
   // A line break between the target and a quoted title still reads as
   // one link — markdown allows the break there.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 60, ts: at, threadId: 't', text: 'See [a](https://x\n"Draft (copy") now', login: true } as never), { threadId: 't', seq: 60, role: 'note', text: 'See a now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 60, ts: at, threadId: 't', text: 'See [a](https://x\n"Draft (copy") now', login: true } as never), { threadId: 't', seq: 60, role: 'note', text: 'See a now', at });
   // A label's own inline code is part of the words: the "[" inside it
   // isn't a fresh link's.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 61, ts: at, threadId: 't', text: 'Read [the `[` example](https://example.com) done', login: true } as never), { threadId: 't', seq: 61, role: 'note', text: 'Read the `[` example done', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 61, ts: at, threadId: 't', text: 'Read [the `[` example](https://example.com) done', login: true } as never), { threadId: 't', seq: 61, role: 'note', text: 'Read the `[` example done', at });
   // A mask that writes link marks into a `flat` note still gets them
   // flattened — `[REDACTED](https://…)` reads as a link.
   {
@@ -2272,20 +2279,20 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // A glued link whose `.ext` leg carries an anchor is still the file's
   // link — the anchor doesn't take away the flat.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 63, ts: at, threadId: 't', text: 'Open[guide](docs/guide.md#configuration) now', login: true } as never), { threadId: 't', seq: 63, role: 'note', text: 'Open guide now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 63, ts: at, threadId: 't', text: 'Open[guide](docs/guide.md#configuration) now', login: true } as never), { threadId: 't', seq: 63, role: 'note', text: 'Open guide now', at });
   // A quoted title's words after its close aren't the link's — the
   // marks stay written rather than eat the sentence.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 64, ts: at, threadId: 't', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', login: true } as never), { threadId: 't', seq: 64, role: 'note', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 64, ts: at, threadId: 't', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', login: true } as never), { threadId: 't', seq: 64, role: 'note', text: 'Compare [docs](guide.md "draft" and then (details)) before merging', at });
   // An unclosed backtick can't keep a stub's marks on the row — when the
   // whole masked note is in view there's no closer left to wait for.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 65, ts: at, threadId: 't', text: "it's \`x and see [docs](https://example.com/" + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 65, role: 'note', text: "it's \`x and see…", at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 65, ts: at, threadId: 't', text: "it's \`x and see [docs](https://example.com/" + 'a'.repeat(600), login: true } as never), { threadId: 't', seq: 65, role: 'note', text: "it's \`x and see…", at });
   // A label's own code run can hold "](" — the label's "]" is the one
   // past the run, and the code's words stay part of the label.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 66, ts: at, threadId: 't', text: 'Read [the `text](x) with` brackets](https://example.com) done', login: true } as never), { threadId: 't', seq: 66, role: 'note', text: 'Read the `text](x) with` brackets done', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 66, ts: at, threadId: 't', text: 'Read [the `text](x) with` brackets](https://example.com) done', login: true } as never), { threadId: 't', seq: 66, role: 'note', text: 'Read the `text](x) with` brackets done', at });
   // Escaped marks inside a target are the target's own characters.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 67, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\[v2\\].md) now', login: true } as never), { threadId: 't', seq: 67, role: 'note', text: 'See guide now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 67, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\[v2\\].md) now', login: true } as never), { threadId: 't', seq: 67, role: 'note', text: 'See guide now', at });
   // A quoted title can reach across one line break.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 68, ts: at, threadId: 't', text: 'See [a](https://x "Draft\ncopy") now', login: true } as never), { threadId: 't', seq: 68, role: 'note', text: 'See a now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 68, ts: at, threadId: 't', text: 'See [a](https://x "Draft\ncopy") now', login: true } as never), { threadId: 't', seq: 68, role: 'note', text: 'See a now', at });
   // Taking the marks out before the scrub means a secret the marks
   // kept apart still gets masked — the joined token can't slip through
   // (flatten-then-scrub masks it; scrub-then-flatten would not).
@@ -2307,7 +2314,7 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // An optional call's index isn't a link's bracket — the same "glued"
   // rule the whole-link judge uses.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 70, ts: at, threadId: 't', text: 'call handlers?.[lookup](event) now', login: true } as never), { threadId: 't', seq: 70, role: 'note', text: 'call handlers?.[lookup](event) now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 70, ts: at, threadId: 't', text: 'call handlers?.[lookup](event) now', login: true } as never), { threadId: 't', seq: 70, role: 'note', text: 'call handlers?.[lookup](event) now', at });
   // …and a cut inside one isn't a half-written link's stub either.
   {
     const doc = toMessageDoc('t', { type: 'system.note', seq: 71, ts: at, threadId: 't', text: 'call handlers?.[lookup](argument' + 'x'.repeat(600), login: true } as never);
@@ -2323,8 +2330,8 @@ test("a queued message's split notes go up as note rows", () => {
   }
   // Escaped parens are the target's own characters — neither the depth
   // count nor the title check counts them as the link's marks.
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 73, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\).md "Reference") now', login: true } as never), { threadId: 't', seq: 73, role: 'note', text: 'See guide now', at });
-  assert.deepEqual(toMessageDoc('t', { type: 'system.note', seq: 74, ts: at, threadId: 't', text: 'See [a](x (title \\(draft)) now', login: true } as never), { threadId: 't', seq: 74, role: 'note', text: 'See a now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 73, ts: at, threadId: 't', text: 'See [guide](docs/Guide\\).md "Reference") now', login: true } as never), { threadId: 't', seq: 73, role: 'note', text: 'See guide now', at });
+  assertNote(toMessageDoc('t', { type: 'system.note', seq: 74, ts: at, threadId: 't', text: 'See [a](x (title \\(draft)) now', login: true } as never), { threadId: 't', seq: 74, role: 'note', text: 'See a now', at });
 });
 
 test("a login's note waits for a backend that takes it, and goes up then", async () => {
@@ -2355,7 +2362,7 @@ test("a folder's move note goes up as a note row", () => {
   const at = '2026-11-29T09:00:00.000Z';
   const text = "Moved to the default folder, /home: this thread's folder /gone wasn't there.";
   const row = toMessageDoc('t', { type: 'system.note', seq: 4, ts: at, threadId: 't', text, folder: true } as never);
-  assert.deepEqual(row, { threadId: 't', seq: 4, role: 'note', text, at });
+  assert.deepEqual(row, { threadId: 't', seq: 4, role: 'note', text, noteCard: { kind: 'folder', warning: true, headline: 'Moved folder', detail: "this thread's folder /gone wasn't there", facts: [{ label: 'Now in', value: '/home' }] }, at });
 });
 
 // The phone marks the wait before a turn the agent started itself with what

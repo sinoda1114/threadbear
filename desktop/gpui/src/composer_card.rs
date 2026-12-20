@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use threadbear_core::composer::{self, OWN_ANSWER};
 use threadbear_core::l10n::tr_static;
-use threadbear_core::reducer::{Ask, AskNote, AsksCard, RowContent};
 use threadbear_core::reducer::{Ask, AskNote, AskRule, AsksCard, RowContent};
 
 /// What Mike has picked on the open card, kept with the composer so it
