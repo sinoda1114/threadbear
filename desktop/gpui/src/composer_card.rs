@@ -3622,7 +3622,7 @@ impl Composer {
         if card.is_done() {
             if card.still_running() {
                 lines.push(tr_static("Still running").to_owned());
-            } else if !self.done_heading_dropped(cx) {
+            } else {
                 lines.push(
                     self.waiting_on_work(cx)
                         .map(|(words, _)| words)
@@ -3715,10 +3715,8 @@ impl Composer {
                 Some(tr_static("Still running").to_owned())
             } else if let Some((words, _)) = self.waiting_on_work(cx) {
                 Some(words)
-            } else if !self.done_heading_dropped(cx) {
-                Some(tr_static("Done").to_owned())
             } else {
-                None
+                Some(tr_static("Done").to_owned())
             };
             let sub = sticky_done_subtitle(&card, self.own_work_line(cx).is_some());
             return match (title, sub) {
