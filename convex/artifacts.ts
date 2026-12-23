@@ -135,7 +135,7 @@ export async function listArtifacts(ctx: QueryCtx, cursor?: string | null, numIt
       ...(row.bytes !== undefined ? { bytes: row.bytes } : {}),
       updatedAt: row.updatedAt ?? Math.floor(row._creationTime),
     }));
-  // From API 157 it goes a page at a time, as rows from before file
+  // From API 175 it goes a page at a time, as rows from before file
   // storage carry their whole page and a deployment's whole list can be
   // more than one call may read. Without a cursor the answer is the old
   // bounded array, for a runner from before 142.

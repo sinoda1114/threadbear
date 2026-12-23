@@ -630,8 +630,9 @@ test('ConvexSync carries legacy page hashes only to a backend that can move them
     cs.stop();
     return calls;
   };
-  assert.equal('migrateFrom' in (await heard(158))[0], false);
-  assert.deepEqual((await heard(BACKEND_API_VERSION))[0].migrateFrom, [legacy]);
+  // Mike's 157 to 159 are other features: this one starts at 177.
+  for (const older of [159, 176]) assert.equal('migrateFrom' in (await heard(older))[0], false, `API ${older}`);
+  for (const newer of [177, BACKEND_API_VERSION]) assert.deepEqual((await heard(newer))[0].migrateFrom, [legacy], `API ${newer}`);
 
   // A sync's answer carries the move through too: the Live pages list uses it
   // to drop the copy it still has under the old hash.
@@ -769,7 +770,7 @@ test('ConvexSync lists hosted pages only from an owner backend of API 137, with 
   old.cs.stop();
 });
 
-test('ConvexSync pages through hosted pages on an API 157 backend', async () => {
+for (const [apiVersion, paged] of [[159, false], [174, false], [175, true], [BACKEND_API_VERSION, true]] as const) test(`ConvexSync ${paged ? 'pages through' : 'asks once for'} hosted pages on an API ${apiVersion} backend`, async () => {
   const h = makeHarness();
   const cursors: unknown[] = [];
   const row = (n: number) => ({ url: `https://test.convex.site/a/${String(n).repeat(32)}`, title: `Page ${n}`, visibility: 'public', hasTables: false });
@@ -789,12 +790,12 @@ test('ConvexSync pages through hosted pages on an API 157 backend', async () => 
     log: nullLogger,
     publish: () => {},
     post: async (_kind, fn, args) => {
-      if (fn === 'sync:heartbeat') return { apiVersion: BACKEND_API_VERSION };
+      if (fn === 'sync:heartbeat') return { apiVersion };
       if (fn === 'sync:artifactsList') {
         cursors.push(args.cursor);
         if (args.cursor === null) return { page: [row(1)], cursor: 'c1', done: false };
         if (args.cursor === 'c1') return { page: [row(2)], cursor: 'c2', done: true };
-        return [];
+        return [row(1), row(2)];
       }
       return null;
     },
@@ -806,7 +807,8 @@ test('ConvexSync pages through hosted pages on an API 157 backend', async () => 
   cs.stop();
   assert.equal(rows?.length, 2);
   assert.deepEqual(rows?.map((r) => r.title), ['Page 1', 'Page 2']);
-  assert.deepEqual(cursors, [null, 'c1']);
+  // The older form names no cursor at all.
+  assert.deepEqual(cursors, paged ? [null, 'c1'] : [undefined]);
 });
 
 test('only a currently public Live page serves its preview, including cached and in-flight images', async () => {
