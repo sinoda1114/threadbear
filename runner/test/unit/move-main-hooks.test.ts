@@ -476,7 +476,7 @@ test("each hook is installed by itself: someone else's is left alone and said on
     // is still ours: setup puts the LF copy back rather than leaving it as
     // someone else's for ever.
     fs.writeFileSync(hook, ours.replace(/\n/g, '\r\n'), { mode: 0o755 });
-    assert.match(install().stdout, new RegExp(`^${name}: .* is refused from here on`, 'm'));
+    assert.match(again().stdout, new RegExp(`^${name}: .* is refused from here on`, 'm'));
     assert.equal(fs.readFileSync(hook, 'utf8'), ours);
   }
   // Run from inside another repo's git hook, it still installs here and not there.

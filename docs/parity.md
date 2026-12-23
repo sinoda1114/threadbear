@@ -29,9 +29,8 @@ and "iPhone" read every thread through Convex, with the same functions (convex/p
 | Reading a design review | `reviews.get` | Yes | Yes | Yes | Yes |
 | Answering a design review | `reviews.respond` | Yes | Yes | Yes | Yes |
 | Hibernate until something happens | `threads.hibernateWhen` | Yes | No: The phone hibernates until a time only. | No: The phone hibernates until a time only. | No: The phone hibernates until a time only. |
-| Splitting a queued message into a thread | `threads.splitQueued` | No: The queue and new thread are on the runner that owns it. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
-| Change the sources of an event watch | `threads.editWatch` | No: Watches run on the computer with the thread. | No: Local desktop experiment. | No: Local desktop experiment. | No: Local desktop experiment. |
 | "Not it, keep waiting" on the reply that woke it | `threads.keepWaiting` | Yes | No: The phone shows the message that woke it, not the way back to waiting. | No: The phone shows the message that woke it, not the way back to waiting. | No: The phone shows the message that woke it, not the way back to waiting. |
+| Splitting a queued message into a thread | `threads.splitQueued` | No: The queue and new thread are on the runner that owns it. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
 | What fills its context | `threads.contextUsage` | No: Asked of the CLI on that Mac; the ring's popover there shows the totals only. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
 | Ticking an ask on the card | `threads.tickAsk` | No: Ticks stay on that Mac. | No: The phone sends picks with its answer instead. | No: The phone sends picks with its answer instead. | No: The phone sends picks with its answer instead. |
 | Editing a message | `threads.edit` | No: It undoes file changes on that Mac, so it waits for a way to show what it undid. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
