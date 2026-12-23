@@ -24,12 +24,14 @@ and "iPhone" read every thread through Convex, with the same functions (convex/p
 | Pressing a reply button | `buttons.press` | Yes | Yes | Yes | Yes |
 | A message's reply buttons | `buttons.list` | Yes | Yes | Yes | Yes |
 | The slash command list | `threads.commands` | Yes | Yes | Yes | Yes |
+| Starting a done-card follow-up in a new thread | `threads.carryOn` | Yes | Yes | Yes | Yes |
 | Design reviews | `reviews.list` | Yes | Yes | Yes | Yes |
 | Reading a design review | `reviews.get` | Yes | Yes | Yes | Yes |
 | Answering a design review | `reviews.respond` | Yes | Yes | Yes | Yes |
 | Hibernate until something happens | `threads.hibernateWhen` | Yes | No: The phone hibernates until a time only. | No: The phone hibernates until a time only. | No: The phone hibernates until a time only. |
 | Splitting a queued message into a thread | `threads.splitQueued` | No: The queue and new thread are on the runner that owns it. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
 | Change the sources of an event watch | `threads.editWatch` | No: Watches run on the computer with the thread. | No: Local desktop experiment. | No: Local desktop experiment. | No: Local desktop experiment. |
+| "Not it, keep waiting" on the reply that woke it | `threads.keepWaiting` | Yes | No: The phone shows the message that woke it, not the way back to waiting. | No: The phone shows the message that woke it, not the way back to waiting. | No: The phone shows the message that woke it, not the way back to waiting. |
 | What fills its context | `threads.contextUsage` | No: Asked of the CLI on that Mac; the ring's popover there shows the totals only. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
 | Ticking an ask on the card | `threads.tickAsk` | No: Ticks stay on that Mac. | No: The phone sends picks with its answer instead. | No: The phone sends picks with its answer instead. | No: The phone sends picks with its answer instead. |
 | Editing a message | `threads.edit` | No: It undoes file changes on that Mac, so it waits for a way to show what it undid. | No: Not on the phone. | No: Not on the phone. | No: Not on the phone. |
@@ -88,6 +90,7 @@ pasted (`Desktop only for now.` for all three) is left out of this table.
 | Working indicator | `row.working` | Yes | Yes | Yes |
 | "6 min later" divider before a woken turn | `row.gap` | Yes | Yes | Yes |
 | Plan first card, waiting for approval | `row.planCard` | Yes | Yes | Yes |
+| A running council's stage bar, with Finish now and Stop | `row.councilBar` | Yes | Yes | Yes |
 | Another lab's review of the turn | `row.labReview` | Yes | Yes | Yes |
 | Background jobs still going | `row.background` | Yes | Yes | No: Not drawn yet. |
 | Thinking | `row.reasoning` | No: Not drawn yet. | No: Not drawn yet. | Yes |
@@ -111,6 +114,7 @@ pasted (`Desktop only for now.` for all three) is left out of this table.
 | Pictures sent with a message | `message.images` | Yes | Yes | Yes |
 | Who sent a message (see the origin rows) | `message.origin` | Yes | Yes | Yes |
 | Why the runner sent its message, on the divider before the turn it started | `message.wakeReason` | Yes | Yes | Yes |
+| The email or message that woke a thread, as whoever sent it wrote it | `message.reply` | Yes | Yes | Yes |
 | The turn's summary reply, with the rest folded | `message.summary` | Yes | Yes | Yes |
 | The user's answer to a design review | `message.reviewId` | Yes | Yes | No: Not drawn yet. |
 | A design review answer's picks and notes | `message.reviewResponse` | Yes | Yes | No: Not drawn yet. |
@@ -146,6 +150,7 @@ pasted (`Desktop only for now.` for all three) is left out of this table.
 | Needs you or done | `turn.needs` | Yes | Yes | Yes |
 | Needs-you card | `turn.asks` | Yes | Yes | Yes |
 | Done card's follow-ups | `turn.next` | Yes | Yes | Yes |
+| Why each done-card follow-up is suggested, the line under its row | `turn.nextNotes` | Yes | Yes | Yes |
 | Done card's pick-one follow-up mode | `turn.nextPick` | Yes | Yes | Yes |
 | Done card's recommended follow-up | `turn.nextSuggested` | Yes | Yes | Yes |
 | Another lab's review ledger | `turn.review` | Yes | Yes | Yes |
@@ -155,7 +160,6 @@ pasted (`Desktop only for now.` for all three) is left out of this table.
 | A failed turn's error | `turn.error` | No: Not drawn yet. | No: Not drawn yet. | No: Not drawn yet. |
 | Tokens used | `turn.usage` | No: Not drawn yet. | No: Not drawn yet. | No: Not drawn yet. |
 | A card kept open across a background wake, in a transcript from before project coordinators were removed | `turn.carriedAsks` | No: These clients show the current mirrored card. The Mac uses this field to keep the card in place on a background wake. | No: These clients show the current mirrored card. The Mac uses this field to keep the card in place on a background wake. | No: These clients show the current mirrored card. The Mac uses this field to keep the card in place on a background wake. |
-| Event watch and source controls | `turn.eventWatch` | No: Local desktop experiment. | No: Local desktop experiment. | No: Local desktop experiment. |
 
 ## Inbox sections (inbox.rs)
 

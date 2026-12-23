@@ -441,7 +441,7 @@ test("the Machines page's queries answer only one of this deployment's tokens", 
     assert.equal(await call(s.ctx, viewer.row, { token, table: 'commands', id }), null);
   }
   const overview = await call(s.ctx, viewer.overview, { token: TOKEN });
-  assert.deepEqual(overview.machines.map((m: { name: string }) => m.name), ['command', 'move', 'request', 'clear', 'box', 'cloudToken', 'relayInstall', 'boxTokenGrant', 'artifactAccessRequest']);
+  assert.deepEqual(overview.machines.map((m: { name: string }) => m.name), ['command', 'move', 'request', 'clear', 'box', 'cloudToken', 'relayInstall', 'boxTokenGrant', 'artifactAccessRequest', 'cloudHost']);
   assert.equal((await call(s.ctx, viewer.counts, { token: TOKEN, machine: 'command' })).counts.taken, 1);
   const row = await call(s.ctx, viewer.row, { token: TOKEN, table: 'commands', id });
   assert.equal(row.summary.states.command.kind, 'taken');
@@ -493,9 +493,13 @@ test('a failed timer behind more scheduled jobs than one function may read is st
 // already started whose `allowed` was refused would leave its request
 // claimed. A new request waits for the machine.
 test('during the stepping stone, a request is answered and closed as before, keeping a backfilled one in step', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-stepping-'));
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-stepping-'));
   try {
     const convex = path.join(import.meta.dirname, '../../../convex');
+    // Beside runner/ as in the repo, as the backend shares some of its files.
+    const root = path.join(top, 'convex');
+    fs.mkdirSync(root);
+    fs.symlinkSync(path.join(convex, '../runner'), path.join(top, 'runner'));
     for (const f of fs.readdirSync(convex)) if (f.endsWith('.ts')) fs.copyFileSync(path.join(convex, f), path.join(root, f));
     const stepping = path.join(root, 'stepping.ts');
     fs.writeFileSync(stepping, fs.readFileSync(stepping, 'utf8').replace('export const STEPPING: readonly string[] = [];', "export const STEPPING: readonly string[] = ['requestState'];"));
@@ -522,34 +526,37 @@ test('during the stepping stone, a request is answered and closed as before, kee
     assert.equal(row('req-pend01').requestState.kind, 'closed');
     assert.equal(await outcome(decide('req-pend01', 'claimed', { claim: ATTEMPT })), 'badArgs');
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(top, { recursive: true, force: true });
   }
 });
 
-async function powerFixture(t: { after: (fn: () => void) => void }) {
+async function powerFixture() {
   const s = await setup();
   const url = 'https://example-1.convex.cloud';
+  process.env.CONVEX_CLOUD_URL = url;
   const grant = {
     runnerId: MINI, app: 'trial-app', url, keyId: s.rows('runnerKeys')[0]!._id, expiresAt: Date.now() + 60_000,
-    machineId: 'abcdef01234567', volumeId: 'vol_12345', disk: 'tb_' + 'a'.repeat(20), token: 'FlyV1 fm2_fixture',
+    machineId: 'abcdef01234567', disk: 'tb_' + 'a'.repeat(20), token: 'FlyV1 fm2_fixture',
   };
-  for (const [name, value] of Object.entries({ CONVEX_CLOUD_URL: url, CLOUD_RUNNER_FLY: JSON.stringify(grant) })) {
-    const previous = process.env[name];
-    process.env[name] = value;
-    t.after(() => {
-      if (previous === undefined) delete process.env[name];
-      else process.env[name] = previous;
-    });
-  }
+  // Its cloudHosts row, as setting it up leaves one (cloud-host.test.ts); null takes it away.
+  const hostId = await s.ctx.db.insert('cloudHosts', {
+    runnerId: MINI, name: 'Cloud', ownerRunnerId: 'owner', app: grant.app, org: 'Personal', region: 'iad', url, disk: grant.disk, commit: 'a'.repeat(40),
+    sealed: 'sealed:' + grant.token, keyExpiresAt: grant.expiresAt, keyId: grant.keyId, busyUntil: 0, bootTokenHash: '', createdAt: 1, hostStateTimers: {},
+    hostState: { kind: 'ready', machineId: grant.machineId, at: 1 },
+  });
+  const enroll = async (change: { expiresAt?: number; machineId?: string } | null) => {
+    const g = { ...grant, ...change };
+    await s.ctx.db.patch(hostId, { keyExpiresAt: g.expiresAt, hostState: change ? { kind: 'ready', machineId: g.machineId, at: 1 } : { kind: 'removing', settledAt: 1, retryAt: 1, tries: 0 } });
+  };
   const power = load('cloudRunner');
   const list = async () => await call(s.ctx, sync.otherRunnersList, { key: OWNER, runnerId: 'owner' });
   const jobs = (name: string) => (s.scheduled as { fn: string; args: Record<string, unknown> }[]).filter((j) => j.fn.endsWith('cloudRunner.' + name)).map((j) => j.args);
   const work = (commandId: string) => ({ commandId, machineId: grant.machineId, keyId: grant.keyId });
-  return { ...s, power, grant, list, jobs, work };
+  return { ...s, power, grant, enroll, list, jobs, work };
 }
 
-test('one private runner can be woken from the ordinary phone and Mac queues, without a token in the jobs or the list', async (t) => {
-  const s = await powerFixture(t);
+test('one private runner can be woken from the ordinary phone and Mac queues, without a token in the jobs or the list', async () => {
+  const s = await powerFixture();
   const phoneId = await s.send();
   const macId = await call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, threadId: 'B', kind: 'send', args: { text: 'hi' } });
   await call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, threadId: 'B', kind: 'update', args: { title: 'renamed' } });
@@ -570,8 +577,8 @@ test('one private runner can be woken from the ordinary phone and Mac queues, wi
   assert.equal((await s.list())[0].wakeUntil, undefined);
 });
 
-test('work taken during a wake or moved to another runner cannot start the old machine', async (t) => {
-  const s = await powerFixture(t);
+test('work taken during a wake or moved to another runner cannot start the old machine', async () => {
+  const s = await powerFixture();
   const id = await s.send();
   const next = await s.send();
   assert.equal(await call(s.ctx, sync.takeCommand, { key: MINI_KEY, commandId: id }), true);
@@ -585,13 +592,13 @@ test('work taken during a wake or moved to another runner cannot start the old m
   assert.deepEqual(s.jobs('wake'), []);
 });
 
-test('a queued wake stops on grant expiry or replacement, and releases the waiting command', async (t) => {
-  const s = await powerFixture(t);
+test('a queued wake stops on grant expiry or replacement, and releases the waiting command', async () => {
+  const s = await powerFixture();
   await s.ctx.db.patch(s.rows('runners')[0]!._id, { lastSeenAt: 0 });
-  for (const override of [{ expiresAt: Date.now() - 1 }, { machineId: 'aaaaaa12345678' }, { keyId: 'no-longer-the-key' }, null]) {
-    process.env.CLOUD_RUNNER_FLY = JSON.stringify(s.grant);
+  for (const change of [{ expiresAt: Date.now() - 1 }, { machineId: 'aaaaaa12345678' }, null]) {
+    await s.enroll({});
     const id = await s.send();
-    process.env.CLOUD_RUNNER_FLY = override ? JSON.stringify({ ...s.grant, ...override }) : '';
+    await s.enroll(change);
     assert.equal(await call(s.ctx, s.power.pending, s.work(id)), false);
     await call(s.ctx, s.power.dispatch, s.jobs('dispatch').at(-1)!);
     assert.equal(s.row(id).state, 'failed');
@@ -600,9 +607,9 @@ test('a queued wake stops on grant expiry or replacement, and releases the waiti
   assert.deepEqual(s.jobs('wake'), []);
 });
 
-test('a fresh heartbeat lets the running machine take a delayed command even if its power permission has expired', async (t) => {
-  const s = await powerFixture(t);
-  process.env.CLOUD_RUNNER_FLY = JSON.stringify({ ...s.grant, expiresAt: Date.now() - 1 });
+test('a fresh heartbeat lets the running machine take a delayed command even if its power permission has expired', async () => {
+  const s = await powerFixture();
+  await s.enroll({ expiresAt: Date.now() - 1 });
   const id = await s.send();
   await call(s.ctx, s.power.dispatch, s.jobs('dispatch')[0]!);
   assert.equal(s.row(id).state, 'pending');
@@ -612,8 +619,8 @@ test('a fresh heartbeat lets the running machine take a delayed command even if 
   assert.equal(s.row(id).state, 'taken');
 });
 
-test('overlapping Fly event pages count once, gaps stay unknown and removing the grant stops new records', async (t) => {
-  const s = await powerFixture(t);
+test('overlapping Fly event pages count once, gaps stay unknown and removing the grant stops new records', async () => {
+  const s = await powerFixture();
   const { machineId, keyId } = s.grant;
   const record = (from: number, until: number, running: boolean) => call(s.ctx, s.power.record, { machineId, keyId, intervals: [{ from, until, running }] });
   await record(1, 3_600_001, true);
@@ -633,8 +640,8 @@ test('overlapping Fly event pages count once, gaps stay unknown and removing the
   assert.equal(r.more, false);
 });
 
-test('a heartbeat cannot strand a command after the last wake check if the runner never took it', async (t) => {
-  const s = await powerFixture(t);
+test('a heartbeat cannot strand a command after the last wake check if the runner never took it', async () => {
+  const s = await powerFixture();
   const id = await s.send();
   const job = s.jobs('dispatch')[0]!;
   await call(s.ctx, s.power.dispatch, { ...job, attempt: 99 });
@@ -643,10 +650,10 @@ test('a heartbeat cannot strand a command after the last wake check if the runne
   assert.equal(s.jobs('wake').length, 0);
 });
 
-test('the enrolled runner still idles when its Fly grant expires, but no expired Fly call is made', async t => {
-  const s = await powerFixture(t);
+test('the enrolled runner still idles when its Fly grant expires, but no expired Fly call is made', async () => {
+  const s = await powerFixture();
   const runner = { runnerId: MINI, name: MINI, version: 'v', draining: false, threadCount: 1, startedAt: new Date().toISOString() };
-  process.env.CLOUD_RUNNER_FLY = JSON.stringify({ ...s.grant, expiresAt: Date.now() - 1 });
+  await s.enroll({ expiresAt: Date.now() - 1 });
   const r = await call(s.ctx, sync.heartbeat, { key: MINI_KEY, runner });
   assert.equal(r.cloudIdle.machineId, s.grant.machineId);
   assert.equal(s.jobs('sample').length, 0);
@@ -655,8 +662,8 @@ test('the enrolled runner still idles when its Fly grant expires, but no expired
   assert.equal(other.cloudIdle, undefined);
 });
 
-test('private Fly usage checks cover boot, a crash without bye and delayed stops, without polling on each heartbeat', async t => {
-  const s = await powerFixture(t);
+test('private Fly usage checks cover boot, a crash without bye and delayed stops, without polling on each heartbeat', async () => {
+  const s = await powerFixture();
   const runner = { runnerId: MINI, name: MINI, version: 'v', draining: false, threadCount: 1, startedAt: new Date().toISOString() };
   const beat = async () => call(s.ctx, sync.heartbeat, { key: MINI_KEY, runner });
   await beat();
@@ -664,7 +671,7 @@ test('private Fly usage checks cover boot, a crash without bye and delayed stops
   await beat();
   assert.equal(s.jobs('sample').length, 2);
   await later(16 * 60_000, async () => {
-    process.env.CLOUD_RUNNER_FLY = JSON.stringify({ ...s.grant, expiresAt: Date.now() + 3600_000 });
+    await s.enroll({ expiresAt: Date.now() + 3600_000 });
     await beat();
     assert.equal(s.jobs('sample').length, 3);
     await call(s.ctx, sync.bye, { key: MINI_KEY, runnerId: MINI });
@@ -674,4 +681,65 @@ test('private Fly usage checks cover boot, a crash without bye and delayed stops
   });
   assert.deepEqual(s.jobs('wake'), []);
   assert.equal(JSON.stringify(s.jobs('sample')).includes(s.grant.token), false);
+});
+
+// The done card's "Start it in a new thread" from the phone and the website
+// (API 166): a create naming the thread, on the runner that has it, with the
+// row only inside carryOn, and answered with the new thread once it's made.
+test('phone:carryOn queues a create with carryOn on the thread\'s runner, refuses a row not on its card, and gives back the new thread', async () => {
+  const s = await setup();
+  await call(s.ctx, sync.upsertThreads, { key: MINI_KEY, threads: [{ ...THREAD_BASICS, threadId: 'B', runnerId: MINI, title: 'T', view: 'inbox', needsYou: false, next: ['Ship it', 'Check it'] }] });
+  for (const [index, text] of [[0, 'Check it'], [2, 'Check it'], [-1, 'Ship it'], [0.5, 'Ship it'], [0, ''], [0, 'x'.repeat(2001)]] as const) {
+    assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'B', index, text })), 'badArgs', `${index} ${text.slice(0, 10)}`);
+  }
+  assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'nope', index: 0, text: 'Ship it' })), 'notFound');
+  assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: 'not-a-token', threadId: 'B', index: 0, text: 'Ship it' })), 'auth');
+  const id = (await call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'B', index: 1, text: 'Check it' })) as string;
+  const row = s.row(id);
+  assert.equal(row.runnerId, MINI);
+  assert.equal(row.threadId, 'B');
+  assert.equal(row.kind, 'create');
+  assert.deepEqual(row.args, { text: '', carryOn: { threadId: 'B', index: 1, text: 'Check it' } });
+  // Not a message waiting to send in the thread.
+  assert.deepEqual(await call(s.ctx, phone.waiting, { token: TOKEN, threadId: 'B' }), []);
+  assert.equal(await call(s.ctx, sync.takeCommand, { key: MINI_KEY, commandId: id, attempt: ATTEMPT }), true);
+  await call(s.ctx, sync.upsertThreads, { key: MINI_KEY, threads: [{ ...THREAD_BASICS, threadId: 'C', runnerId: MINI, title: 'Check it', view: 'inbox', needsYou: false }] });
+  await call(s.ctx, sync.finishCommand, { key: MINI_KEY, commandId: id, ok: true, resultThreadId: 'C' });
+  const seen = (await s.seen(id)) as { state: string; threadId?: string };
+  assert.equal(seen.state, 'done');
+  assert.equal(seen.threadId, 'C');
+  assert.equal(s.row(id).args.carryOn, undefined, "the row's words go once it's done");
+});
+
+test("relay:queueCommand keeps a create's carryOn as only its thread, place and words, and only for the thread it names", async () => {
+  const s = await setup();
+  const { commandArgs } = relay as { commandArgs: (kind: string, a: unknown) => Record<string, unknown> };
+  assert.deepEqual(commandArgs('create', { text: 'ignored', cwd: '/x', permissionMode: 'full', carryOn: { threadId: 'B', index: 0, text: 'Ship it', extra: 1 } }), { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } });
+  // An agent's mark stays, so that runner refuses it rather than taking it as the user's.
+  assert.deepEqual(commandArgs('create', { text: '', by: 'agent', starter: 'abc', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } }), { text: '', by: 'agent', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } });
+  for (const carryOn of [{ threadId: 'B', index: -1, text: 'x' }, { threadId: 'B', index: '0', text: 'x' }, { threadId: 'B b', index: 0, text: 'x' }, { threadId: 'B', index: 0, text: ' ' }, null, 'B']) {
+    assert.throws(() => commandArgs('create', { text: '', carryOn }), /carryOn/, JSON.stringify(carryOn));
+  }
+  assert.equal(await outcome(call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, kind: 'create', args: { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } } })), 'badArgs');
+  await call(s.ctx, sync.upsertThreads, { key: MINI_KEY, threads: [{ ...THREAD_BASICS, threadId: 'D', runnerId: MINI, title: 'D', view: 'inbox', needsYou: false }] });
+  assert.equal(await outcome(call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, threadId: 'D', kind: 'create', args: { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } } })), 'badArgs');
+  const id = await call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, threadId: 'B', kind: 'create', args: { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } } });
+  assert.deepEqual(s.row(id as string).args, { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' }, from: 'mac' });
+  // A box runs its one thread: no create for it, naming a thread or not.
+  await s.ctx.db.patch(s.rows('runners').find((r) => r.runnerId === MINI)!._id, { box: { serviceId: 'svc' } });
+  assert.equal(await outcome(call(s.ctx, relay.queueCommand, { key: OWNER, runnerId: MINI, threadId: 'B', kind: 'create', args: { text: '', carryOn: { threadId: 'B', index: 0, text: 'Ship it' } } })), 'badArgs');
+});
+
+test("phone:carryOn refuses a thread whose row in the backend has no follow-ups, and one on a box, which phone:runners marks", async () => {
+  const s = await setup();
+  const boxed = async () => ((await call(s.ctx, phone.runners, { token: TOKEN })) as { runnerId: string; box?: boolean }[]).find((r) => r.runnerId === MINI)!.box;
+  assert.equal(await boxed(), undefined);
+  // B's row has no next: nothing to check the row against, so it's refused.
+  assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'B', index: 0, text: 'Ship it' })), 'badArgs');
+  await call(s.ctx, sync.upsertThreads, { key: MINI_KEY, threads: [{ ...THREAD_BASICS, threadId: 'B', runnerId: MINI, title: 'T', view: 'inbox', needsYou: false, next: ['Ship it'] }] });
+  assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'B', index: 0, text: 'Ship it' })), 'ok');
+  await s.ctx.db.patch(s.rows('runners').find((r) => r.runnerId === MINI)!._id, { box: { serviceId: 'svc' } });
+  assert.equal(await outcome(call(s.ctx, phone.carryOn, { token: TOKEN, threadId: 'B', index: 0, text: 'Ship it' })), 'badArgs');
+  // So the apps can leave "Start it in a new thread" out of a box thread's menu.
+  assert.equal(await boxed(), true);
 });

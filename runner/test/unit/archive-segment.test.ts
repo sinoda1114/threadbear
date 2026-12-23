@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { cutToken, ftsTokens, Tokens, MAX_ENTRY, MAX_REPACKS, MAX_TOKEN_BYTES, partsReader, segmentTokens, SegmentReader, SegmentError, SLOT_BYTES, utf8, type ReadRange } from '../../src/archive-segment.ts';
+import { cutToken, ftsTokens, Tokens, MAX_ENTRY, MAX_REPACKS, MAX_TOKEN_BYTES, partsReader, readFront, segmentTokens, SegmentReader, SegmentError, SegmentTooBig, SLOT_BYTES, utf8, type ReadRange } from '../../src/archive-segment.ts';
 import { SegmentWriter } from '../../src/archive-segment-build.ts';
 import { FTS5_SQLITE } from '../../src/archive-tokens.ts';
 
@@ -328,4 +328,53 @@ test("a corrupt term count or a front header that isn't an object of the right f
     await assert.rejects(SegmentReader.open(reader(front(json), 1 << 20).read), SegmentError, json.slice(0, 30));
   }
   await SegmentReader.open(reader(front(JSON.stringify(header)), 1 << 20).read);
+});
+
+test("a reader opened from a stored header (Convex's segment row) reads what one opened from the front does, without reading the front; a bad header is refused the same", async () => {
+  const { bytes } = build([
+    { num: 1, seq: 0, piece: 0, ts: 0, text: 'hello world' },
+    { num: 2, seq: 4, piece: 0, ts: 60_000, text: 'world again' },
+  ]);
+  const header = readFront(bytes.subarray(0, SLOT_BYTES));
+  const opened = await SegmentReader.open(reader(bytes, 1 << 20).read);
+  assert.deepEqual(header, opened.header);
+  const r = reader(bytes, 1 << 20);
+  const stored = SegmentReader.fromHeader(header, async (start, end) => {
+    assert.ok(start >= SLOT_BYTES, 'the front is never read');
+    return r.read(start, end);
+  });
+  assert.deepEqual(await stored.lookup('world'), await opened.lookup('world'));
+  assert.equal(await stored.lookup('absent'), undefined);
+  for (const bad of [{ ...header, tokenizer: 'other' }, { ...header, postingsStart: header.postingsStart + 1 }, { ...header, t1: header.t0 }, { ...header, slots: 0 }]) {
+    assert.throws(() => SegmentReader.fromHeader(bad, r.read), SegmentError);
+  }
+  assert.throws(() => readFront(bytes.subarray(0, SLOT_BYTES - 1)), SegmentError);
+});
+
+// ---- S6a: the size cap checked as postings go in (Neon 2, Opus 3)
+
+// One thread of `docs` documents, each the one word: about four bytes of postings each.
+function zebras(w: SegmentWriter, docs: number): void {
+  w.thread(1);
+  for (let i = 0; i < docs; i++) w.add(i + 1, 0, 1_700_000_000_000, 'zebra');
+}
+
+test('S6a: a period whose postings alone are past the cap stops as they pass it, holding one arena block, not at the end after a full pack', () => {
+  const w = new SegmentWriter({ runnerId: 'r', rules: 1, t0: 0, t1: null, builtRev: 0, buildSeq: 1, maxBytes: 20_000 });
+  assert.throws(() => zebras(w, 20_000), (e: unknown) => e instanceof SegmentTooBig && /postings alone are past 20000 bytes/.test(e.message));
+  assert.equal(w.bytes, 4 * 1024 * 1024, 'one block');
+});
+
+test('S6a: a period that fits is never refused: a segment of N bytes is written with the cap at N, and only the end refuses it at N - 1', () => {
+  const size = (maxBytes?: number) => {
+    const w = new SegmentWriter({ runnerId: 'r', rules: 1, t0: 0, t1: null, builtRev: 0, buildSeq: 1, ...(maxBytes !== undefined ? { maxBytes } : {}) });
+    zebras(w, 20_000);
+    let n = 0;
+    return w.finish((b) => (n += b.length)).stats.bytes;
+  };
+  const n = size();
+  // Under the arena's own block (4 MiB): a cap on the arena, not on what's stored, would refuse it.
+  assert.ok(n < 4 * 1024 * 1024, String(n));
+  assert.equal(size(n), n);
+  assert.throws(() => size(n - 1), (e: unknown) => e instanceof SegmentTooBig && /the segment would be \d+ bytes, past/.test(e.message));
 });

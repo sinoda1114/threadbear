@@ -212,7 +212,10 @@ fi
 
 # The check host: THREADBEAR_CHECK_HOST (set and empty means none), or
 # runner.json's checkHost. Read before the THREADBEAR_* names go below.
-RUNNER_JSON="${THREADBEAR_HOME:-$HOME/Library/Application Support/Threadbear}/runner.json"
+# THREADBEAR_DATA_DIR is the Mac app's name for the same folder, which tb
+# land reads too (config.ts): without it here, a landing that found its
+# hosts there could be checked in a group on this Mac (Codex's review).
+RUNNER_JSON="${THREADBEAR_HOME:-${THREADBEAR_DATA_DIR:-$HOME/Library/Application Support/Threadbear}}/runner.json"
 # Pass records turned off here (THREADBEAR_CHECK_PASSES=off, runner.json's
 # "checkPasses": false) are off on a check host too, which reads neither:
 # --no-records goes with the run (Gemini's review, 22 Nov 2026).
@@ -688,7 +691,10 @@ runner_unit_tests() {
     fast=(--fail-fast="$stop")
   fi
   while :; do
-    rm -f "$stop"
+    # And the list of files that failed: a run that dies before its reporter
+    # starts would leave the last round's, and those passed alone (Gemini's
+    # review, 21 Dec 2026).
+    rm -f "$stop" "$list"
     if unit_tests "$log" "${run[@]}" --test-reporter-destination=stdout \
         --test-reporter=./test/helpers/failed-files-reporter.mjs --test-reporter-destination="$list" \
         ${record[@]+"${record[@]}"} ${UNIT_PROGRESS[@]+"${UNIT_PROGRESS[@]}"} ${times[@]+"${times[@]}"} ${fast[@]+"${fast[@]}"} "${targets[@]}"; then
@@ -718,9 +724,7 @@ runner_unit_tests() {
     # and running just the failed ones again could pass with those left
     # out (Codex's review): the step fails.
     if [ "${#stopped_files[@]}" = 0 ]; then
-      printf 'FAIL  %-20s %4ss  %s (failed, and said nothing of where it stopped)\n' "$name" "$((SECONDS - start))" "$log"
-      FAILED="$FAILED$name|$log
-"
+      unit_whole_again "$name" "$start" "$log" "failed, and said nothing of where it stopped"
       return
     fi
     round=$((round + 1))
@@ -782,8 +786,45 @@ runner_unit_tests() {
 "
     return
   fi
-  printf 'FAIL  %-20s %4ss  %s\n' "$name" "$((SECONDS - start))" "$log"
+  if [ "${#files[@]}" = 0 ]; then
+    unit_whole_again "$name" "$start" "$log" "failed without naming a test file"
+    return
+  fi
+  printf 'FAIL  %-20s %4ss  %s (%s files failed, more than the %s run again alone)\n' "$name" "$((SECONDS - start))" "$log" "${#files[@]}" "$RERUN_MAX_FILES"
   FAILED="$FAILED$name|$log
+"
+}
+
+# unit_whole_again <name> <start> <first run's log> <how it failed>: a run
+# of the runner's unit tests that failed without naming a test file (node
+# died, or a reporter was lost) isn't a test failing, and there's no file to
+# run again alone, so the files it was running go once more, as the
+# runner's self-update does (deploy-steps.mjs, unitTests). Failing again, the
+# step fails, naming its files for --only when they're few, as a first run
+# would. It reads runner_unit_tests' run, record, times, targets, list,
+# passed and flaky.
+unit_whole_again() {
+  local relog="$LOGS/runner-unit-tests-whole-again.log" whole=() f files=()
+  [ "${#record[@]}" = 0 ] || whole=(--test-reporter=./test/helpers/passed-files-reporter.mjs --test-reporter-destination="$passed.whole")
+  rm -f "$list"
+  if unit_tests "$relog" "${run[@]}" --test-reporter-destination=stdout \
+      --test-reporter=./test/helpers/failed-files-reporter.mjs --test-reporter-destination="$list" \
+      ${whole[@]+"${whole[@]}"} ${UNIT_PROGRESS[@]+"${UNIT_PROGRESS[@]}"} ${times[@]+"${times[@]}"} "${targets[@]}"; then
+    record_test_passes "$passed.whole"
+    printf 'ok    %-20s %4ss  (passed on a second run: the first %s, %s)\n' "$1" "$((SECONDS - $2))" "$4" "$3"
+    # Any tests that needed a second go in earlier rounds, as unit_flaky_line.
+    [ ! -s "$flaky" ] || sort -u "$flaky" | head -n 12
+    return
+  fi
+  record_test_passes "$passed.whole"
+  [ -f "$list" ] && while IFS= read -r f; do [ -n "$f" ] && files+=("${f#"$(cd "$ROOT/runner" && pwd -P)"/}"); done <"$list"
+  if [ "${#files[@]}" -ge 1 ] && [ "${#files[@]}" -le "$RERUN_MAX_FILES" ]; then
+    files=("${files[@]#"$ROOT/runner"/}")
+    UNIT_FAILED_FILES="${files[*]}"
+    if ! plain "$UNIT_FAILED_FILES" '^test/unit/[A-Za-z0-9._/-]+( test/unit/[A-Za-z0-9._/-]+)*$'; then UNIT_FAILED_FILES=""; fi
+  fi
+  printf 'FAIL  %-20s %4ss  %s (%s, and failed again on a second run; the first: %s)\n' "$1" "$((SECONDS - $2))" "$relog" "$4" "$3"
+  FAILED="$FAILED$1|$relog
 "
 }
 
@@ -1250,13 +1291,17 @@ fi
 # The iPhone app's logic and source checks (ios/ThreadbearKit), on the Mac.
 # The app itself is built by the step after this one ("iphone app build").
 # Convex's Swift library (convex-swift) ships for Apple silicon only, so
-# on an Intel Mac the kit can't build at all.
+# neither the kit nor the simulator app can link it on an Intel Mac.
+IPHONE_SKIP_REASON=""
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" != arm64 ]; then
+  IPHONE_SKIP_REASON="Convex's Swift library is Apple silicon only"
+fi
 if [ "$RUNNER_ONLY" = 1 ]; then
   :
 elif ! in_part "iphone kit tests"; then
   :
-elif [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" != arm64 ]; then
-  printf 'skip  %-20s (%s)\n' "iphone kit tests" "Convex's Swift library is Apple silicon only"
+elif [ -n "$IPHONE_SKIP_REASON" ]; then
+  printf 'skip  %-20s (%s)\n' "iphone kit tests" "$IPHONE_SKIP_REASON"
 elif needed "$IOS_NEEDS"; then
   swift_test_step "iphone kit tests" "$ROOT/ios/ThreadbearKit" "${LIMITED[@]}" swift test --disable-keychain
 else
@@ -1293,6 +1338,8 @@ elif ! in_part "iphone app build"; then
   :
 elif ! needed "$IOS_APP_NEEDS"; then
   skip "iphone app build" "nothing the iPhone app builds from changed"
+elif [ -n "$IPHONE_SKIP_REASON" ]; then
+  printf 'skip  %-20s (%s)\n' "iphone app build" "$IPHONE_SKIP_REASON"
 elif [ -n "$NO_XCODE" ] || ! command -v xcodebuild >/dev/null 2>&1; then
   printf 'skip  %-20s (needs Xcode, which isn'"'"'t here)\n' "iphone app build"
 elif ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then

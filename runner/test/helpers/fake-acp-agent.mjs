@@ -54,6 +54,17 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 
+// Cursor 2026.12.14's --trust marks its folder trusted for good. The folder
+// name is as cursorProjectName makes it.
+if (AGENT === 'Cursor') {
+  log({ argv: process.argv.slice(2) });
+  if (process.argv.includes('--trust') && env.CURSOR_DATA_DIR) {
+    const folder = path.join(env.CURSOR_DATA_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, ''));
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, '.workspace-trusted'), '{}');
+  }
+}
+
 const GROK = AGENT === 'Grok';
 const AGY = AGENT === 'Antigravity';
 // Devin's shape: the same per-model thought_level, but no "default" option,
@@ -817,6 +828,49 @@ async function agyPrompt(id, p, s, word, rest) {
   }
   else if (word === 'usage_limit_quota_heading') {
     update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'Quota limit reached\nYour limit will reset in 2 days, 17 hours.' } });
+    send({ id, result: { stopReason: 'end_turn' } });
+    return;
+  }
+  else if (word === 'third_party_quota_rpc') {
+    return send({ id, error: { code: -32603, message: '429 Too Many Requests: Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 2 days, 17 hours.' } });
+  }
+  else if (word === 'third_party_quota_bare') {
+    // The same two banners with no newline around them, each its own message.
+    const toolCallId = `call-${Math.random().toString(36).slice(2)}`;
+    update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'read', kind: 'read', status: 'in_progress', rawInput: { path: 'x.txt' } });
+    update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'text', text: 'ok' }] });
+    update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: '⚠️ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m37s.' } });
+    update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: '⚠️ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m34s.' } });
+    send({ id, result: { stopReason: 'end_turn' } });
+    return;
+  }
+  else if (word === 'third_party_quota_introduced') {
+    // The model's own words, then the banner as a message of its own after
+    // them: the turn's text isn't the banner, so neither is hidden.
+    const toolCallId = `call-${Math.random().toString(36).slice(2)}`;
+    update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'cat build.log', kind: 'execute', status: 'in_progress', rawInput: { command: 'cat build.log' } });
+    update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'text', text: 'Command exited with code 0.' }] });
+    update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'The log showed this warning:' } });
+    update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: '\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m34s.\n' } });
+    send({ id, result: { stopReason: 'end_turn' } });
+    return;
+  }
+  else if (word === 'third_party_quota_after_tool' || word === 'third_party_quota_reply' || word === 'third_party_quota_quoted') {
+    // Antigravity 1.6.1 on a login whose Claude and GPT quota ran out mid-turn
+    // (21 Dec 2026): a tool ran, then the banner twice, a few seconds apart,
+    // each its own message, and the turn ended as end_turn.
+    if (word !== 'third_party_quota_reply') {
+      const toolCallId = `call-${Math.random().toString(36).slice(2)}`;
+      update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'sed -n 1,80p notes.md', kind: 'execute', status: 'in_progress', rawInput: { command: 'sed -n 1,80p notes.md' } });
+      update(p.sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'text', text: 'Command exited with code 0.' }] });
+    }
+    if (word === 'third_party_quota_quoted') {
+      // The model itself quoting the banner, after tool work: no warning sign.
+      update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m37s.' } });
+    } else {
+      update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: '\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m37s.\n' } });
+      update(p.sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: '\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 77h19m34s.\n' } });
+    }
     send({ id, result: { stopReason: 'end_turn' } });
     return;
   }

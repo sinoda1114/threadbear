@@ -28,23 +28,17 @@
 // runner uploaded: only what came after its "Moved from" note is this
 // runner's to upload, as only the other runner knew its secrets; a secret
 // this runner finds in it, a tool withheld or a rewind still takes it out.
+import type { SegmentBackend } from './archive-put.ts';
 import type { Logger } from './log.ts';
 import type { Confirm, Hole, Refusal, UploadState } from './archive-index.ts';
 import { ARCHIVE_FORMAT, firstOwnSeq } from './archive-format.ts';
 import { SCRUB_RULES_VERSION } from './redaction.ts';
-import { BACKFILL_SHARE } from './archive-limits.ts';
+import { BACKFILL_SHARE, MAX_BLOCK, MAX_EVENT } from './archive-limits.ts';
 
 // About this much text a file (a turn is about 90 KB of events; a file holds many).
 const CHUNK_CHARS = 1024 * 1024;
 // A file is at most this: under a runner key's 10 MiB an upload.
 const MAX_FILE = 9 * 1024 * 1024 + 512 * 1024;
-// A piece compressed bigger than this goes as a note.
-const MAX_BLOCK = 9 * 1024 * 1024;
-// What one event may put in Convex, compressed: past it the rest of it is
-// a note (archive-index.ts chunk). With a stretch closing past MAX_FILE
-// bytes, a stretch is at most about three files, far under MAX_PARTS
-// (archive-format.ts), which the backend takes.
-const MAX_EVENT = 16 * 1024 * 1024;
 // A thread being worked on goes this long after its first text waiting at
 // the most: another computer sees a turn within a few minutes of it, and a
 // few short turns close together go as one file, not a file each.
@@ -115,8 +109,9 @@ const CLOSED_MS = 10 * 60_000;
 type MarkExtra = { high?: number; rev?: number; holes?: Hole[]; num?: number };
 export type TextMark = { threadId: string; throughSeq: number; rules?: number } & MarkExtra;
 // The archive's bytes in Convex: this runner's, and (once it may upload)
-// the deployment's against its limit (`cap`; 152 says `textTotal` and `limit` too).
-type ArchiveUsage = { bytes: number; files: number; total?: number; textTotal?: number; limit?: number; cap: number; allowance: number };
+// the deployment's against its limit (`cap`; 152 says `textTotal` and `limit`
+// too). `leaving`: index bytes in `total` that are about to go (S7).
+export type ArchiveUsage = { bytes: number; files: number; total?: number; textTotal?: number; limit?: number; leaving?: number; cap: number; allowance: number };
 type TextFile = { storageId: string; sha256: string };
 // `gap`: it starts past the mark on purpose (a thread moved here: the
 // other runner's stretch before it isn't this one's), recorded as a hole.
@@ -152,6 +147,11 @@ export type ArchiveTextBackend = {
   // (archive-build.ts). Undefined before 154: no segment is built.
   runnerId?: string;
   nums?(threadIds: string[]): Promise<{ threadId: string; num: number }[]>;
+  // The index segments' put (169; archive-put.ts): undefined before, so
+  // nothing is put and `tb archive build --upload` says why.
+  segments?: SegmentBackend;
+  // At 169 on a runner key of its own: none, as Convex takes them only from the owner key yet.
+  segmentsOwnerOnly?: true;
 };
 export type BuiltChunk = { fromSeq: number; toSeq: number; files: Uint8Array[]; events: number; chars: number; full: boolean; rules: number };
 /** The thread index's writer (archive-worker.ts), as archive-search.ts asks it. */
@@ -209,6 +209,8 @@ class AtLimit extends Error {
 }
 // A thread's own problem: it's left an hour, the rest go on.
 class ThreadFault extends Error {}
+/** A call to the index refused because it was stopped on purpose (a handover, closing, switched off), not lost. */
+export class IndexStopped extends Error {}
 
 export class ArchiveUploader {
   private deps: {
@@ -338,7 +340,11 @@ export class ArchiveUploader {
         await this.pass();
       } while (this.again && !this.closed);
     } catch (e) {
-      this.failed(e);
+      // The index stopped on purpose under the look (a handover, closing,
+      // switched off): not a failure, and no backoff. What an answer cut
+      // off may have changed is read again.
+      if (e instanceof IndexStopped) this.marks = undefined;
+      else this.failed(e);
     } finally {
       this.busy = false;
     }
@@ -695,7 +701,7 @@ export class ArchiveUploader {
         return;
       }
       if ('notAllowed' in answer) throw new NotAllowed('not allowed');
-      if ('over' in answer) throw Object.assign(new AtLimit(resend ? "past the archive's re-send margin" : "at the archive's text limit or this runner's allowance", resend), { data: { kind: 'retryLater' } });
+      if ('over' in answer) throw Object.assign(new AtLimit(resend ? "past the archive's re-send margin" : "at the archive's storage limit or this runner's allowance", resend), { data: { kind: 'retryLater' } });
       if ('refused' in answer) throw new ThreadFault(`the archive refused it: ${answer.refused}`);
       if ('stale' in answer) {
         // Convex's mark isn't what was cached (an answer lost, another
@@ -929,7 +935,8 @@ export function formatArchiveUpload(s: UploadStatus): string {
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MiB`;
   const total = s.usage?.textTotal ?? s.usage?.total;
   const limit = s.usage ? (s.usage.limit ?? s.usage.cap) : undefined;
-  const usage = total !== undefined && limit !== undefined ? `; ${mb(total)} of the archive's ${mb(limit)} text limit in use` : '';
+  const index = s.usage?.total !== undefined && s.usage.textTotal !== undefined ? s.usage.total - s.usage.textTotal : 0;
+  const usage = total === undefined || limit === undefined ? '' : index ? `; ${mb(total)} of text and ${mb(index)} of search index in use, of the archive's ${mb(limit)} storage limit` : `; ${mb(total)} of the archive's ${mb(limit)} storage limit in use`;
   const skipped = s.skipped ? `, ${s.skipped} left for an hour (${s.skipReason ?? 'refused'})` : '';
   const sent = `${s.sent} files (${mb(s.bytes)}) sent since start, ${s.behind} threads behind${skipped}`;
   switch (s.state) {
@@ -947,7 +954,7 @@ export function formatArchiveUpload(s: UploadStatus): string {
       if (s.all) return `  archive upload: paused until ${s.retryAt ?? 'later'} (${s.error ?? "at the archive's limit"}), re-sends too, drops go on (tb archive limits raises the limit); ${sent}${usage}`;
       return `  archive upload: new text paused at the archive's limit (or this runner's allowance) until ${s.retryAt ?? 'later'}, re-sends and drops go on (tb archive limits raises it); ${sent}${usage}`;
     case 'stopped':
-      return `  archive upload: backfill stopped at ${Math.round(BACKFILL_SHARE * 100)}% of the archive's limit, live threads and re-sends go on (tb archive limits raises it); ${sent}${usage}`;
+      return `  archive upload: backfill stopped, text is at ${Math.round(BACKFILL_SHARE * 100)}% of the archive's limit or more, live threads and re-sends go on (tb archive limits raises it); ${sent}${usage}`;
     case 'error':
       return `  archive upload: failing (${s.error ?? 'unknown'}), trying again at ${s.retryAt ?? 'soon'}; ${sent}${usage}`;
     default:

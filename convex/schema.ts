@@ -11,8 +11,9 @@ import { moveStateV } from './moveStates';
 import { requestStateV } from './requestStates';
 import { clearStateV } from './clearStates';
 import { boxStateV } from './boxStates';
-import { requiredUnlessStepping } from './stepping';
+import { requiredUnlessStepping, steppingFor } from './stepping';
 import { tokenStateV } from './cloudTokenStates';
+import { hostStateV } from './cloudHostStates';
 import { installStateV } from './relayInstallStates';
 import { grantStateV } from './boxTokenGrantStates';
 import { accessRequestStateV } from './artifactAccessRequestStates';
@@ -27,6 +28,10 @@ export const shareField = v.object({
   slug: v.string(),
   people: v.optional(v.array(v.string())),
 });
+
+// Someone's email or direct message, for showing: a name, never an address,
+// `app` for a chat's, and the wake's own id (runner/src/protocol.ts MailReply).
+export const mailReply = v.object({ id: v.string(), from: v.string(), app: v.optional(v.string()), subject: v.optional(v.string()), text: v.optional(v.string()), at: v.optional(v.string()), url: v.optional(v.string()) });
 
 // The phone's view of a thread, named as in docs/protocol.md's
 // ThreadSummary. Written on change, coalesced, never per token.
@@ -48,16 +53,20 @@ export const messageButton = v.object({
 // after it and the facts its box lists, label over value. The runner works
 // it out from the note's sentence as the Mac does (runner/src/note-card.ts;
 // docs/protocol/moves.md, "Messages"); a row without one is a plain pill.
-export const NOTE_CARD_KINDS = ['hibernate', 'wake', 'archive', 'inbox', 'schedule', 'login', 'folder', 'outside', 'saved', 'other'] as const;
+// API 165: `full`, what the box says when it isn't the note's whole text (the
+// sentence alone, its other lines being the pill and the facts), and the
+// kind `model` (a cpu), which went as "other" before.
+export const NOTE_CARD_KINDS = ['hibernate', 'wake', 'archive', 'inbox', 'schedule', 'login', 'folder', 'outside', 'saved', 'model', 'other'] as const;
 export type NoteCardKind = (typeof NOTE_CARD_KINDS)[number];
 const noteCardFields = {
   warning: v.optional(v.boolean()),
   headline: v.string(),
   detail: v.optional(v.string()),
   facts: v.optional(v.array(v.object({ label: v.string(), value: v.string() }))),
+  full: v.optional(v.string()),
 };
 export const noteCard = v.object({
-  kind: v.union(v.literal('hibernate'), v.literal('wake'), v.literal('archive'), v.literal('inbox'), v.literal('schedule'), v.literal('login'), v.literal('folder'), v.literal('outside'), v.literal('saved'), v.literal('other')),
+  kind: v.union(v.literal('hibernate'), v.literal('wake'), v.literal('archive'), v.literal('inbox'), v.literal('schedule'), v.literal('login'), v.literal('folder'), v.literal('outside'), v.literal('saved'), v.literal('model'), v.literal('other')),
   ...noteCardFields,
 });
 // As a runner sends it: a kind this backend doesn't know is kept as "other"
@@ -132,17 +141,34 @@ export const projectTaskFields = {
 export const projectTask = v.object(projectTaskFields);
 
 export const taskBadgeValidator = v.object({ count: v.number(), tone: v.union(v.literal('amber'), v.literal('red')) });
+// API 164: a pill per saved view holding a badge colour, the open tasks it
+// matches (runner/src/task-badge.ts taskBadges; docs/protocol/task-workspace.md,
+// "The Tasks badge"). The heartbeat's handler keeps it to what keepTaskBadges allows.
+export const TASK_BADGES_MAX = 3;
+export const TASK_BADGE_VIEW_MAX = 40;
+export const taskBadgesValidator = v.array(v.object({ color: v.union(v.literal('red'), v.literal('amber'), v.literal('blue')), count: v.number(), view: v.string() }));
+// API 161: the open tasks of the user's an agent says it finished, each with
+// the thread whose Done card it's waiting on (docs/protocol/task-workspace.md,
+// "Closing on the done card").
+export const AGENT_FINISHED_MAX = 100;
+export const agentFinishedValidator = v.array(v.object({ taskId: v.string(), threadId: v.string() }));
+// API 158: the Mac's saved task views, the whole list. Each view is open
+// (`v.any()`): a view keeps keys, clauses and "or" groups a newer app wrote, so
+// saveUserPrefs checks only its shape and size (runner/src/task-view-limits.ts).
+const taskViewsPref = v.array(v.any());
 export const userPrefsPatch = v.object({
   recentSlash: v.optional(v.array(v.string())),
   lastPicker: v.optional(lastPickerPrefs),
   accent: v.optional(v.string()),
   dictationWords: v.optional(v.array(v.string())),
+  taskViews: v.optional(taskViewsPref),
 });
 export const userPrefsSnapshot = v.object({
   recentSlash: v.optional(v.array(v.string())),
   lastPicker: v.optional(lastPickerPrefs),
   accent: v.optional(v.string()),
   dictationWords: v.optional(v.array(v.string())),
+  taskViews: v.optional(taskViewsPref),
   revs: v.record(v.string(), v.number()),
 });
 // API 104: a Codex login's usage resets (with when they were read, so the
@@ -237,6 +263,9 @@ export const threadFields = {
   nextPick: v.optional(v.literal('one')),
   // Index into `next` of the agent's recommendation when nextPick is "one" (API 103).
   nextSuggested: v.optional(v.number()),
+  // Why each of `next` is suggested, the muted line under its row (API 163):
+  // parallel to `next`, "" for a row without one.
+  nextNotes: v.optional(v.array(v.string())),
   // The done card's loose ends (docs/protocol/threads.md, "Loose ends"; experiment
   // looseEnds), since API 73: what the runner found still open on a thread
   // whose last turn needs nothing, for the phone's done card. kind is
@@ -301,14 +330,39 @@ export const threadFields = {
   // carries on by itself once the runner can, since API 34: the phone's
   // row says "Waiting for connection" rather than Failed.
   waitingForNetwork: v.optional(v.object({ since: v.string() })),
+  // A council under way in the thread, for the stage bar the phone and the
+  // website draw (docs/protocol/threads.md, "A council"), since API 157:
+  // its stage, when it started, the attack round when there's a third,
+  // whether it's finishing early, whether Finish now still does anything,
+  // and a few words per model. A string stage, so a newer one doesn't turn
+  // the row down.
+  council: v.optional(
+    v.object({
+      stage: v.string(),
+      startedAt: v.string(),
+      round: v.optional(v.number()),
+      finishing: v.optional(v.boolean()),
+      canFinish: v.optional(v.boolean()),
+      models: v.array(v.object({ name: v.string(), status: v.string(), active: v.optional(v.boolean()), out: v.optional(v.boolean()) })),
+    }),
+  ),
+  // Whose email or message woke it from a wait in words, while another Mac
+  // may still put it back ("Not it, keep waiting"; docs/protocol/hibernation.md),
+  // since API 173.
+  keepWaiting: v.optional(v.object({ id: v.string(), from: v.string(), app: v.optional(v.string()) })),
+  // Whom a hibernating thread waits for, for another Mac's waiting card,
+  // since API 173 too: only a wait on a person, and not in a private folder.
+  wakeWhen: v.optional(v.object({ said: v.string(), topic: v.optional(v.string()), person: v.string(), agent: v.optional(v.boolean()), watched: v.optional(v.boolean()) })),
   // What it's waiting on, worked out by its runner for every app to draw
   // (docs/protocol/needs-you.md, "Wait state"). Since API 99; a string, so a
   // state a newer runner adds doesn't turn the row down.
   waitState: v.optional(v.string()),
   // The short source whose outside-content hold is on it (email, github),
-  // since API 158: backend checks a runner request against this, so the
+  // since API 176: backend checks a runner request against this, so the
   // asking runner's own say-so can't drop a hold the row knows.
   outside: v.optional(v.string()),
+  // When the turn under way started, for a working row's timer. Since API 170.
+  turnStartedAt: v.optional(v.string()),
   // The approval or question the thread is waiting on, if any (step 2).
   pendingApproval: v.optional(
     v.union(
@@ -387,15 +441,19 @@ export const appSchema = defineSchema({
   // Keep the PNG off the rows the Live pages list reads.
   artifactCards: defineTable({ png: v.bytes() }),
 
+  // The gate and access-status poll only need the metadata, even on old links.
+  artifactBodies: defineTable({ html: v.string() }),
+
   // One current version of each uploaded HTML artifact (API 109, file storage +
   // private/public visibility since API 110, optional component tables since API 121).
-  // Legacy rows keep inline `html` and default to public; new rows store bytes in `_storage`.
+  // Legacy rows default to public. The backfill moves their HTML off this row.
   artifacts: defineTable({
     previewId: v.optional(v.id('artifactCards')),
     previewVersion: v.optional(v.number()),
     slug: v.string(),
     title: v.string(),
-    html: v.optional(v.string()),
+    html: v.optional(steppingFor('artifactBodies') ? v.string() : v.null()),
+    bodyId: v.optional(v.id('artifactBodies')),
     storageId: v.optional(v.id('_storage')),
     bytes: v.optional(v.number()),
     digest: v.optional(v.string()),
@@ -466,6 +524,36 @@ export const appSchema = defineSchema({
     // in all live at once, dropped when it's revoked (Daybreak 247).
     .index('by_tokenId_expiresAt', ['tokenId', 'expiresAt']),
   // Private, completed intervals from Fly's event history. A gap is unknown.
+  // The owner's cloud runner (cloudHost.ts, docs/cloud-runner.md): one row
+  // at most, from the moment it's asked for until nothing of it is left on
+  // Fly, its lifecycle on a machine (cloudHostMachine.ts).
+  cloudHosts: defineTable({
+    runnerId: v.string(),
+    name: v.string(),
+    // The main Mac's own id, which a runner key can never be for.
+    ownerRunnerId: v.string(),
+    // The Fly app that's its alone, who pays for it as Fly names them, and where it is.
+    app: v.string(),
+    org: v.string(),
+    region: v.string(),
+    url: v.string(),
+    disk: v.string(),
+    // The release its first boot installs.
+    commit: v.string(),
+    // The app's Fly key and the machine's boot token, under BOX_SEAL_KEY
+    // (cloudHost.ts). Empty once there's nothing on Fly to reach.
+    sealed: v.string(),
+    keyExpiresAt: v.number(),
+    // What its machine trades for its runner key. Empty once the runner has checked in.
+    bootTokenHash: v.string(),
+    // Its runnerKeys row: a place kept for it, until its machine gives that a hash.
+    keyId: v.id('runnerKeys'),
+    // While an action is asking Fly for something (cloudHost.ts begin). 0 when none is.
+    busyUntil: v.number(),
+    createdAt: v.number(),
+    hostState: hostStateV,
+    hostStateTimers: machineTimers,
+  }).index('by_bootTokenHash', ['bootTokenHash']),
   cloudIntervals: defineTable({
     machineId: v.string(),
     from: v.number(),
@@ -509,10 +597,20 @@ export const appSchema = defineSchema({
     // older rows until their runner's next heartbeat, which drops it.
     screen: v.optional(screenKept),
     taskWorkspace: v.optional(v.boolean()),
+    // API 159: it reads the website's saved view sentences (a `parseView`
+    // command, phone:parseView). Only with taskWorkspace; never a box's.
+    parseView: v.optional(v.boolean()),
     // API 148: how many open tasks are overdue, due today or urgent, and red
     // when any is overdue (runner/src/task-badge.ts), for the Tasks button on
     // the phone and the website. Absent when none is.
     taskBadge: v.optional(taskBadgeValidator),
+    // API 164: the saved views' badges, red, amber, blue (taskBadgesValidator).
+    // [] when the views hold badges that count nothing, or none any more;
+    // absent from a runner before, or with Tasks off.
+    taskBadges: v.optional(taskBadgesValidator),
+    // API 161: the tasks the phone's and website's Tasks say "Agent finished"
+    // on, at most AGENT_FINISHED_MAX. Absent when none is or Tasks is off.
+    agentFinished: v.optional(agentFinishedValidator),
     // Its active schedules have been copied to scheduleWakes (API 45), once.
     wakesSeeded: v.optional(v.boolean()),
     // How a Mac app reaches this runner to open one of its threads (API 12):
@@ -807,6 +905,7 @@ export const appSchema = defineSchema({
     // What it's waiting on (docs/protocol/needs-you.md, "Wait state"), so
     // another Mac sorts it as its own runner does. Since API 99.
     waitState: v.optional(v.string()),
+    turnStartedAt: v.optional(v.string()), // since API 170
     // Since API 29: when the backend last wrote the row, so a watching
     // runner reads only rows changed since its last answer
     // (sync:threadIndexSince), and `deleted` marks a thread that's gone,
@@ -950,11 +1049,90 @@ export const appSchema = defineSchema({
     // counted as that kind in archiveUsage (archiveFiles.ts countArchive).
     // None (stage 2's tickets): text.
     kind: v.optional(v.union(v.literal('text'), v.literal('index'))),
+    // An index part's ticket (stage 3, archive:indexUploadUrl): the live
+    // segments the put it's for will replace, deduped and sorted (none or
+    // empty: a segment where there's none now). The room rule goes by it
+    // (archiveFiles.ts indexRoom).
+    replaces: v.optional(v.array(v.id('archiveSegments'))),
+    // An index part's put (the runner's own name for one try at a put) and
+    // the size its ticket asked for. Whether it's in flight is the runner's
+    // staging record's to say (archiveStaging), never these.
+    put: v.optional(v.string()),
+    asked: v.optional(v.number()),
+    // An index part stored and not in a segment: when it's deleted and given
+    // back (an hour on, archive.ts expireIndexUpload, and pruneFiles's sweep
+    // if that never ran). Only that: set as it's stored, cleared as it's
+    // attached, dropped, discarded or expired. Read only with
+    // `.gt('expireAt', ...)`: an unset field sorts before every number.
+    expireAt: v.optional(v.number()),
   })
     .index('by_hash', ['ticketHash'])
     .index('by_runner_issued', ['runnerId', 'issuedAt'])
     .index('by_storageId', ['storageId'])
-    .index('by_issued', ['issuedAt']),
+    .index('by_issued', ['issuedAt'])
+    .index('by_expireAt', ['expireAt']),
+  // The one index put a runner has in flight (stage 3, piece B;
+  // archiveFiles.ts indexRoom), at most one row a runner: its name, the
+  // live segments it replaces, its tickets not yet stored (each counted at
+  // the size it asked for until `until`, when it can no longer be used:
+  // dead from then, pruned at the next write) and its parts stored and not
+  // yet in a segment (at their charge). At most PUT_MAX_PARTS of both. A
+  // ticket for another put drops it; a part attached, dropped, discarded or
+  // expired leaves it; it goes once nothing's left in it.
+  archiveStaging: defineTable({
+    runnerId: v.string(),
+    put: v.string(),
+    replaces: v.array(v.id('archiveSegments')),
+    tickets: v.array(v.object({ upload: v.id('archiveUploads'), asked: v.number(), until: v.number() })),
+    parts: v.array(v.object({ upload: v.id('archiveUploads'), bytes: v.number() })),
+  }).index('by_runnerId', ['runnerId']),
+  // A runner's index segments in Convex (stage 3, piece B;
+  // docs/archive-search-plan.md): each covers its runner's text from t0 up
+  // to t1 (ms, t1 not in it; null, no end yet), built from the stretches
+  // with `rev` at most builtRev. Live until retireAt is set; then its files
+  // go. Written only by putSegment (archive.ts), one a put. Every scan of
+  // by_retireAt is written `.gt('retireAt', 0)` first: an unset field sorts
+  // before every number, so without it a scan matches every live segment.
+  // by_runner_retire_t0 with `.eq('retireAt', undefined)` is a runner's live
+  // ones in t0 order.
+  archiveSegments: defineTable({
+    runnerId: v.string(),
+    // The put that wrote it and the segments it replaced (sorted): a put's
+    // answer is given again, when it's lost, only to the same call. Required
+    // with no migration: no runner puts a segment before S6, so no row
+    // without it can exist.
+    put: v.string(),
+    replaces: v.array(v.id('archiveSegments')),
+    t0: v.number(),
+    t1: v.union(v.number(), v.null()),
+    builtRev: v.number(),
+    // The runner's own count of its builds (it never orders anything here).
+    buildSeq: v.number(),
+    // Its files, and their bytes as counted in archiveUsage (indexFiles,
+    // indexBytes): each part's charge, at least 4 KiB (front.bytes is its length).
+    parts: v.number(),
+    bytes: v.number(),
+    at: v.number(),
+    retireAt: v.optional(v.number()),
+    // Its header's fields the columns above don't have (runner/src/archive-segment.ts
+    // SegmentHeader; dictStart is always SLOT_BYTES), read from part 0 at the
+    // put: a search opens the segment from these and the columns, never
+    // fetching its front. `bytes` here is the segment's real length (the
+    // header's); the `bytes` column above is its charge, which is more when
+    // the last part is under 4 KiB.
+    front: v.object({ format: v.number(), tokenizer: v.string(), rules: v.number(), seed: v.number(), docs: v.number(), tokens: v.number(), slots: v.number(), postingsStart: v.number(), bytes: v.number() }),
+  })
+    .index('by_runner_retire_t0', ['runnerId', 'retireAt', 't0'])
+    .index('by_retireAt', ['retireAt']),
+  // One file of a segment, `part` from 0 (PART_BYTES each but the last).
+  archiveSegmentFiles: defineTable({
+    segmentId: v.id('archiveSegments'),
+    part: v.number(),
+    storageId: v.id('_storage'),
+    bytes: v.number(),
+  })
+    .index('by_segment', ['segmentId', 'part'])
+    .index('by_storageId', ['storageId']),
   // A file of one thread's events fromSeq..toSeq (one stretch, `part` of
   // `parts` when too big for one file), in archive-format.ts's layout.
   archiveText: defineTable({
@@ -1191,9 +1369,16 @@ export const appSchema = defineSchema({
     // Why the runner sent its own message (origin "runner"), a few words
     // (since API 98): the header of its quiet note, as the Mac draws it.
     wakeReason: v.optional(v.string()),
+    // The email or direct message that woke a thread waiting for it (since
+    // API 173), on the runner's message about it or a Codex thread's note
+    // (sync.ts fitReply): another Mac draws it.
+    reply: v.optional(mailReply),
     // What a note's pill shows on the phones and the website (since API
     // 149), only on a note row (sync.ts fitNoteCard).
     noteCard: v.optional(noteCard),
+    // The thread a done card's follow-up was started in (since API 167), only
+    // on its note row: the note's pill opens it.
+    startedThreadId: v.optional(v.string()),
     at: v.string(),
     pagedAt: v.optional(v.number()),
     // The runner key's runner that wrote it, so past its message budget its
@@ -1222,7 +1407,7 @@ export const appSchema = defineSchema({
     // interrupt and call (API 44) come only from the main Mac's runner (relay.ts queueCommand).
     // save only from the backend, for a thread's box before it sleeps (boxService.ts askToSave).
     // quickAsk is legacy (retained so existing rows still validate on deploy).
-    kind: v.union(v.literal('send'), v.literal('respond'), v.literal('update'), v.literal('create'), v.literal('page'), v.literal('share'), v.literal('quickAsk'), v.literal('interrupt'), v.literal('call'), v.literal('schedule'), v.literal('picture'), v.literal('press'), v.literal('slashCommands'), v.literal('designReviews'), v.literal('respondReview'), v.literal('save')),
+    kind: v.union(v.literal('send'), v.literal('respond'), v.literal('update'), v.literal('create'), v.literal('page'), v.literal('share'), v.literal('quickAsk'), v.literal('interrupt'), v.literal('call'), v.literal('schedule'), v.literal('picture'), v.literal('press'), v.literal('slashCommands'), v.literal('designReviews'), v.literal('respondReview'), v.literal('save'), v.literal('parseView')),
     args: v.any(),
     // The phone or browser token that queued it (phone.ts queue), so only that
     // token can cancel it, and its runner runs it only while that token is
@@ -1253,7 +1438,7 @@ export const appSchema = defineSchema({
     // it shows as failed, and its runner's late finish still says how it went.
     lapsedAt: v.optional(v.number()),
     resultThreadId: v.optional(v.string()), // for create, once it lands
-    result: v.optional(v.string()), // a call's answer as JSON text (API 44), from an allow-listed method (relay.ts CALLS); a slashCommands list (API 62); a design review for the phone (API 86)
+    result: v.optional(v.string()), // a call's answer as JSON text (API 44), from an allow-listed method (relay.ts CALLS); a slashCommands list (API 62); a design review for the phone (API 86); a parseView answer (API 159)
     // What it wakes of a sleeping box (boxHooks.ts wakeLevelOf): 1 an asleep
     // one, 2 an archived one too. None for a box's own save.
     wakeLevel: v.optional(v.number()),
@@ -1639,6 +1824,8 @@ export const appSchema = defineSchema({
     starThreads: v.optional(v.boolean()),
     // Since API 115: a scheduled model can fall back within its named pool.
     modelFallback: v.optional(v.boolean()),
+    // Since API 168: the thread's own work it watches ("the YouTube upload").
+    waitingFor: v.optional(v.string()),
     claim: v.optional(v.object({ holder: v.string(), until: v.number() })),
     runRequestedAt: v.optional(v.string()),
     runRequestedAuthority: v.optional(v.string()),
@@ -1680,6 +1867,7 @@ export const appSchema = defineSchema({
     title: v.string(),
     members: v.array(v.object({ provider: v.string(), email: v.optional(v.string()), runnerId: v.optional(v.string()), accountId: v.optional(v.string()), backup: v.optional(v.boolean()) })),
     folders: v.optional(v.array(v.string())),
+    keepThreads: v.optional(v.boolean()), // since API 171
     icon: v.optional(v.string()),
     order: v.number(),
     updatedAt: v.string(),
@@ -1741,19 +1929,24 @@ export const appSchema = defineSchema({
     .index('by_runner_thread', ['runnerId', 'threadId']),
   // Each project's tasks and open questions (API 122), keyed like
   // projects by (runnerId, id). docs/protocol/projects.md, "Tasks".
-  projectTasks: defineTable({ runnerId: v.string(), ...projectTaskFields })
+  // `changedMs` (API 160): Convex's time at each write, so the runner
+  // follows only what changed (sync:projectTasksSince). Never sent out.
+  projectTasks: defineTable({ runnerId: v.string(), changedMs: v.optional(v.number()), ...projectTaskFields })
     .index('by_runner_closedAt', ['runnerId', 'closedAt'])
     .index('by_runner_id', ['runnerId', 'id'])
-    .index('by_runner_project_closedAt', ['runnerId', 'projectId', 'closedAt']),
+    .index('by_runner_project_closedAt', ['runnerId', 'projectId', 'closedAt'])
+    .index('by_runner_changed', ['runnerId', 'changedMs']),
 
   // One row: cross-device user preferences synced across Mac, iPhone and
   // Android (API 118): recent slash commands, last-used new-thread picker
-  // choices, accent colour, and dictation custom words, with per-field `revs`.
+  // choices, accent colour, and dictation custom words, with per-field `revs`;
+  // from API 158 the Mac's saved task views too.
   userPrefs: defineTable({
     recentSlash: v.optional(v.array(v.string())),
     lastPicker: v.optional(lastPickerPrefs),
     accent: v.optional(v.string()),
     dictationWords: v.optional(v.array(v.string())),
+    taskViews: v.optional(taskViewsPref),
     revs: v.optional(v.record(v.string(), v.number())),
   }),
 

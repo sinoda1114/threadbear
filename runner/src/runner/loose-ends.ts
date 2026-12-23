@@ -8,7 +8,8 @@ import type { Runner, ThreadState } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import type { LooseEnd } from '../protocol.ts';
 import { WAIT_STATES } from '../wait-state.ts';
-import { childLooseEnds, editedLooseEnds, runningLooseEnds, scheduleLooseEnds, worktreeLooseEnds, type ChildThread } from '../loose-ends.ts';
+import { childLooseEnds, editedLooseEnds, openPrsOf, runningLooseEnds, scheduleLooseEnds, worktreeLooseEnds, type ChildThread, type OpenPr } from '../loose-ends.ts';
+import { gh as realGh } from '../land-gate.ts';
 
 // Opening a thread checks again at most this often: a click between
 // threads shouldn't run git each time.
@@ -17,6 +18,10 @@ const RECHECK_ON_OPEN_MS = 5_000;
 // often, so it leaves Running soon after its commits reach main even when
 // nothing wakes it (a detached tb land tells nobody).
 export const WAITING_TO_LAND_RECHECK_MS = 5 * 60_000;
+
+// Hibernating until something its own agent watches for, so landing its
+// commits may be what it waits on (wait-state.ts, waitingToLand).
+const waitsToLand = (rec: ThreadState['rec']): boolean => Boolean(rec.snoozedUntil && rec.wakeWhen?.by === 'agent' && rec.wakeWhen.topic && !rec.wakeWhen.person);
 
 export const looseEndsPart = {
   // Whether the thread's last turn left a done card the check is for.
@@ -47,6 +52,15 @@ export const looseEndsPart = {
     ends.push(...this.childEnds(st));
     ends.push(...scheduleLooseEnds(rec.id, this.schedulesFor?.(rec.id) ?? []));
     return ends;
+  },
+
+  // For end_turn's handler (threadbear-mcp.ts, checkOpenPrs): the PRs it
+  // opened or pushed to that are still open. Empty when gh can't tell.
+  async openPrs(this: Runner, threadId: string): Promise<OpenPr[]> {
+    const st = this.threads.get(threadId);
+    if (!st) return [];
+    this.catchUpHighlights(st);
+    return openPrsOf(st.rec.highlights?.items ?? [], this.prWatchGh ?? realGh);
   },
 
   // The threads it started that are still working or waiting on Mike.
@@ -101,7 +115,7 @@ export const looseEndsPart = {
     this.markDirty(st);
     // Its starter's card counts it as working while it waits to land, so
     // it hears when that starts or ends.
-    if (landedNow && rec.snoozedUntil && rec.wakeWhen?.by === 'agent' && rec.wakeWhen.topic) this.recheckStarter(st);
+    if (landedNow && waitsToLand(rec)) this.recheckStarter(st);
   },
 
   // Again, if the thread already has a check for its card (so it's on and
@@ -119,7 +133,7 @@ export const looseEndsPart = {
   recheckWaitingToLand(this: Runner): void {
     for (const st of this.threads.values()) {
       const { rec } = st;
-      if (rec.snoozedUntil && rec.wakeWhen?.by === 'agent' && rec.wakeWhen.topic && rec.looseEnds?.ends.some((e) => e.kind === 'unlanded')) this.recheckLooseEnds(st, true);
+      if (waitsToLand(rec) && rec.looseEnds?.ends.some((e) => e.kind === 'unlanded')) this.recheckLooseEnds(st, true);
     }
   },
 

@@ -43,6 +43,13 @@ use POSIX qw(WNOHANG dup2);
 use Sys::Hostname qw(hostname);
 use Time::Local qw(timegm);
 
+# film/hold.pl loads this file with do to keep the locks in Desk Runner's
+# process. Its stdin is /dev/null. A cancelled take leaves a stop file.
+my $film_stop;
+if (caller && @ARGV && $ARGV[0] eq '--film') {
+    shift @ARGV;
+    $film_stop = shift(@ARGV) // die "perf-lock: missing film stop file\n";
+}
 my ($desk, $try, $build) = (0, 0, 0);
 while (@ARGV && ($ARGV[0] eq '--desk' || $ARGV[0] eq '--try' || $ARGV[0] eq '--build')) {
     my $arg = shift @ARGV;
@@ -107,7 +114,11 @@ sub channel_gone {
 }
 sub stopping {
     keep_copy();
-    $cancelled ||= 129 if channel_gone();
+    if (defined $film_stop) {
+        $cancelled ||= 130 if -e $film_stop;  # Reap the locker and watcher on the way out.
+    } else {
+        $cancelled ||= 129 if channel_gone();
+    }
     return $cancelled;
 }
 
@@ -357,6 +368,25 @@ sub wait_for_lock {
 }
 
 make_path("$home/.cache/threadbear-check");
+# The checkout's copy this run is from, locked (shared) from before the wait
+# until the guard has stopped the command, as the locks below are. A dropped
+# ssh ends remote.sh, and its turn on the Mac, while the command here is still
+# being stopped: trim-remote-cache.sh's mark waits for this, so a retry never
+# copies over it (Codex's review, 22 Dec 2026).
+my $copy_lock;
+my $copy = $ENV{THREADBEAR_REMOTE_SOURCE} // '';
+if (-d $copy && open($copy_lock, '<', $copy)) {
+    # Only a mark holds it alone, for as long as another run's trim takes.
+    until (flock($copy_lock, LOCK_SH | LOCK_NB)) {
+        die "perf-lock: lock $copy: $!\n" unless $! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR;
+        exit $cancelled if stopping();
+        if ($try) {
+            print STDERR "Host is busy (this checkout's copy); deferring the update build.\n";
+            exit 75;
+        }
+        select(undef, undef, undef, 0.2);
+    }
+} else { undef $copy_lock; }
 defer_to_waiters();
 my $perf_lock = "$home/.cache/threadbear-perf.lock";
 my $gate_lock = "$home/.cache/threadbear-check/gate";
@@ -482,9 +512,11 @@ last;
 }
 stop_waiting(); unmark_first(); write_holder(); $wrote_holder = 1;
 defer_to_waiters();
+return \@locks if defined $film_stop;
 # Only a run that has the host alone can have a measurement nested in it.
 if ($shared) { $ENV{THREADBEAR_PERF_LOCK_SHARED} = "$host:$$:$home"; delete $ENV{THREADBEAR_PERF_LOCK_OWNER}; }
 else { $ENV{THREADBEAR_PERF_LOCK_OWNER} = "$host:$$:$home"; }
+push @locks, $copy_lock if $copy_lock;
 my $registry = tempdir('perf-children-XXXXXXXX', DIR => "$home/.cache/threadbear-check");
 open(my $registry_state, '>', "$registry/state") or die "perf-lock: registry: $!\n";
 close $registry_state;
@@ -585,7 +617,7 @@ if (!$child) {
     # The guard holds the copies, its workload doesn't. A successful run can
     # leave a harmless heartbeat sleeping briefly; it mustn't keep the turn.
     exec 'perl', "$FindBin::Bin/perf-children.pl", '--reap', $registry, $pidfile,
-        '/bin/bash', '-c', 'exec 198>&- 199>&- 200>&-; exec "$@"', 'perf-command',
+        '/bin/bash', '-c', 'exec 198>&- 199>&- 200>&- 201>&-; exec "$@"', 'perf-command',
         'perl', "$FindBin::Bin/perf-children.pl", '--child', $registry, @command;
     die "perf-lock: guard: $!\n";
 }

@@ -13,7 +13,7 @@ import ThreadbearKit
 /// Mike picked the design for the Mac on 18 Dec 2026
 /// (~/dev/me/misc/notes-mockups/l3-facts-row.html); this is the Mac's
 /// desktop/gpui/src/rows/note.rs, with the buttons the phone has somewhere
-/// to go for (Wake now, Should've shown me: `NoteButton`) bottom right of
+/// to go for (Wake now, Should've shown me, Move to…: `NoteButton`) bottom right of
 /// the box. Before, a note was a line of small grey centred words. What
 /// the pill says is `NotePill`'s, in ThreadbearKit.
 struct NoteRow: View {
@@ -24,6 +24,7 @@ struct NoteRow: View {
     /// Bottom right of the opened box, and what tapping one does.
     var buttons: [NoteButton] = []
     var act: (NoteButton) -> Void = { _ in }
+    @Environment(\.pushThread) private var pushThread
     @State private var open = NoteRow.startOpen
     @State private var measured: CGFloat = 0
 
@@ -68,7 +69,9 @@ struct NoteRow: View {
                   buttons: buttons, act: act,
                   open: shown, progress: shown ? 1 : 0, measured: measured,
                   measure: { if abs($0 - measured) > 0.5 { measured = $0 } },
-                  press: { withAnimation(Juice.note) { open.toggle() } })
+                  press: {
+                      if let started = pill.startedThreadId { pushThread(started) } else { withAnimation(Juice.note) { open.toggle() } }
+                  })
     }
 }
 
@@ -82,6 +85,8 @@ enum NoteStyle {
         // A schedule's message is the inbox's blue, as on the Mac.
         case .inbox, .message: dynamic(0x64B5FF, 0x1F6FD1)
         case .login: dynamic(0x30D158, 0x248A3D)
+        // Pink, as the Mac's model and speed notes.
+        case .model: dynamic(0xFF6FB5, 0xC2307A)
         case .folder: dynamic(0x4CC9F0, 0x0B7FA3)
         case .outside, .lifted: dynamic(0xFFA36C, 0xB35A1F)
         case .later, .archive, .saved, .other: dynamic(0xA1A1A6, 0x6E6E73)
@@ -105,6 +110,7 @@ enum NoteStyle {
         case .outside: "exclamationmark.shield"
         case .lifted: "lock.open"
         case .saved: "bookmark"
+        case .model: "cpu"
         case .other: "info.circle"
         }
     }
@@ -170,7 +176,7 @@ private struct NoteFrame: View, Animatable {
             // sides and bottom come down as it opens.
             VStack(spacing: 0) {
                 if opens {
-                    NoteBox(pill: pill, seq: seq, buttons: buttons, act: act, shown: shown)
+                    NoteBox(pill: pill, seq: seq, time: time, buttons: buttons, act: act, shown: shown)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measure($0) }
                         .frame(height: measured * shown, alignment: .top)
@@ -184,10 +190,13 @@ private struct NoteFrame: View, Animatable {
             .background(tint.opacity(0.045 * settled), in: shape)
             .overlay { shape.stroke(edge, lineWidth: 1 / displayScale) }
             .padding(.top, Self.pillHeight / 2)
+            // Nearly the column's width, so a long note keeps more of its
+            // words (Mike's pick, 20 Dec 2026): just a stub of line shows
+            // at each end.
             HStack(spacing: 0) {
-                Spacer(minLength: 16)
+                Spacer(minLength: 4)
                 pillButton(tint: tint, settled: settled)
-                Spacer(minLength: 16)
+                Spacer(minLength: 4)
             }
             .frame(height: Self.pillHeight)
         }
@@ -197,7 +206,12 @@ private struct NoteFrame: View, Animatable {
 
     @ViewBuilder private func pillButton(tint: Color, settled: Double) -> some View {
         let words = [pill.pillText, time].compactMap { $0 }.joined(separator: ", ")
-        if opens {
+        if pill.startedThreadId != nil {
+            Button(action: press) { pillFace(tint: tint, settled: settled) }
+                .buttonStyle(.plain)
+                .accessibilityLabel([pill.full, time].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHint("Opens the new thread")
+        } else if opens {
             Button(action: press) { pillFace(tint: tint, settled: settled) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(words)
@@ -210,7 +224,9 @@ private struct NoteFrame: View, Animatable {
         }
     }
 
-    /// Icon, headline, a few words, the time and a chevron.
+    /// Icon, headline, a few words and a chevron. A note that opens shows
+    /// its time in the box instead, leaving the grey words more room; one
+    /// that doesn't keeps it here.
     private func pillFace(tint: Color, settled: Double) -> some View {
         HStack(spacing: 6) {
             Image(systemName: NoteStyle.symbol(pill))
@@ -230,7 +246,7 @@ private struct NoteFrame: View, Animatable {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if let time {
+            if let time, !opens {
                 Text("· \(time)")
                     .foregroundStyle(Look.faint)
                     .lineLimit(1)
@@ -241,6 +257,11 @@ private struct NoteFrame: View, Animatable {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Look.faint)
                     .rotationEffect(.degrees(90 * settled))
+            }
+            if pill.startedThreadId != nil {
+                Image(systemName: "arrow.up.forward")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Look.faint)
             }
         }
         .font(.caption)
@@ -265,6 +286,7 @@ private struct NoteFrame: View, Animatable {
 private struct NoteBox: View {
     let pill: NotePill
     let seq: Int?
+    let time: String?
     let buttons: [NoteButton]
     let act: (NoteButton) -> Void
     let shown: Double
@@ -304,11 +326,19 @@ private struct NoteBox: View {
                 .opacity(below)
                 .offset(y: -4 * (1 - below))
             }
-            if !buttons.isEmpty {
-                // Bottom right, the first in the kind's tint (the Mac's
-                // note_box). Their own taps: the pill's button is above the
-                // box, so these don't open or close it.
+            if time != nil || !buttons.isEmpty {
+                // The time bottom left (the closed pill leaves it out), and
+                // the buttons bottom right, the first in the kind's tint (the
+                // Mac's note_box). Their own taps: the pill's button is above
+                // the box, so these don't open or close it.
                 HStack(spacing: 6) {
+                    if let time {
+                        Text(time)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Look.faint)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                     Spacer(minLength: 0)
                     ForEach(Array(buttons.enumerated()), id: \.element) { i, button in
                         Button { act(button) } label: {

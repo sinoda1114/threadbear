@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { tmpDir } from '../helpers/tmp.ts';
+import { failedBefore } from '../../src/land-queue.ts';
 import { land, parseCheckTimes, LAND_TIMES_KEEP, LAND_TIMES_MAX_BYTES, type LandTarget } from '../../src/worktrees.ts';
 
 const sh = (cwd: string, cmd: string) => execSync(cmd, { cwd, encoding: 'utf8' }).trim();
@@ -39,6 +40,8 @@ test('parseCheckTimes reads check.sh lines: host, copy, steps, skips and a step 
     'ok    runner unit tests     304s  (passed on a second run of the files that failed:)',
     '        ✖ a test that needed it (6622.234ms)',
     'FAIL  web tests               7s  /tmp/logs/web-tests.log',
+    'FAIL  runner deploy tests    12s  /tmp/logs/again.log (failed again on its own; the whole run: /tmp/logs/deploy.log)',
+    'FAIL  runner unit tests      30s  /tmp/logs/unit.log',
     'skip  app release build    (nothing in app/ or dock/ changed; --all runs it)',
   ].join('\n');
   assert.deepEqual(parseCheckTimes(text), {
@@ -48,6 +51,9 @@ test('parseCheckTimes reads check.sh lines: host, copy, steps, skips and a step 
       { name: 'runner typecheck', status: 'ok', seconds: 1 },
       { name: 'runner unit tests', status: 'ok', seconds: 304, secondRun: ['a test that needed it'] },
       { name: 'web tests', status: 'FAIL', seconds: 7 },
+      // How it failed, in the step's own words, up to its first semicolon.
+      { name: 'runner deploy tests', status: 'FAIL', seconds: 12, why: 'failed again on its own' },
+      { name: 'runner unit tests', status: 'FAIL', seconds: 30 },
       { name: 'app release build', status: 'skip' },
     ],
   });
@@ -74,6 +80,7 @@ test('parseCheckTimes: the host and steps are the last run\'s, and a run that fe
     steps: [{ name: 'runner typecheck', status: 'ok', seconds: 2 }, { name: 'runner unit tests', status: 'ok', seconds: 300 }],
   });
   assert.deepEqual(parseCheckTimes([...dropped, 'So the checks run on this Mac instead, at low priority.', 'ok    runner typecheck        2s', 'ok    runner unit tests    300s'].join('\n')), {
+    here: true,
     steps: [{ name: 'runner typecheck', status: 'ok', seconds: 2 }, { name: 'runner unit tests', status: 'ok', seconds: 300 }],
   });
 });
@@ -169,4 +176,81 @@ test('the log is cut back to the newest entries once it gets big', async () => {
   const kept = entries(log);
   assert.equal(kept.length, LAND_TIMES_KEEP);
   assert.equal(kept.at(-1).branch, 'thread/abcd1234');
+});
+
+// 22 Dec 2026: `tb land || tb land` checked one failed commit twice, 14
+// minutes with two landings waiting behind it.
+test('a commit that failed its own check is refused at once, unchecked, until it changes or --again', async () => {
+  const { main, t, log } = repo();
+  const ran = path.join(main, '..', 'ran');
+  const check = `echo x >> ${ran}; echo 'FAIL  runner unit tests      30s  /tmp/logs/unit.log'; test -f fixed`;
+  const runs = () => fs.readFileSync(ran, 'utf8').trim().split('\n').length;
+  const go = async (more = {}) => {
+    const c = capture();
+    return { code: await land({ ...t, check }, { ...c.opts, shell: ['/bin/sh', '-c'], ...more }), said: c.err.join('\n') };
+  };
+  assert.equal((await go()).code, 1);
+  assert.equal(runs(), 1);
+  const second = await go();
+  assert.equal(second.code, 1);
+  assert.equal(runs(), 1, 'nothing ran');
+  assert.match(second.said, /already failed this check under a minute ago \(runner unit tests\).*tb land --again/);
+  assert.deepEqual(fs.readdirSync(path.join(main, '.git', 'threadbear-land-queue')).filter((f) => f.endsWith('.json')), [], 'it never joined the line');
+  assert.equal(entries(log).length, 1);
+  await go({ again: true });
+  assert.equal(runs(), 2, '--again checks it');
+  await go({ full: true });
+  assert.equal(runs(), 3, 'and so does --full');
+  await go({ checkHost: '' });
+  assert.equal(runs(), 4, 'and asking where it runs, or for no host');
+  // A new commit is checked, and lands.
+  fs.writeFileSync(path.join(t.path, 'fixed'), 'x\n');
+  sh(t.path, 'git add fixed && git commit -qm Fix');
+  assert.equal((await go()).code, 0);
+  assert.equal(sh(main, 'git log -1 --format=%s main'), 'Fix');
+});
+
+test('failedBefore counts only the commit\'s own finished check', () => {
+  const log = path.join(tmpDir('failed-before-'), 'times.log');
+  const now = Date.parse('2026-12-22T02:00:00Z');
+  const own = { at: '2026-12-22T01:46:00Z', commit: 'c'.repeat(40), ok: false, exit: 1, failedClean: true, base: 'b'.repeat(40), check: './check.sh', steps: [{ name: 'lint', status: 'FAIL' }] };
+  const says = (...rows: object[]) => {
+    fs.writeFileSync(log, rows.map((r) => JSON.stringify(r)).join('\n') + '\n{"cut sho');
+    return failedBefore(log, own, './check.sh', now);
+  };
+  assert.match(says(own)!, /^ccccccccc already failed this check 14 min ago \(lint\)/);
+  assert.match(says({ ...own, at: '2026-12-21T22:00:00Z' })!, /4 hours ago/);
+  for (const [why, row] of Object.entries({
+    'another commit': { commit: 'd'.repeat(40) },
+    'another check': { check: './check.sh --quick' },
+    "a group's": { together: ['thread/x'] },
+    'a run of what failed': { alone: true },
+    'hosts offline': { exit: 68 },
+    'hosts full': { exit: 69 },
+    'stopped by a signal': { exit: 143 },
+    'timed out': { exit: null },
+    'on another main': { base: 'a'.repeat(40) },
+    'no step named': { steps: [] },
+    'files changed under it, or the host was in trouble': { failedClean: undefined },
+  })) assert.equal(says({ ...own, ...row }), undefined, why);
+  assert.equal(says(own, { ...own, ok: true, exit: undefined }), undefined, 'it passed since');
+  assert.equal(failedBefore(path.join(path.dirname(log), 'none'), own, './check.sh', now), undefined);
+  assert.equal(failedBefore(log, own, undefined, now), undefined, 'no check');
+});
+
+test('a failure that may not be the commit\'s own is checked again', async () => {
+  const { main, t } = repo();
+  const ran = path.join(main, '..', 'ran');
+  const runs = () => fs.readFileSync(ran, 'utf8').trim().split('\n').length;
+  const fail = `echo x >> ${ran}; echo 'FAIL  runner unit tests      30s  /tmp/logs/unit.log'`;
+  const go = (check: string) => land({ ...t, check }, { ...capture().opts, shell: ['/bin/sh', '-c'] });
+  const late = `${fail}; echo 'This check has been going for 60 minutes, waiting in line included, so it was stopped.'; exit 1`;
+  assert.deepEqual([await go(late), await go(late), runs()], [1, 1, 2], 'over its time limit');
+  const slow = `${fail}; echo 'limit-step: error: no output for 600 s, so it was killed.'; exit 1`;
+  assert.deepEqual([await go(slow), await go(slow), runs()], [1, 1, 4], 'a step over its own');
+  const dirty = `${fail}; echo x > left-behind; exit 1`;
+  assert.equal(await go(dirty), 1);
+  fs.rmSync(path.join(t.path, 'left-behind'));
+  assert.equal(await go(dirty), 1);
+  assert.equal(runs(), 6, 'files changed under it');
 });

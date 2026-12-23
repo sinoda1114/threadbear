@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { rewritePictureMarkers } from './pictures.ts';
 import { expandHome } from './config.ts';
+import { pageSizeIn } from './review-media.ts';
 import { readAudioInfo, readImageInfo, readVideoInfo } from './media.ts';
 import type { AgentMark, DesignReview, ImageRef, MarkBox, ReviewDraft, ReviewUserMark } from './protocol.ts';
 import { ErrorCode, RpcError } from './protocol.ts';
@@ -82,6 +83,31 @@ function shotFile(raw: unknown, cwd: string): { path: string; kind: ReviewShotKi
   }
   if (size > maxImageBytes) bad(`An image must be at most 25 MB: ${file}`);
   return bad(`Not a picture (PNG, JPEG, GIF, WebP), video (MP4, MOV), sound (MP3, M4A, AAC, WAV) or HTML page: ${file}`);
+}
+
+// Pictures given to show_options that are screenshots of a page the agent
+// has right there (A.png beside A.html): it wants the page, which the user
+// can click. In December 2026 at least 130 were, in 19 threads. A.check.png
+// is the mock kit's picture of A.html (shared/mock-kit).
+export function picturesOfPages(input: ReviewInput, cwd: string): { picture: string; page: string }[] {
+  const shots = (input.options ?? []).flatMap((o) => [{ path: o.path, marks: o.marks }, ...(o.shots ?? [])]);
+  const at = (file: string) => path.resolve(cwd, expandHome(file));
+  const isFile = (file: string) => {
+    try {
+      return fs.statSync(at(file)).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const given = new Set(shots.flatMap((s) => (typeof s.path === 'string' ? [at(s.path)] : [])));
+  const found = new Map<string, string>();
+  for (const { path: picture, marks } of shots) {
+    // Marks go on a picture, so one with them is meant.
+    if (typeof picture !== 'string' || marks?.length || !/\.(png|jpe?g|webp)$/i.test(picture) || !isFile(picture)) continue;
+    const page = ['.html', '.htm'].map((ext) => picture.replace(/(\.check)?\.[a-z]+$/i, ext)).find(isFile);
+    if (page && !given.has(at(page))) found.set(picture, page);
+  }
+  return [...found].map(([picture, page]) => ({ picture, page }));
 }
 
 // Marks on the pictures (docs/protocol/events.md, "Marks: the canvas"):
@@ -180,7 +206,8 @@ export function reviewInput(raw: unknown, cwd: string): { title: string; note?: 
     images += shots.length;
     const question = text(o.question, 'question', 60, o.question !== undefined);
     if (question && /[\r\n]/.test(question)) bad('Use a single line for a question name.');
-    if (o.suggested !== undefined && (typeof o.suggested !== 'boolean' || (o.suggested && (!question || o.reference)))) bad('Suggest a pickable option with a question.');
+    if (o.suggested !== undefined && typeof o.suggested !== 'boolean') bad('suggested must be a boolean.');
+    if (o.suggested && o.reference) bad('Suggest a pickable option, not a reference.');
     return { id, title, ...(question ? {question} : {}), ...(o.suggested ? {suggested:true} : {}), shots, ...(note ? { note } : {}), ...(o.reference === true ? { reference: true } : {}), ...(url ? { url } : {}) };
   });
   if (images > maxReviewImages) bad(`A review can have at most ${maxReviewImages} images in all; this has ${images}.`);
@@ -189,8 +216,18 @@ export function reviewInput(raw: unknown, cwd: string): { title: string; note?: 
   // The agent's own pick, which the window marks with a star and "Recommended" as an asks card
   // does (Mike, 7 Nov: agents wrote "I'd pick C" in the middle of the note,
   // where it was hard to find).
-  const recommended = text(p.recommended, 'recommended', 200) || undefined;
-  if (options.some(o => o.question)) {
+  let recommended = text(p.recommended, 'recommended', 200) || undefined;
+  if (!options.some(o => o.question)) {
+    // suggested without questions is recommended: agents added a lone
+    // question name just to mark one (50 of 56 tabbed reviews, Dec 2026).
+    const picks = options.filter(o => o.suggested);
+    if (picks.length > 1) bad('Suggest at most one option.');
+    if (picks[0]) {
+      if (recommended && recommended !== picks[0].id) bad('suggested and recommended name different options; give one.');
+      recommended = picks[0].id;
+      delete picks[0].suggested;
+    }
+  } else {
     if (recommended) bad('Use suggested on one option per question instead of recommended.');
     for (const question of new Set(options.map(o => o.question))) {
       if (!question) bad('Every option needs a question name in a tabbed review.');
@@ -268,7 +305,9 @@ function movedRef(ref: unknown, reviewId: string, media: MovedMedia, still: bool
   const page = !still && /\.html?$/i.test(file.now);
   let info: { mediaType: string; width?: number; height?: number } | null;
   // A page's copy may have a charset tag more than show_options took (withCharset).
-  if (page) info = size <= maxPageBytes + 1024 ? { mediaType: 'text/html' } : null;
+  // Its size only if it had one: marks on a review from before pages did were
+  // drawn on it as a square.
+  if (page) info = size <= maxPageBytes + 1024 ? { mediaType: 'text/html', ...((ref as ImageRef).width ? pageSizeIn(file.now) : {}) } : null;
   else if (still) info = /\.(png|jpe?g|gif|webp)$/i.test(file.now) && size <= maxImageBytes ? readImageInfo(file.now) : null;
   else if (/\.(mp3|m4a|aac|wav)$/i.test(file.now)) info = size <= maxAudioBytes ? readAudioInfo(file.now) : null;
   else info = /\.(mp4|m4v|mov)$/i.test(file.now) && size <= maxVideoBytes ? readVideoInfo(file.now) : null;

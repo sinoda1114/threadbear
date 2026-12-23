@@ -17,8 +17,7 @@ drive Threadbear itself: `list_threads`, `read_thread`, `list_accounts`,
 and `list_projects`, `read_project`, `create_project`, `update_project`,
 `join_project` and `leave_project` (see Projects), and `pin` and
 `unpin` (see Highlights), `show_panel` (see Showing panels), and
-`wait_for_app_restart` (see App restarts). With the memoryVault experiment
-on, also `remember` (saves a topic to the memory vault: `scope` `repo`,
+`wait_for_app_restart` (see App restarts), and `remember` (saves a topic to the memory vault: `scope` `repo`,
 `project` or `global`, `project`, `topic`, `type`, `hook`, `text`) and
 `propose_rule` (`scope` `global` or `project`, `project`, `topic`, an
 existing topic's name or a new lowercase one, for a global rule topic once
@@ -29,7 +28,7 @@ appends just that line, or puts it in place of the lines it replaces; its answer
 an Add, Replace or Remove card (with Skip) for it under the reply, which the runner adds, so the
 agent doesn't ask about it itself: needs-you.md, "Rule asks"; one already in
 the rules isn't proposed again)
-(runner/src/experiments/memoryVault.md has who reaches live memory and who
+(settings.md, "Memory vault", has who reaches live memory and who
 only `memory-offers/`).
 `list_accounts` shows each account's provider, note and room left, then
 the pools with their logins and room, and which pool a new thread starts
@@ -45,11 +44,25 @@ thread rather than as Mike's, folded to its first sentence until opened.
 `send_message` takes an optional `subject`, which the runner puts first,
 bold on a line of its own (asterisks taken out, one line, at most 120
 characters), so the folded line shows it. The `then` a thread's agent gives
-`move_thread` starts with `[Sent by the agent before moving to <folder>]`
-instead, and the app draws it as a card from the thread's own agent. The
+`move_thread` for itself starts with `[Sent by the agent before moving to
+<folder>]` instead, and the app draws it as a card from the thread's own
+agent; moving another thread, it starts with the sending thread's line, then
+`It moved this thread to <folder> and sent this with the move:`. The
 runner doesn't take either kind for Mike's: they leave reviews open and
 don't stop a turn for a waiting login switch, and `read_thread` and the
-handoff note label them as the agent's. `delete_thread` always asks for approval,
+handoff note label them as the agent's.
+
+Every tool but `end_turn`, which checks its own, settles the names in a
+call's arguments before anything else reads them (`runner/src/tool-args.ts`,
+since 22 Dec 2026). A name the tool doesn't have used to be dropped in
+silence, so `read_thread` with `thread` showed the agent its own thread.
+`read_thread` and `read_project`, which only read, take the names agents reach
+for (`thread`, `thread_id`, `limit`; `projectId`, `project_id`, `id`). Any
+other is an error result naming it, the argument probably meant and the ones
+the tool takes, with nothing done and no approval card. A null, a blank, a name starting `_` and an argument the tool used to have
+(`RETIRED`) are let through and ignored.
+
+`delete_thread` always asks for approval,
 even in a thread with full access. Outside full access the tools that
 change something or act elsewhere ask too (`pin`, `show_options` and
 `show_panel` among them, as they can open a URL or a panel that runs
@@ -194,11 +207,27 @@ starred or for another runner (`scheduleHereNudge`), as a check on the
 thread's own work belongs in that thread. Since 5 Dec 2026: on 3 and 4 Dec Mike
 opened such threads four times to say another thread had it.
 
+It refuses, once a turn too, a schedule back to the thread making it that reads
+as a look for a named person's reply by email or direct message
+(`replyCheckNudge`, `checksForReply` in `needs.ts`), and says to end the turn
+with a snooze in words instead ("until Priya replies on Slack about the export
+bug, or Friday"): the email watcher wakes the thread on that message, and the
+latest time still gives it a turn to check (hibernation.md, "Waiting on a
+person"). Only while this runner's own watcher is looking, for a Claude thread
+outside a private folder (`Runner.repliesWake`), as nothing else would wake it
+with a turn. It leaves alone what the watcher doesn't see (a pull request
+review, a build, a Slack channel), going through everyone's messages (a triage,
+a digest), jobs for a set time (a post to publish, a reminder) and a schedule
+with a shell `check`, which starts no turn until it finds something. A bad time,
+cron or time zone is said first, and calling again as it was books it.
+
 ## Agent plugins
 
 Support for local [agent-plugins.org](https://agent-plugins.org/) v1.0.0
 folders (`runner/src/agent-plugins.ts`), managed in Settings > Plugins. It was
-the `agentPlugins` experiment until 5 Dec 2026.
+the `agentPlugins` experiment until 5 Dec 2026. The buttons and panels a
+plugin can also add, the `plugins` experiment, are in
+[plugins.md](plugins.md), with the fields and requests it adds to these.
 
 - **`plugins.list`** `{}` -> `{ enabled: boolean, plugins: PluginView[] }`
   (`enabled` is always `true` now, kept for tolerance).
@@ -211,8 +240,9 @@ the `agentPlugins` experiment until 5 Dec 2026.
 - **`plugins.add`** `{ dir }` -> `{ plugin, list }`. Validates `plugin.json`,
   `skills/` and `mcp.json` under v1.0.0. A plugin with skills or MCP
   servers starts disabled until trusted (skills-only ones too since Daybreak
-  249: a skill is instructions agents follow); one with neither starts
-  enabled, with nothing to trust.
+  249: a skill is instructions agents follow), and so does one with our
+  `extensions` section, with the experiment on or off; one with none of those
+  starts enabled, with nothing to trust.
 - **`plugins.trust`** `{ id, enable?, digest? }` -> `PluginsListResponse`.
   With `digest` (the `digest` the app showed), refuses if the folder changed
   since, so nothing is trusted unseen (Settings > Plugins sends it). Records a

@@ -6,6 +6,7 @@ import { makeHarness, tick } from '../helpers/fakes.ts';
 import { INDEX_ROW_SHAPE, ThreadIndex, toIndexRow, writeKey, type IndexRow, type RemoteThreads } from '../../src/thread-index.ts';
 import { projectByShape } from '../../src/sync-cache.ts';
 import { nullLogger } from '../../src/log.ts';
+import { SINCE_SETTLE_MS } from '../../src/since-settle.ts';
 import type { Notification } from '../../src/runner.ts';
 
 function setup(takesStartedBy?: () => boolean, appConnected?: () => boolean, takesAsked?: () => boolean) {
@@ -219,10 +220,11 @@ function sinceBackend() {
     return out;
   };
   let clock = 1000;
-  const write = (threadId: string, title: string, deleted = false) => {
+  // `at`: the time its mutation started, if not just after the last.
+  const write = (threadId: string, title: string, deleted = false, at?: number) => {
     clock += 1;
     const i = rows.findIndex((r) => r.threadId === threadId);
-    const row = { runnerId: 'r-mac-mini', threadId, title, updatedMs: clock, ...(deleted ? { deleted } : {}) };
+    const row = { runnerId: 'r-mac-mini', threadId, title, updatedMs: at ?? clock, ...(deleted ? { deleted } : {}) };
     if (i >= 0) rows[i] = row;
     else rows.push(row);
     for (const s of [...subs.values()]) if (s.fn === 'sync:threadIndexSince') s.onUpdate(answer(s));
@@ -262,12 +264,20 @@ test('with API 29 a re-run reads only the rows that changed, and hears deletions
   assert.deepEqual(b.live().sort(), ['sync:otherRunnersList', 'sync:threadIndexSince']);
   assert.equal(heard.at(-1)!.threads.length, 100);
   assert.equal(heard.at(-1)!.runners[0]!.name, 'mac-mini');
+  // A while later it reads once more from before the newest.
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
 
-  // One thread renamed: a handful of rows read, not a hundred.
+  // One thread renamed: its row read by the live ask, and once more a while
+  // later, not a hundred.
   b.resetReads();
   b.write('t7', 'Renamed');
   for (let i = 0; i < 5; i++) await tick();
-  assert.ok(b.reads() <= 4, `read ${b.reads()} rows for one change`);
+  assert.equal(b.reads(), 1, `read ${b.reads()} rows for one change`);
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(b.reads(), 2, `read ${b.reads()} rows for one change and the read after it`);
+  assert.deepEqual(b.live().sort(), ['sync:otherRunnersList', 'sync:threadIndexSince'], 'that read closed once answered');
   const after = heard.at(-1)!;
   assert.equal(after.threads.length, 100);
   assert.equal(after.threads.find((t) => t.threadId === 't7')!.title, 'Renamed');
@@ -285,6 +295,80 @@ test('with API 29 a re-run reads only the rows that changed, and hears deletions
   index.start();
   for (let i = 0; i < 5; i++) await tick();
   assert.equal(heard.at(-1)!.threads.length, 99);
+  index.stop();
+});
+
+test('a thread row stamped before the newest heard, landing after it, is still heard', async () => {
+  const b = sinceBackend();
+  b.write('t1', 'One', false, 1_000);
+  const h = makeHarness();
+  const index = new ThreadIndex({
+    post: async () => null,
+    subscribe: b.subscribe,
+    key: 'k',
+    runnerId: 'r-laptop',
+    home: h.home,
+    host: h.runner,
+    publish: () => {},
+    clock: h.clock,
+    log: nullLogger,
+    takesSince: () => true,
+  });
+  index.start();
+  for (let i = 0; i < 5; i++) await tick();
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
+  b.write('t3', 'Three', false, 5_000);
+  for (let i = 0; i < 5; i++) await tick();
+  // Its mutation started before t3's and committed after it: the live ask is
+  // past it, the read a while after hearing t3 is not.
+  b.write('t2', 'Two, landed late', false, 4_500);
+  for (let i = 0; i < 5; i++) await tick();
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
+  assert.deepEqual(index.list().threads.map((t) => t.threadId).sort(), ['t1', 't2', 't3']);
+  index.stop();
+});
+
+test('a burst of thread changes costs a read each, not every earlier one again', async () => {
+  const b = sinceBackend();
+  b.write('t0', 'Zero');
+  const h = makeHarness();
+  const index = new ThreadIndex({
+    post: async () => null,
+    subscribe: b.subscribe,
+    key: 'k',
+    runnerId: 'r-laptop',
+    home: h.home,
+    host: h.runner,
+    publish: () => {},
+    clock: h.clock,
+    log: nullLogger,
+    takesSince: () => true,
+  });
+  index.start();
+  for (let i = 0; i < 5; i++) await tick();
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
+  b.resetReads();
+  // A hundred changes, each heard on its own, inside one wait.
+  for (let n = 1; n <= 100; n++) {
+    b.write(`t${n}`, `Thread ${n}`);
+    for (let i = 0; i < 3; i++) await tick();
+  }
+  assert.equal(b.reads(), 100, `read ${b.reads()} rows for a hundred changes`);
+  // Read again a while after the first, then the rest a while after that,
+  // as they were heard after the first wait began: three reads a row at most.
+  for (let w = 0; w < 3; w++) {
+    h.clock.advance(SINCE_SETTLE_MS);
+    for (let i = 0; i < 5; i++) await tick();
+  }
+  assert.ok(b.reads() <= 300, `read ${b.reads()} rows in all`);
+  const settledReads = b.reads();
+  h.clock.advance(SINCE_SETTLE_MS);
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(b.reads(), settledReads, 'then nothing more');
+  assert.equal(index.list().threads.length, 101);
   index.stop();
 });
 
@@ -352,6 +436,39 @@ test('a runner key that may not read the other runners’ threads stops watching
   assert.equal(said.filter((m) => m.startsWith('not watching')).length, 1);
   assert.equal(said.filter((m) => m.includes('subscription failed')).length, 0);
   index.stop();
+});
+
+test('a turn that ends while its running row is being written still goes back to idle', async () => {
+  const h = makeHarness();
+  const idle = { ...h.runner.create({ text: 'Short turn', accountId: 'claude-3' }).thread, status: 'idle' as const, turnStartedAt: undefined };
+  let now: typeof idle | (Omit<typeof idle, 'status' | 'turnStartedAt'> & { status: 'running'; turnStartedAt: string }) = idle;
+  let hold: Promise<void> | undefined;
+  const statuses: string[] = [];
+  const index = new ThreadIndex({
+    post: async (_kind, fn, args) => {
+      if (fn !== 'sync:setThreadIndex') return null;
+      statuses.push(...(args as { rows: { status: string }[] }).rows.map((r) => r.status));
+      await hold;
+      return null;
+    },
+    runnerId: 'r-laptop', home: h.home, clock: h.clock, log: nullLogger, appConnected: () => false,
+    host: { list: () => [now], onNotification: () => () => {} },
+  });
+  const flush = async () => { h.clock.advance(1500); await tick(); };
+  index.start();
+  await flush();
+  let land = () => {};
+  hold = new Promise((r) => { land = r; });
+  now = { ...idle, status: 'running', turnStartedAt: '2026-12-22T04:07:41.000Z' };
+  index.refresh();
+  await flush();
+  now = idle;
+  index.refresh();
+  land();
+  await tick();
+  await flush();
+  index.stop();
+  assert.deepEqual(statuses, ['idle', 'running', 'idle']);
 });
 
 test("a runner key's archived rows, which a backend before API 54 dropped, go again once", async () => {
@@ -598,6 +715,14 @@ test('the sidebar keeps pool identity and omits it for older backends', () => {
   assert.equal(toIndexRow(pooled).poolId, 'personal');
   assert.equal(toIndexRow(pooled, true, true, true, true, true, true, false).poolId, undefined);
   assert.equal(toIndexRow({ ...pooled, poolId: undefined }).poolId, undefined);
+});
+
+test("the sidebar keeps the turn's start and omits it for older backends", () => {
+  const { h } = setup();
+  const { thread } = h.runner.create({ text: 'Long turn', accountId: 'claude-3' });
+  const busy = { ...thread, turnStartedAt: '2026-12-22T04:07:41.000Z' };
+  assert.equal(toIndexRow(busy).turnStartedAt, busy.turnStartedAt);
+  assert.equal(toIndexRow(busy, true, true, true, true, true, true, true, false).turnStartedAt, undefined);
 });
 
 test('a sidebar field upgrade updates active rows without rewriting archived rows', async () => {

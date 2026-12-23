@@ -203,7 +203,6 @@ pub struct Threadbear {
     pub(crate) supports_persistent_once: bool,
     /// The Scheduled view: the list, its folded headings, what's on the way
     /// (scheduled.rs).
-    pub(crate) editing_watches: HashSet<String>,
     pub(crate) scheduled: crate::scheduled::ScheduledState,
     /// The schedule editor, while it's up (schedule_editor.rs).
     pub(crate) schedule_editor: Option<Entity<crate::schedule_editor::ScheduleEditor>>,
@@ -220,7 +219,11 @@ pub struct Threadbear {
     pub(crate) recipes: crate::recipes::RecipesState,
     /// The Live pages list and its views (live_pages_list.rs).
     pub(crate) live_pages: crate::live_pages_list::LivePagesState,
-    /// The Memory Vault browser view (memory_vault.rs, memoryVault experiment).
+    /// The quilt of earned squares (quilt.rs).
+    pub(crate) quilt: crate::quilt::QuiltState,
+    /// The Plugins page (plugins_page.rs).
+    pub(crate) plugins_page: crate::plugins_page::PluginsState,
+    /// The Memory Vault browser view (memory_vault.rs).
     pub(crate) memory_vault: crate::memory_vault::MemoryVaultState,
     /// Bumped on every `plugins.updated` notification so Settings › Plugins refreshes.
     pub(crate) agent_plugins_rev: u64,
@@ -732,7 +735,6 @@ impl Threadbear {
             website_url: None,
             schedules_supported: false,
             supports_persistent_once: false,
-            editing_watches: HashSet::new(),
             scheduled,
             schedule_editor: None,
             shows_home: false,
@@ -740,6 +742,8 @@ impl Threadbear {
             librarian: crate::librarian::LibrarianState::new(),
             recipes: crate::recipes::RecipesState::new(),
             live_pages: crate::live_pages_list::LivePagesState::new(live_pages_hide_one_offs),
+            quilt: Default::default(),
+            plugins_page: Default::default(),
             memory_vault: crate::memory_vault::MemoryVaultState::new(),
             agent_plugins_rev: 0,
             librarian_pokes: crate::home_page::Pokes::new(crate::home_page::Art::Librarian),
@@ -1203,6 +1207,8 @@ impl Threadbear {
                     self.load_connectors(cx);
                     self.load_recipes(cx);
                     self.load_live_pages(false, cx);
+                    self.quilt_connected(cx);
+                    self.load_plugins_page(cx);
                     self.load_memory_vault(cx);
                     self.load_artifact_access_requests(cx);
                     self.load_setup_devices(cx);
@@ -1349,6 +1355,7 @@ impl Threadbear {
                     ))
                 }
                 "recipes.updated" => self.load_recipes(cx),
+                "quilt.updated" => self.quilt_updated(&params, cx),
                 "artifacts.updated" => self.live_pages_updated(&params["pages"], cx),
                 "artifacts.dataChanged" => {
                     if let Some(path) = params["path"].as_str() {
@@ -1374,6 +1381,7 @@ impl Threadbear {
                 "memoryVault.updated" => self.load_memory_vault(cx),
                 "plugins.updated" => {
                     self.agent_plugins_rev = self.agent_plugins_rev.wrapping_add(1);
+                    self.load_plugins_page(cx);
                 }
                 "settings.updated" => {
                     self.runner_settings_state
@@ -1381,8 +1389,10 @@ impl Threadbear {
                     self.sync_default_folder(cx);
                     self.load_memory_vault(cx);
                     self.load_project_tasks(cx);
-                    // The Live pages list's experiment may have been switched.
+                    // The Live pages list's experiment may have been switched,
+                    // or the Plugins page's.
                     self.load_live_pages(false, cx);
+                    self.load_plugins_page(cx);
                     // Small jobs may have a pool now: ⌘K asks again.
                     self.anything_ask_off = false;
                 }
@@ -1870,16 +1880,45 @@ impl Threadbear {
     /// Reads synced cross-device preferences from the runner (`userPrefs.get`).
     pub(crate) fn load_user_prefs(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        let connection = self.user_prefs_sync.connection();
         cx.spawn(async move |this, cx| {
             let res = call(client, "userPrefs.get", json!({})).await;
-            this.update(cx, |this, cx| {
-                if let Ok(v) = res {
-                    this.apply_user_prefs_snapshot(&v, cx);
-                }
+            this.update(cx, |this, cx| match res {
+                Ok(v) => this.apply_user_prefs_snapshot(&v, cx),
+                Err(_) => this.stop_asking_for_task_views(connection, cx),
             })
             .ok();
         })
         .detach();
+        // A runner whose backend never answers doesn't hold the starter
+        // views back for good: they're made here, and a synced list that
+        // comes later still replaces them.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(30))
+                .await;
+            this.update(cx, |this, cx| {
+                this.stop_asking_for_task_views(connection, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The saved views stay on this Mac for this connection, if it's still
+    /// the one asked on and nothing's been heard.
+    fn stop_asking_for_task_views(&mut self, connection: u64, cx: &mut Context<Self>) {
+        use threadbear_core::user_prefs::TaskViewsSync;
+        if self.user_prefs_sync.connection() != connection
+            || self.user_prefs_sync.task_views_sync() != TaskViewsSync::Asking
+        {
+            return;
+        }
+        self.user_prefs_sync
+            .set_task_views_sync(TaskViewsSync::Local);
+        if self.tasks.workspace {
+            self.make_starter_views_once(cx);
+        }
     }
 
     fn local_user_prefs_patch(&self) -> threadbear_core::user_prefs::UserPrefsPatch {
@@ -1899,12 +1938,22 @@ impl Threadbear {
                 .then_some(last_picker),
             accent: synced_accent,
             dictation_words: None,
+            // Not before the starters are made: this seeds an unset
+            // field, and the starters never replace a list that's there.
+            task_views: self
+                .settings
+                .saved
+                .task_views
+                .clone()
+                .filter(|_| self.settings.saved.task_view_starters == Some(true)),
         }
     }
 
     pub(crate) fn apply_user_prefs_snapshot(&mut self, value: &Value, cx: &mut Context<Self>) {
-        use threadbear_core::user_prefs::UserPrefsSnapshot;
+        use threadbear_core::user_prefs::{TaskViewsSync, UserPrefsSnapshot};
         let (synced, snapshot) = UserPrefsSnapshot::decode_envelope(value);
+        self.user_prefs_sync
+            .set_task_views_sync(TaskViewsSync::from_envelope(value));
         let local = self.local_user_prefs_patch();
         let effect = self
             .user_prefs_sync
@@ -1915,6 +1964,13 @@ impl Threadbear {
         if let Some(save) = effect.send {
             self.send_user_prefs_save(save, cx);
         }
+        // Now it's known whether there's a synced list: one was adopted
+        // just above, else the starters can be made (and go up).
+        if self.tasks.workspace {
+            self.make_starter_views_once(cx);
+        }
+        // After the starters, so changes made before them go up with them.
+        self.send_unsynced_task_views(cx);
     }
 
     fn apply_user_prefs_patch(
@@ -1922,6 +1978,9 @@ impl Threadbear {
         patch: threadbear_core::user_prefs::UserPrefsPatch,
         cx: &mut Context<Self>,
     ) {
+        if let Some(list) = patch.task_views {
+            self.take_server_task_views(list, cx);
+        }
         let mut prefs_changed = false;
         if let Some(recent) = patch.recent_slash {
             if self.new_thread.prefs.recent_slash != recent {
@@ -1969,7 +2028,7 @@ impl Threadbear {
         }
     }
 
-    fn send_user_prefs_save(
+    pub(crate) fn send_user_prefs_save(
         &mut self,
         save: threadbear_core::user_prefs::PrefsSave,
         cx: &mut Context<Self>,
@@ -1984,6 +2043,7 @@ impl Threadbear {
         cx.spawn(async move |this, cx| {
             let res = call(client, "userPrefs.set", params).await;
             this.update(cx, |this, cx| {
+                let answered = matches!(&res, Ok(v) if UserPrefsSnapshot::decode_envelope(v).0);
                 let effect = match res {
                     Ok(v) => {
                         let (synced, snapshot) = UserPrefsSnapshot::decode_envelope(&v);
@@ -2006,6 +2066,13 @@ impl Threadbear {
                 }
                 if let Some(next) = effect.send {
                     this.send_user_prefs_save(next, cx);
+                }
+                // Unsynced view changes still owed: one queued behind
+                // another save can be dropped. Only after a synced answer:
+                // a failure isn't tried again at once (the next snapshot
+                // does that).
+                if answered {
+                    this.send_unsynced_task_views(cx);
                 }
             })
             .ok();
@@ -2692,6 +2759,7 @@ impl Threadbear {
         }
         sidebar["recipes"] = self.recipes_dump();
         sidebar["livePages"] = self.live_pages_dump(cx);
+        sidebar["plugins"] = self.plugins_dump();
         if self.archive_on() {
             sidebar["archive"] = self.archive_search_dump(cx);
         }
@@ -2712,6 +2780,7 @@ impl Threadbear {
                 Some(SidebarMode::Projects) => json!({ "title": "Projects" }),
                 Some(SidebarMode::Tasks) => json!({"title":"Tasks"}),
                 Some(SidebarMode::LivePages) => json!({ "title": threadbear_core::live_pages::TITLE }),
+                Some(SidebarMode::Plugins) => json!({ "title": threadbear_core::plugins_page::TITLE }),
                 Some(_) => self.librarian_home_dump(),
                 None => Value::Null,
             },
@@ -2796,6 +2865,10 @@ impl Threadbear {
         dump["threadPicker"] = self
             .composer(cx)
             .map_or(Value::Null, |c| c.read(cx).thread_picker_dump(cx));
+        // The : emoji list there (emoji_palette.rs).
+        dump["emojiPicker"] = self
+            .composer(cx)
+            .map_or(Value::Null, |c| c.read(cx).emoji_picker_dump(cx));
         // The tour or a page's intro on show, and Finish setting up (tour.rs, setup_panel.rs).
         dump["tour"] = self.tour_dump(cx);
         dump["setup"] = self.setup_dump(cx);
@@ -2822,6 +2895,7 @@ impl Threadbear {
                 .and_then(|p| p.read(cx).entering.box_drop());
             json!({ "thread": id, "how": how.name(), "boxDrop": dropped })
         });
+        dump["quilt"] = self.quilt_dump(cx);
         dump["milestoneNote"] = json!(self.milestone.note.map(threadbear_core::milestones::title));
         dump["systemAccent"] = json!(Rgba::from(crate::style::control_accent(cx)));
         // The small motions, as last seen (juice.feature): the row a click
@@ -2896,6 +2970,8 @@ impl Threadbear {
             // The box and its card locked while the thread moves, with what
             // the box says in place of its words.
             out["moving"] = json!(composer.moving_line(cx));
+            // A running council's stage bar over the box (council_bar.rs).
+            out["councilBar"] = composer.council_bar_dump(cx);
             // The refusal offer the box has over it (RefusalOffer), as its
             // button reads.
             let refused = composer.thread_id.is_some()
@@ -3316,7 +3392,7 @@ impl Render for Threadbear {
         // below (a live page in the transcript drew over the viewer: Gemini's
         // review, 19 Nov).
         let tour = self.updates_panel.tour.is_open();
-        let intro = self.tour.tour.is_on() || self.hello.at.is_some();
+        let intro = self.tour.tour.is_on() || self.hello.at.is_some() || self.quilt.is_open();
         let pages = {
             let side = self.side.read(cx);
             crate::web_panels::sweeper(

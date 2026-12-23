@@ -439,6 +439,7 @@ impl Threadbear {
         }
         self.client.stop_holding();
         self.save_drafts(cx);
+        self.side.update(cx, |side, cx| side.close_replies(cx));
         if snapshot_taken {
             self.settings.saved.update_restore = None;
         }
@@ -585,6 +586,16 @@ impl Threadbear {
         let mut fresh = crate::settings::Settings::load();
         fresh.saved.update_restore = None;
         self.settings = fresh;
+        // The first task list came while this app was waiting, so the
+        // starter views it made went with the copy just replaced. Without
+        // this they'd wait for the next whole list, and a view he made
+        // before then would leave him with no starters at all. A synced
+        // list this app heard while waiting is newer than the outgoing
+        // app's copy, and stands in for the starters.
+        self.adopt_synced_task_views(cx);
+        if self.tasks.workspace {
+            self.make_starter_views_once(cx);
+        }
         self.reload_drafts(cx);
         #[cfg(target_os = "macos")]
         if let Some(ns) = self.main_ns_window(cx) {

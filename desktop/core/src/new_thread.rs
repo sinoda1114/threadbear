@@ -476,6 +476,25 @@ pub fn pool_for_folder(pools: &[Pool], cwd: &str, home: &str) -> Option<String> 
     best.map(|(id, _)| id)
 }
 
+/// The pool a thread's folder keeps it on (`Pool.keepThreads`): the one the
+/// runner last saw it kept on (`keptPoolId`, which knows a worktree's repo and
+/// a folder it has left), else its folder's.
+pub fn kept_pool<'a>(
+    pools: &'a [Pool],
+    kept_id: Option<&str>,
+    cwd: &str,
+    home: &str,
+) -> Option<&'a Pool> {
+    let keeps = |id: &str| pools.iter().find(|p| p.id == id && p.keep_threads);
+    pool_for_folder(pools, cwd, home)
+        .and_then(|id| keeps(&id))
+        .or_else(|| kept_id.and_then(keeps))
+}
+
+/// A folder as the runner reads it (`path.resolve`): `~` is home, and `.`,
+/// `..` and repeated or trailing slashes are worked out from the words alone.
+/// Links aren't followed, as the folder may be on another machine: the runner
+/// follows them, and puts the thread on the kept pool itself.
 fn normalised(path: &str, home: &str) -> String {
     let mut text = path.trim().to_owned();
     if text == "~" {
@@ -483,13 +502,31 @@ fn normalised(path: &str, home: &str) -> String {
     } else if let Some(rest) = text.strip_prefix("~/") {
         text = format!("{home}/{rest}");
     }
-    while text.len() > 1 && text.ends_with('/') {
-        text.pop();
+    if crate::reducer::text::is_windows_path(&text) {
+        text = text.replace('\\', "/");
     }
-    text
+    let rooted = text.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in text.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            ".." if rooted => {}
+            _ => parts.push(part),
+        }
+    }
+    let joined = parts.join("/");
+    if rooted {
+        format!("/{joined}")
+    } else {
+        joined
+    }
 }
 
-/// `Pools.newThreadPool`: the one Mike picked for this draft, else its
+/// `Pools.newThreadPool`: the one its folder keeps its threads on, else the
+/// one Mike picked for this draft, else its
 /// folder's, else the one he last picked, else the runner's default, else the
 /// first. A pool that's gone is skipped, and so is one kept for certain
 /// folders past the folder step: picked once elsewhere, it mustn't follow
@@ -502,6 +539,9 @@ pub fn new_thread_pool(
     last: Option<&str>,
     runner_default: Option<&str>,
 ) -> Option<String> {
+    if let Some(kept) = kept_pool(pools, None, cwd, home) {
+        return Some(kept.id.clone());
+    }
     let has = |id: &str| pools.iter().any(|p| p.id == id);
     if let Some(picked) = picked.filter(|p| has(p)) {
         return Some(picked.to_owned());
@@ -1098,16 +1138,25 @@ impl Draft<'_> {
             .or(self.logins.defaults.pool_id.as_deref())
     }
 
-    fn pinned_account(&self) -> Option<&str> {
+    /// The pool its folder keeps its threads on, if one does.
+    fn kept(&self) -> Option<&Pool> {
+        kept_pool(&self.logins.pools, None, &self.cwd(), self.home)
+    }
+
+    /// The login it's pinned to. Not one picked before a folder that keeps
+    /// its threads on a pool without it: the runner wouldn't use it.
+    fn pinned(&self) -> Option<&str> {
+        let kept = self.kept();
         self.picks
             .account
             .as_deref()
+            .filter(|a| kept.is_none_or(|p| p.account_ids.iter().any(|id| id == a)))
             .filter(|a| self.logins.account(a).is_some())
     }
 
     /// `AppModel.newThreadPoolId`: None when it's pinned to a login.
     pub fn pool_id(&self) -> Option<String> {
-        if !self.uses_pools() || self.pinned_account().is_some() {
+        if !self.uses_pools() || self.pinned().is_some() {
             return None;
         }
         new_thread_pool(
@@ -1161,7 +1210,7 @@ impl Draft<'_> {
 
     /// `AppModel.newThreadAccountId`.
     pub fn account_id(&self) -> String {
-        if let Some(account) = self.pinned_account() {
+        if let Some(account) = self.pinned() {
             return account.to_owned();
         }
         if let Some(pool) = self.pool() {
@@ -1367,8 +1416,10 @@ impl Draft<'_> {
         if let Some(active) = active_pool {
             ordered.push(active);
         }
+        let kept = self.kept();
         for p in &self.logins.pools {
-            if active_pool.is_none_or(|a| a.id != p.id) {
+            let offered = kept.is_none_or(|k| k.id == p.id);
+            if offered && active_pool.is_none_or(|a| a.id != p.id) {
                 ordered.push(p);
             }
         }
@@ -2082,6 +2133,85 @@ mod tests {
         let picks = NewThreadPicks::default();
         mem.last_pool = Some("work".into());
         assert_eq!(draft(&l, &picks, &mem).pool_id().as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_folder_kept_on_a_pool_beats_the_one_picked() {
+        let pool = |id: &str, folders: &[&str], keep_threads| Pool {
+            id: id.into(),
+            folders: folders.iter().map(|f| (*f).to_owned()).collect(),
+            keep_threads,
+            ..Default::default()
+        };
+        let pools = [
+            pool("main", &[], false),
+            pool("client", &["~/clients"], true),
+        ];
+        let picked = |cwd| new_thread_pool(&pools, Some("main"), cwd, "/h", None, None);
+        assert_eq!(picked("/h/clients/acme").as_deref(), Some("client"));
+        assert_eq!(picked("/h/dev").as_deref(), Some("main"));
+        let kept = |id, cwd| kept_pool(&pools, id, cwd, "/h").map(|p| p.id.as_str());
+        assert_eq!(kept(None, "/h/clients"), Some("client"));
+        assert_eq!(kept(Some("client"), "/h/dev"), Some("client"), "it left");
+        assert_eq!(kept(Some("main"), "/h/dev"), None, "switched off since");
+    }
+
+    #[test]
+    fn a_kept_folder_drops_a_login_pinned_outside_its_pool() {
+        let mut l = with_pools();
+        let kept = l.pools.iter_mut().find(|p| p.id == "claude").unwrap();
+        kept.folders = vec!["/h/clients".into()];
+        kept.keep_threads = true;
+        let inside = kept.account_ids[0].clone();
+        let mem = Remembered::default();
+        let at = |cwd: &str, account: &str| {
+            let picks = NewThreadPicks {
+                cwd: Some(cwd.into()),
+                account: Some(account.into()),
+                ..Default::default()
+            };
+            draft(&l, &picks, &mem).create_params("hello", vec![], false)
+        };
+        let params = at("/h/clients/acme", "codex-main");
+        assert_eq!(params["poolId"], "claude");
+        assert!(params.get("accountId").is_none());
+        assert_eq!(at("/h/clients/acme", &inside)["accountId"], inside);
+        assert_eq!(at("/h/dev", "codex-main")["accountId"], "codex-main");
+        // `..` out of the kept folder leaves it, as the runner reads it, so
+        // the pin stays; into it, the pin goes.
+        for outside in ["/h/clients/../misc", "/h/clients/acme/../../misc/"] {
+            let params = at(outside, "codex-main");
+            assert_eq!(params["accountId"], "codex-main", "{outside}");
+            assert!(params.get("poolId").is_none(), "{outside}");
+        }
+        let params = at("/h/dev/../clients/acme", "codex-main");
+        assert_eq!(params["poolId"], "claude");
+        assert!(params.get("accountId").is_none());
+    }
+
+    #[test]
+    fn folders_are_read_as_the_runner_resolves_them() {
+        for (path, resolved) in [
+            ("/h/work/../misc", "/h/misc"),
+            ("/h//work/./x/", "/h/work/x"),
+            ("~/work/../misc", "/h/misc"),
+            ("~", "/h"),
+            ("/../..", "/"),
+            ("/", "/"),
+            ("", ""),
+            ("C:\\work\\..\\misc", "C:/misc"),
+        ] {
+            assert_eq!(normalised(path, "/h"), resolved, "{path}");
+        }
+        let pool = |folder: &str| Pool {
+            id: "kept".into(),
+            folders: vec![folder.into()],
+            ..Default::default()
+        };
+        let pools = [pool("/h/old/../work")];
+        assert!(pool_for_folder(&pools, "/h/work/x", "/h").is_some());
+        assert!(pool_for_folder(&pools, "/h/old", "/h").is_none());
+        assert!(pool_for_folder(&[pool("/")], "/h/x", "/h").is_some());
     }
 
     #[test]

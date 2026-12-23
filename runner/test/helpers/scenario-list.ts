@@ -23,16 +23,13 @@ export const OPEN_PR: LooseEnd = {
   after: "isn't merged",
 };
 
+// As long as the longest real ones, end and all.
+export const LONG_FOLLOW_UP =
+  'Change Threadbear so that when an email reply wakes a sleeping Codex thread, Claude takes the thread over, reads the email and starts work without waiting for me. It must still ask me before sending anything. Show me how it would look first, and have another lab try to break it.';
+export const LONG_WHY =
+  'Today those threads wake up and then sit there until you write. It loosens an email safety rule, so it needs that outside check, and nobody has yet tried it with an email that asks the agent to do something you never asked for.';
+
 export const SCENARIOS: Scenario[] = [
-  {
-    name: 'an event watch shows its sleep note even without the desktop controls',
-    shows: ['Waiting for Alex to reply.'],
-    play: p => {
-      p.watchEmail();
-      p.say('Waiting for Alex to reply.');
-      p.endTurn({ needs: 'nothing' });
-    },
-  },
   {
     // Each folds to one line until tapped: the schedule's name or the
     // sending thread, then what the check found or the first sentence.
@@ -227,6 +224,37 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // Each row's why, the muted line under it (weekly step back, 21 Dec
+    // 2026), and a bare string from a session on the older schema beside it.
+    name: 'a done card with follow-ups and why each is suggested',
+    shows: ['Fixed the jump.', 'Ship the iPhone build with the fix', 'Fixed on the Mac; the phone still runs last week\'s build'],
+    play: (p) => {
+      p.say('Fixed the jump.');
+      p.endTurn({ needs: 'nothing', next: [{ text: 'Ship the iPhone build with the fix', why: 'Fixed on the Mac; the phone still runs last week\'s build' }, 'Look at the website too'] });
+    },
+  },
+  {
+    // 22 Dec 2026: rows were cut at 120 characters, on the card and in the
+    // message ticking one sends.
+    name: 'a done card with a long follow-up',
+    shows: ['Found why it never woke.', 'have another lab try to break it.'],
+    play: (p) => {
+      p.say('Found why it never woke.');
+      p.endTurn({ needs: 'nothing', next: [{ text: LONG_FOLLOW_UP, why: LONG_WHY }] });
+    },
+  },
+  {
+    // The row's ⋯ menu's "Start it in a new thread" (21 Dec 2026): the card
+    // stays as it was, and a note says a thread was started from it.
+    name: 'a done card whose follow-up was started in a new thread',
+    shows: ['Fixed the jump.', 'Ship the iPhone build with the fix', 'Started a new thread', 'Started in a new thread'],
+    play: async (p) => {
+      p.say('Fixed the jump.');
+      p.endTurn({ needs: 'nothing', next: [{ text: 'Ship the iPhone build with the fix', why: "Fixed on the Mac; the phone still runs last week's build" }, 'Look at the website too'] });
+      await p.carryOn(0, 'Ship the iPhone build with the fix');
+    },
+  },
+  {
     name: 'a done card with pick-one follow-ups and a recommendation',
     shows: ['Ready for the next move.', 'Ship the quick fix now', 'Refactor the store first'],
     play: (p) => {
@@ -242,6 +270,17 @@ export const SCENARIOS: Scenario[] = [
     play: (p) => {
       p.looseEnds({ title: 'Look at how the experiment went', at: '2026-11-15T01:30:00.000Z' });
       p.say('Checked it in.');
+      p.endTurn({ needs: 'nothing' });
+    },
+  },
+  {
+    // Watching its own upload (22 Dec 2026): it's under Running and says so,
+    // on the Mac's card in place of Done, and on the phone's and website's working line.
+    name: 'a thread waiting on its own upload',
+    shows: ['Uploading it now.', 'Waiting for the YouTube upload'],
+    play: (p) => {
+      p.looseEnds({ title: 'Upload finished', at: '2099-11-15T01:30:00.000Z', waitingFor: 'the YouTube upload' });
+      p.say('Uploading it now.');
       p.endTurn({ needs: 'nothing' });
     },
   },
@@ -341,6 +380,19 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    // The reply is a card of its own on another Mac too, with whose it was
+    // while the wait can be put back.
+    name: "a reply wakes a thread waiting for someone's message",
+    shows: ['Here are the test files.', 'Open in Slack', 'Priya has sent the test files.'],
+    play: (p) => {
+      p.say('Asked Priya for the test files.');
+      p.endTurn({ needs: 'nothing' });
+      p.replyWoke('Priya to send the test files', { from: 'Priya', app: 'Slack', text: 'Here are the test files.', at: '2026-11-20T01:00:00.000Z', url: 'https://example.slack.com/archives/C1/p1' });
+      p.say('Priya has sent the test files.');
+      p.endTurn({ needs: 'nothing' });
+    },
+  },
+  {
     name: 'a reply with no card',
     shows: ['Just an answer.'],
     play: (p) => {
@@ -373,6 +425,18 @@ export const SCENARIOS: Scenario[] = [
       p.say('Two ways to do it.');
       p.endTurn({ needs: 'nothing' });
       p.councilAnswered('### Decision\nAnswer A is the base.\n\n### Dissent\nB would keep the index on the phone.');
+    },
+  },
+  {
+    // While a council runs, every app draws its stage bar from the thread's
+    // row (ThreadSummary.council): the stage it's at, a line per model, and
+    // Finish now and Stop (Mike, 20 Dec 2026).
+    name: "a running council's stage bar shows where it is and what each model is doing",
+    shows: ['Measuring', 'Codex answered', 'Grok running Evidence 1', 'Finish now'],
+    play: (p) => {
+      p.say('Asking the council.');
+      p.endTurn({ needs: 'nothing' });
+      p.councilMeasuring();
     },
   },
   {

@@ -39,6 +39,9 @@ const SKIP_FOLDERS = new Set(['node_modules', 'dist', 'build', 'vendor', 'Pods',
 const MIN_CUT_OFF = 12;
 // How long one folder gets before it's left for the next look.
 const FOLDER_MS = 5000;
+// A folder looked at only once (its threads archived) that didn't answer is
+// looked at again after this: until it has, its threads are in no index segment.
+const ONCE_AGAIN_MS = 60 * 60_000;
 const CUT_ENDING = /(?:…|\.\.\.|\n\n\[cut: [^\]\n]*\](?:\n\n\[\d+ pictures?\])?)?\s*$/;
 
 // Examples and templates hold placeholders, not values.
@@ -198,20 +201,44 @@ export class KnownValues {
   private folders = new Map<string, number>(); // folder -> when it was last looked at
   // Looked at once, then left: an archived thread's folder, for its history.
   private onceOnly = new Set<string>();
-  private pattern?: RegExp | null;
+  private pattern?: Matcher | null;
+  // A test's stand-ins for the engine refusing a pattern (S1d): `refuse`,
+  // true for a group of values to refuse as it's compiled; `refuseLater`,
+  // the exec of a group's pattern (counting from 1) to refuse it at instead,
+  // as V8 does for two-byte text it hasn't compiled the pattern for yet;
+  // `refuseOn`, at every exec (the probes too) of a group on a text, true
+  // to refuse it as too large, or an error to throw instead (any other is
+  // no refusal: a stack overflow, say).
+  private refuse?: (values: readonly string[]) => boolean;
+  private refuseLater?: (values: readonly string[]) => number | undefined;
+  private refuseOn?: (values: readonly string[], text: string) => boolean | Error;
+  // Told when the split of the values' pattern changes (S1d): how many
+  // values are looked for as text, and how many patterns the rest are in;
+  // `said`, the split last told of (undefined: in one pattern).
+  private onSplit?: (split: Split) => void;
+  private said?: Split;
   private starts = new Map<string, string[]>();
   private longest = 0;
   private refreshing?: Promise<void>;
+  // Asked for during a look that may be past what changed (answerSoon): another follows it.
+  private lookAgain = false;
   private lastRefresh = -Infinity;
   // What the look in progress has found, and which root it's looking through.
   private seen = new Set<string>();
   private owner = '';
   private unreadFolders = new Set<string>();
+  // Folders marked to be looked at (new, or lookSoon) whose look hasn't
+  // answered yet: what's known of them isn't in.
+  private unanswered = new Set<string>();
   private lookInFolders: boolean;
   private folderMs: number;
 
-  constructor(opts: { secretsDir?: string; answersDir?: string; env?: NodeJS.ProcessEnv; home?: string; now?: () => number; onError?: (what: string) => void; folders?: boolean; folderMs?: number } = {}) {
+  constructor(opts: { secretsDir?: string; answersDir?: string; env?: NodeJS.ProcessEnv; home?: string; now?: () => number; onError?: (what: string) => void; folders?: boolean; folderMs?: number; refuse?: (values: readonly string[]) => boolean; refuseLater?: (values: readonly string[]) => number | undefined; refuseOn?: (values: readonly string[], text: string) => boolean | Error; onSplit?: (split: Split) => void } = {}) {
     this.secretsDir = opts.secretsDir;
+    this.refuse = opts.refuse;
+    this.refuseLater = opts.refuseLater;
+    this.refuseOn = opts.refuseOn;
+    this.onSplit = opts.onSplit;
     this.answersDir = opts.answersDir;
     // Tests that check what's read, not how fast, give it longer: a busy
     // check host took over 5 s on 600 small files (7 Nov).
@@ -264,6 +291,14 @@ export class KnownValues {
       return;
     }
     this.folders.set(dir, -Infinity);
+    this.unanswered.add(dir);
+    void this.refresh();
+  }
+
+  // An answer to ask_secret just written by another runner (add() is this
+  // runner's own): read now, not at the next look due. settled() waits for it.
+  answerSoon(): void {
+    this.lookAgain = true;
     void this.refresh();
   }
 
@@ -278,6 +313,7 @@ export class KnownValues {
     if (!path.isAbsolute(dir) || dir.startsWith('/Volumes/') || dir === this.home || dir === '/') return;
     if (once) this.onceOnly.add(dir);
     this.folders.set(dir, -Infinity);
+    this.unanswered.add(dir);
     void this.refresh();
   }
 
@@ -305,7 +341,7 @@ export class KnownValues {
   // ever has the shape rules, as everywhere else.
   folderRead(dir: string): boolean {
     if (!this.lookInFolders || !this.folders.has(dir)) return true;
-    return this.folders.get(dir) !== -Infinity && !this.unreadFolders.has(dir);
+    return !this.unanswered.has(dir) && !this.unreadFolders.has(dir);
   }
 
   // Folders that didn't answer in time on the last look: stuck disks, say. Only
@@ -324,7 +360,7 @@ export class KnownValues {
       this.refreshing = undefined;
       // A folder that turned up during this look. Started here, before anyone
       // waiting on this one runs, so settled() sees there's more to wait for.
-      if ([...this.folders.values()].some((at) => at === -Infinity)) void this.refresh();
+      if (this.lookAgain || [...this.folders.values()].some((at) => at === -Infinity)) void this.refresh();
     });
     return this.refreshing;
   }
@@ -332,6 +368,7 @@ export class KnownValues {
   private async look(): Promise<void> {
     const started = this.now();
     this.lastRefresh = started;
+    this.lookAgain = false;
     this.seen = new Set();
     const lookedIn = new Set<string>();
     if (this.secretsDir) {
@@ -346,7 +383,7 @@ export class KnownValues {
       lookedIn.add(this.owner);
       await this.lookInSecrets(this.answersDir, 3, true);
     }
-    const due = [...this.folders.entries()].filter(([d, at]) => at === -Infinity || (started - at >= REFRESH_MS && !this.onceOnly.has(d))).map(([d]) => d);
+    const due = [...this.folders.entries()].filter(([d, at]) => at === -Infinity || started - at >= (this.onceOnly.has(d) ? (this.unreadFolders.has(d) ? ONCE_AGAIN_MS : Infinity) : REFRESH_MS)).map(([d]) => d);
     for (const dir of due) {
       // Set first: one marked due again during its look gets looked at again.
       this.folders.set(dir, started);
@@ -357,6 +394,9 @@ export class KnownValues {
         new Promise<boolean>((r) => (timer = setTimeout(() => r(false), this.folderMs))),
       ]);
       clearTimeout(timer);
+      // This look's answer is in (unread below when there was none), unless
+      // it was marked due again meanwhile: the next look's answers that.
+      if (this.folders.get(dir) !== -Infinity) this.unanswered.delete(dir);
       // Not counted as looked through: what's known from it stays.
       if (answered) {
         lookedIn.add(dir);
@@ -460,7 +500,14 @@ export class KnownValues {
   // in one matches any whitespace, as a preview's line has its runs closed up.
   // A short one only as a whole word: an eight-letter password shouldn't take a
   // piece out of every longer word it happens to be in.
-  private compiled(): RegExp | null {
+  //
+  // One pattern of them all, compiled here and now (V8 compiles a pattern at
+  // its first use). One the engine won't take (a value starting with some
+  // 32,000 of one or two characters repeated is "too large", S1d) is split
+  // in two, and each half again, until each compiles; a value that won't
+  // alone is looked for as text (findLiteral). Matched as the one pattern
+  // would match (matchesOf), so every value is masked the same either way.
+  private compiled(): Matcher | null {
     if (this.pattern !== undefined) return this.pattern;
     const all = new Set(this.sticky);
     for (const s of this.sources.values()) for (const v of s.values) all.add(v);
@@ -479,66 +526,177 @@ export class KnownValues {
       if (list) list.push(v);
       else this.starts.set(start, [v]);
     }
-    const list = [...all]
+    const alts = [...all]
       .sort((a, b) => b.length - a.length)
-      .map((v) => {
+      .map((v): Alt => {
         const lit = v.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replace(/\s+/g, '\\s+');
-        return v.length < 16 && /^[A-Za-z0-9]/.test(v) && /[A-Za-z0-9]$/.test(v) ? `(?<![A-Za-z0-9])${lit}(?![A-Za-z0-9])` : lit;
+        const word = v.length < 16 && /^[A-Za-z0-9]/.test(v) && /[A-Za-z0-9]$/.test(v);
+        return { v, src: word ? `(?<![A-Za-z0-9])${lit}(?![A-Za-z0-9])` : lit, word };
       });
-    this.pattern = list.length ? new RegExp(list.join('|'), 'g') : null;
-    return this.pattern;
+    if (!alts.length) return (this.pattern = null);
+    const m: Matcher = { units: this.units(alts), size: alts.length };
+    this.pattern = m;
+    return m;
+  }
+
+  // Halves of halves: as many tries as values the engine refuses times the depth, at most.
+  private units(group: Alt[]): Unit[] {
+    const re = this.compile(group);
+    if (re) return [{ re, alts: group, ...(this.refuseLater ? { failIn: this.refuseLater(group.map((a) => a.v)) } : {}), ...(this.refuseOn ? { failOn: this.failOn(group) } : {}) }];
+    if (group.length === 1) return [literalOf(group[0]!)];
+    const mid = group.length >> 1;
+    return [...this.units(group.slice(0, mid)), ...this.units(group.slice(mid))];
+  }
+
+  // The pattern of these, compiled, or undefined if the engine won't take it.
+  // Never its error: the engine's message quotes the pattern, every value in it.
+  // V8 compiles a pattern apart for one-byte (Latin-1) and two-byte text,
+  // each at its first use, so both are tried (a value of 'Ж' x 40,000 is
+  // only refused for two-byte text). Not counted on to be all: a refusal
+  // when matching splits the pattern there and then (demote).
+  // Only the engine's refusal (a SyntaxError: "too large") is one: anything
+  // else (a RangeError, the stack run out) is thrown, failing this call
+  // alone (maskSpans), so nothing is split for it.
+  private compile(group: Alt[]): RegExp | undefined {
+    if (this.refuse?.(group.map((a) => a.v))) return undefined;
+    const failOn = this.refuseOn ? this.failOn(group) : undefined;
+    try {
+      const re = new RegExp(group.map((a) => a.src).join('|'), 'g');
+      // Twice each: V8 compiles to bytecode at a pattern's first use and to
+      // native code, which is bigger, at the next.
+      for (const t of ['', '', '\u0100', '\u0100']) {
+        failOn?.(t);
+        re.exec(t);
+        re.lastIndex = 0;
+      }
+      return re;
+    } catch (e) {
+      if (e instanceof SyntaxError) return undefined;
+      throw e;
+    }
+  }
+
+  // refuseOn for one group: throws as the engine would on `text`.
+  private failOn(group: Alt[]): (text: string) => void {
+    const values = group.map((a) => a.v);
+    return (text) => {
+      const r = this.refuseOn!(values, text);
+      if (r === true) throw new SyntaxError('Regular expression too large');
+      if (r) throw r;
+    };
+  }
+
+  // A part of the pattern the engine refused as it matched: in its place,
+  // its halves (or its one value, looked for as text), for every match from
+  // now on, until the values change.
+  private demote(m: Matcher, unit: Group): void {
+    const at = m.units.indexOf(unit);
+    const group = unit.alts;
+    const mid = group.length >> 1;
+    m.units.splice(at, 1, ...(group.length === 1 ? [literalOf(group[0]!)] : [...this.units(group.slice(0, mid)), ...this.units(group.slice(mid))]));
+  }
+
+  // Told once a call is done (however many halvings it took), and only
+  // when the split differs from the one last told of by this KnownValues:
+  // the same split again (values changed elsewhere, a matcher made anew)
+  // isn't said again. Back in one pattern, nothing is said, and a split
+  // after that is.
+  private saySplit(): void {
+    // Not made (the call failed before it was): nothing new to tell.
+    if (this.pattern === undefined) return;
+    const split = this.split;
+    const was = this.said;
+    this.said = split;
+    if (!split || (split.groups === was?.groups && split.literals === was?.literals)) return;
+    try {
+      this.onSplit?.(split);
+    } catch {
+      // Only words for the log: masking goes on.
+    }
+  }
+
+  /** Whether the values known now are in more than one pattern, and how (S1d); undefined if in one. */
+  get split(): Split | undefined {
+    return this.pattern ? splitOf(this.pattern) : undefined;
   }
 
   // A piece of a longer text, as mask() would do it in place: also a value
   // that runs on into `before` or `after` (the text either side of the
   // piece), which on its own it would only show half of.
   maskBetween(text: string, before: string, after: string): string {
-    const re = this.compiled();
-    if (!re || (!before && !after)) return this.mask(text);
+    return applySpans(text, this.maskSpans(text, before, after));
+  }
+
+  mask(text: string): string {
+    return applySpans(text, this.maskSpans(text));
+  }
+
+  /**
+   * Where mask() / maskBetween() mask `text`: its spans [start, end), in
+   * the text's own UTF-16 units, sorted, those that overlap merged
+   * (applySpans). The archive's index keeps them (archive-index.ts
+   * `spans`): the text stays as it came, and every span it was ever masked
+   * at is added to, never taken from. Throws only a SecretCheckError, its
+   * words fixed: never the engine's, which can quote a value.
+   */
+  maskSpans(text: string, before = '', after = ''): Span[] {
+    try {
+      // A part the engine refuses as it matches is split (Refused) and the
+      // call made again: each time a pattern given to the engine is
+      // smaller, so at most twice as many tries as values, each part of
+      // the halving tree refused once.
+      for (let tries = 0; ; tries++) {
+        const m = this.compiled();
+        try {
+          return m ? this.spansOf(m, text, before, after) : [];
+        } catch (e) {
+          if (!(e instanceof Refused) || !m || tries > 2 * m.size) throw e;
+          this.demote(m, e.unit);
+        }
+      }
+    } catch {
+      throw new SecretCheckError();
+    } finally {
+      this.saySplit();
+    }
+  }
+
+  private spansOf(m: Matcher, text: string, before: string, after: string): Span[] {
+    if (!before && !after) return widened(text, this.textSpans(m, text));
     const lo = before.length;
     const hi = lo + text.length;
     let head = 0;
     let tail = text.length;
-    for (const m of (before + text + after).matchAll(re)) {
-      const end = m.index + m[0].length;
-      if (m.index < lo && end > lo) head = Math.max(head, Math.min(end, hi) - lo);
-      if (m.index < hi && end > hi) tail = Math.min(tail, Math.max(m.index, lo) - lo);
+    for (const [s, end] of matchesOf(m, before + text + after)) {
+      if (s < lo && end > lo) head = Math.max(head, Math.min(end, hi) - lo);
+      if (s < hi && end > hi) tail = Math.min(tail, Math.max(s, lo) - lo);
     }
     // The last piece: a value cut off at the very end that started in the one before.
     if (!after && before) {
       const cut = this.cutOff(before + text);
       if (cut && cut[0] < lo) head = Math.max(head, Math.min(cut[1], hi) - lo);
     }
-    if (head >= tail) return head || tail < text.length ? '[REDACTED]' : this.mask(text);
-    return `${head ? '[REDACTED]' : ''}${this.mask(text.slice(head, tail))}${tail < text.length ? '[REDACTED]' : ''}`;
+    if (head >= tail) return head || tail < text.length ? [[0, text.length]] : widened(text, this.textSpans(m, text));
+    const spans: Span[] = head ? [[0, head]] : [];
+    for (const [s, e] of this.textSpans(m, text.slice(head, tail))) spans.push([s + head, e + head]);
+    if (tail < text.length) spans.push([tail, text.length]);
+    return widened(text, spans);
   }
 
-  mask(text: string): string {
-    const re = this.compiled();
-    if (!re) return text;
-    const replaced = text.replace(re, '[REDACTED]');
-    const after = this.cutOff(replaced);
+  private textSpans(m: Matcher, text: string): Span[] {
+    const whole = matchesOf(m, text);
     // A cut-off value is looked for in the text as it came too, not only
     // once whole values are out: a shorter value that's the start of a
     // longer one cut off at the end was taken out of it, and the rest of the
     // longer one no longer looked like its start (Codex's review, 13 Nov
     // 2026). Both are masked, so this never masks less than before.
     const before = this.cutOff(text);
-    if (!before) return after ? `${replaced.slice(0, after[0])}[REDACTED]${replaced.slice(after[1])}` : replaced;
-    // Only then the places of the whole values, to put the two together.
-    const whole = [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length] as const);
-    const spans: (readonly [number, number])[] = [...whole, before];
+    // As text.replace(pattern, '[REDACTED]'): each match, in turn, replaced.
+    const after = this.cutOff(applySpans(text, whole));
+    const spans: Span[] = [...whole];
+    if (before) spans.push(before);
     if (after) spans.push([toOriginal(after[0], whole, false), toOriginal(after[1], whole, true)]);
-    spans.sort((a, b) => a[0] - b[0]);
-    let out = '';
-    let at = 0;
-    for (let k = 0; k < spans.length; ) {
-      let [start, end] = spans[k++]!;
-      while (k < spans.length && spans[k]![0] < end) end = Math.max(end, spans[k++]![1]);
-      out += `${text.slice(at, start)}[REDACTED]`;
-      at = end;
-    }
-    return out + text.slice(at);
+    return mergeSpans(spans);
   }
 
   // A value cut off at the end of the text: a title, a tool line or a message
@@ -561,6 +719,210 @@ export class KnownValues {
     }
     return undefined;
   }
+}
+
+/**
+ * What KnownValues throws when masking fails, whatever failed: words of
+ * its own, with no value, pattern or text in them (S1d). The engine's
+ * message for a pattern it won't take quotes the pattern, every value.
+ */
+export class SecretCheckError extends Error {
+  override name = 'SecretCheckError';
+  readonly code = 'ESECRETCHECK';
+  constructor() {
+    super('the secret check failed');
+  }
+}
+
+// One value as the pattern has it: `src` its alternative, `word` whether it
+// only matches as a whole word.
+type Alt = { v: string; src: string; word: boolean };
+// The values in the pattern's order: runs compiled together, and any value
+// the engine won't take alone looked for as text, its runs of whitespace
+// (`parts` at odd places) matching any run of whitespace, as `\s+` does.
+type Literal = { parts: string[]; word: boolean };
+type Group = { re: RegExp; alts: Alt[]; failIn?: number; failOn?: (text: string) => void };
+type Unit = Group | Literal;
+// `size`: how many alternatives in all.
+type Matcher = { units: Unit[]; size: number };
+export type Split = { groups: number; literals: number };
+
+function splitOf(m: Matcher): Split | undefined {
+  if (m.units.length < 2 && !m.units.some((u) => !('re' in u))) return undefined;
+  const literals = m.units.filter((u) => !('re' in u)).length;
+  return { groups: m.units.length - literals, literals };
+}
+
+// The engine refused `unit`'s pattern as it matched: split it, and try again.
+class Refused {
+  readonly unit: Group;
+  constructor(unit: Group) {
+    this.unit = unit;
+  }
+}
+
+// One exec of a part's pattern, its refusal (a SyntaxError, as compile)
+// said as Refused; anything else thrown as it is.
+function execOf(u: Group, text: string): RegExpExecArray | null {
+  try {
+    if (u.failIn !== undefined && --u.failIn <= 0) throw new SyntaxError('Regular expression too large');
+    u.failOn?.(text);
+    return u.re.exec(text);
+  } catch (e) {
+    if (e instanceof SyntaxError) throw new Refused(u);
+    throw e;
+  }
+}
+
+function literalOf(a: Alt): Literal {
+  return { parts: a.v.split(/(\s+)/), word: a.word };
+}
+
+/**
+ * Where the one pattern of every unit's values, in order, matches `text`,
+ * as String.prototype.matchAll would give it: from the left, at each place
+ * the first value in order that matches there, then on from its end (one
+ * on from a match of nothing). Each unit's next match is kept until a
+ * match before it passes it, so each unit reads the text about once.
+ */
+function matchesOf(m: Matcher, text: string): [number, number][] {
+  const { units } = m;
+  const one = units.length === 1 ? units[0]! : undefined;
+  if (one && 're' in one) {
+    const out: [number, number][] = [];
+    one.re.lastIndex = 0;
+    for (let x = execOf(one, text); x; x = execOf(one, text)) {
+      out.push([x.index, x.index + x[0].length]);
+      // As matchAll steps past a match of nothing.
+      if (!x[0].length) one.re.lastIndex++;
+    }
+    return out;
+  }
+  const next: ([number, number] | null | undefined)[] = units.map(() => undefined);
+  const out: [number, number][] = [];
+  for (let p = 0; p <= text.length; ) {
+    let best = -1;
+    for (let u = 0; u < units.length; u++) {
+      let c = next[u];
+      if (c === undefined || (c !== null && c[0] < p)) next[u] = c = findFrom(units[u]!, text, p);
+      if (c && (best < 0 || c[0] < next[best]![0])) best = u;
+    }
+    if (best < 0) break;
+    const [s, e] = next[best]!;
+    out.push([s, e]);
+    p = e > s ? e : e + 1;
+  }
+  return out;
+}
+
+function findFrom(u: Unit, text: string, from: number): [number, number] | null {
+  if ('re' in u) {
+    u.re.lastIndex = from;
+    const x = execOf(u, text);
+    return x ? [x.index, x.index + x[0].length] : null;
+  }
+  return findLiteral(u, text, from);
+}
+
+const isWordChar = (c: string | undefined) => c !== undefined && /[A-Za-z0-9]/.test(c);
+
+// A value's first match at or after `from`, read as text. Its first part is
+// looked for with indexOf (or, for one that starts with whitespace, the
+// next whitespace), and the rest compared from there. One that starts with
+// whitespace and fails at a run of it fails the same from anywhere in that
+// run (the run is taken whole), so the next try is past it.
+function findLiteral(l: Literal, text: string, from: number): [number, number] | null {
+  const lead = l.parts[0]!;
+  for (let i = from; i <= text.length; ) {
+    let at = i;
+    if (lead) {
+      at = text.indexOf(lead, i);
+      if (at < 0) return null;
+    } else if (l.parts.length > 1) {
+      while (at < text.length && !isSpace(text[at])) at++;
+      if (at >= text.length) return null;
+    }
+    const end = literalAt(l, text, at, lead.length);
+    if (end >= 0 && (!l.word || (!isWordChar(text[at - 1]) && !isWordChar(text[end])))) return [at, end];
+    if (!lead && l.parts.length > 1) {
+      let past = at;
+      while (isSpace(text[past])) past++;
+      i = past;
+    } else i = at + 1;
+  }
+  return null;
+}
+
+// Where the value matched at `at` ends, or -1, its first part already
+// found there (`lead` its length). A run of whitespace takes all there is
+// (a part after one starts with something else, so as `\s+` would).
+function literalAt(l: Literal, text: string, at: number, lead: number): number {
+  let pos = at + lead;
+  for (let k = 1; k < l.parts.length; k++) {
+    const part = l.parts[k]!;
+    if (k % 2 === 0) {
+      if (!text.startsWith(part, pos)) return -1;
+      pos += part.length;
+    } else {
+      if (!isSpace(text[pos])) return -1;
+      while (isSpace(text[pos])) pos++;
+    }
+  }
+  return pos;
+}
+
+/** A masked stretch of a text, [start, end) in its UTF-16 units. */
+export type Span = [number, number];
+
+/** Sorted, and those that overlap made one (one "[REDACTED]" for both). Two that only meet stay two, as two values side by side always masked. */
+export function mergeSpans(spans: Span[]): Span[] {
+  const sorted = spans.filter(([s, e]) => e > s).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: Span[] = [];
+  for (const [s, e] of sorted) {
+    const last = out.at(-1);
+    if (last && s < last[1]) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
+// Never half a surrogate pair either side of one: widened to take all of it.
+function widened(text: string, spans: Span[]): Span[] {
+  const high = (i: number) => i > 0 && i < text.length && /[\uD800-\uDBFF]/.test(text[i - 1]!) && /[\uDC00-\uDFFF]/.test(text[i]!);
+  return mergeSpans(spans.map(([s, e]) => [high(s) ? s - 1 : s, high(e) ? e + 1 : e]));
+}
+
+/** Both sets of spans of the same text, as one (mergeSpans). */
+export function unionSpans(a: readonly Span[], b: readonly Span[]): Span[] {
+  if (!b.length) return a.map(([s, e]) => [s, e]);
+  if (!a.length) return b.map(([s, e]) => [s, e]);
+  return mergeSpans([...a, ...b].map(([s, e]) => [s, e]));
+}
+
+/** The same spans, the same way round. */
+export function sameSpans(a: readonly Span[], b: readonly Span[]): boolean {
+  return a.length === b.length && a.every(([s, e], i) => b[i]![0] === s && b[i]![1] === e);
+}
+
+/** `text` with each span (merged, unionSpans) as one "[REDACTED]". */
+export function applySpans(text: string, spans: readonly Span[]): string {
+  if (!spans.length) return text;
+  let out = '';
+  let at = 0;
+  for (const [s, e] of spans) {
+    out += `${text.slice(at, s)}[REDACTED]`;
+    at = e;
+  }
+  return out + text.slice(at);
+}
+
+/** The spans that fall within [from, to), as places in text.slice(from, to). */
+export function clipSpans(spans: readonly Span[], from: number, to: number): Span[] {
+  // Nothing falls within nothing: never a span of no length (one "[REDACTED]" for no text).
+  if (to <= from) return [];
+  const out: Span[] = [];
+  for (const [s, e] of spans) if (e > from && s < to) out.push([Math.max(s, from) - from, Math.min(e, to) - from]);
+  return out;
 }
 
 // A place in the text with its whole values replaced by "[REDACTED]", as a

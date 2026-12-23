@@ -784,7 +784,7 @@
         "next.count": 2
       },
       "differs": {
-        "android": "Android has no Tasks strip on its Done card yet: archiving closes the ticked tasks without the card saying so."
+        "android": "Android has no Tasks strip on its Done card yet: a task an agent finished there is closed from Tasks."
       }
     },
     {
@@ -1711,6 +1711,30 @@
         "modelInUse": "claude-sonnet-5-5",
         "effort": "xhigh",
         "effortInUse": "high"
+      }
+    },
+    {
+      "name": "thread row: turnStartedAt, a working row's timer (API 170)",
+      "input": {
+        "kind": "thread",
+        "row": {
+          "threadId": "th-169",
+          "runnerId": "mac",
+          "title": "Long turn",
+          "cwd": "/Users/alex/dev/app",
+          "accountId": "claude-main",
+          "provider": "claude",
+          "status": "running",
+          "needsYou": false,
+          "unread": false,
+          "preview": "Still going.",
+          "turnStartedAt": 1795136400000,
+          "lastActivityAt": 1795139760000
+        }
+      },
+      "expect": {
+        "turnStartedAt": 1795136400000,
+        "lastActivityAt": 1795139760000
       }
     },
     {

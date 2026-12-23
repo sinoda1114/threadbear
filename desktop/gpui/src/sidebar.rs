@@ -311,6 +311,10 @@ pub(crate) struct MenuRow {
     shortcut: Option<String>,
     /// Status text read with the title and kept visible on the right.
     detail: Option<&'static str>,
+    /// Its icon's own colour (a Tasks badge's dot).
+    tint: Option<Hsla>,
+    /// A line that ticks all of the ones under it: whether only some are.
+    heads: Option<bool>,
 }
 
 impl MenuRow {
@@ -326,6 +330,15 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
+        }
+    }
+    /// A line with no icon, only its words and tick (a chip's op menu).
+    pub(crate) fn plain(title: impl Into<String>, action: MenuAction) -> Self {
+        Self {
+            symbol: None,
+            ..Self::item(title, "", action)
         }
     }
     pub(crate) fn checked(mut self, checked: bool) -> Self {
@@ -346,6 +359,8 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
     }
     fn is_heading(&self) -> bool {
@@ -366,7 +381,14 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
+    }
+    /// A line for the ones under it, with a dash when only some are ticked.
+    pub(crate) fn heads(mut self, partly: bool) -> Self {
+        self.heads = Some(partly);
+        self
     }
     pub(crate) fn with_shortcut(mut self, shortcut: Option<String>) -> Self {
         self.shortcut = shortcut;
@@ -389,6 +411,10 @@ impl MenuRow {
         self.enabled = false;
         self
     }
+    pub(crate) fn with_tint(mut self, tint: Hsla) -> Self {
+        self.tint = Some(tint);
+        self
+    }
     pub(crate) fn submenu(
         title: impl Into<String>,
         symbol: &'static str,
@@ -405,6 +431,8 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
     }
     /// A line of the new-thread box's Runs on menu: `star` marks the default
@@ -433,6 +461,8 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
     }
     /// A folder on the runner a new thread will start on (Runs on's Folder).
@@ -448,6 +478,8 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
     }
     /// Other… under it, to type a path on that Mac.
@@ -463,6 +495,8 @@ impl MenuRow {
             trailing: None,
             shortcut: None,
             detail: None,
+            tint: None,
+            heads: None,
         }
     }
 }
@@ -531,6 +565,8 @@ pub(crate) enum MenuAction {
     DeleteSchedule(String),
     /// A page's row menu on the Live pages list (live_pages_list.rs).
     LivePage(crate::live_pages_list::PageAction),
+    /// The Plugins page's Add a project (plugins_page.rs).
+    Plugin(crate::plugins_page::PluginAction),
     /// A left-bar button's rule, and Edit Left Bar… (left_bar.rs).
     LeftBar(
         threadbear_core::left_bar::Button,
@@ -918,7 +954,7 @@ impl Threadbear {
         self.update_thread_with(id, change, params, busy, cx);
     }
 
-    fn finish_pending_update(
+    pub(crate) fn finish_pending_update(
         &mut self,
         id: &str,
         token: Option<u64>,
@@ -1270,6 +1306,34 @@ impl Threadbear {
         );
     }
 
+    pub(crate) fn hibernate_preset(
+        &mut self,
+        id: String,
+        preset: &str,
+        or_empty_inbox: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = rows::local_now();
+        let until = if preset == "custom" {
+            // A menu or a busy-thread confirmation can outlast the shortcut.
+            // Never give an expired calendar time the one-hour fallback.
+            let Some(ms) = self
+                .settings
+                .saved
+                .last_hibernate_at_ms
+                .filter(|&ms| ms > now.timestamp_millis())
+            else {
+                self.open_pick_time(id, window, cx);
+                return;
+            };
+            ms
+        } else {
+            rows::snooze_date(preset, &now)
+        };
+        self.snooze_row(id, until, or_empty_inbox, window, cx);
+    }
+
     /// Snooze until a moment, moving off it if it's open (`AppModel.snooze`).
     pub(crate) fn snooze_row(
         &mut self,
@@ -1387,8 +1451,13 @@ impl Threadbear {
         cx: &mut Context<Self>,
     ) {
         let next = self.neighbour_of(&id, cx, now_ms());
-        self.launch_flight(&id, crate::archive_flight::Destination::Hibernate, cx);
-        self.show_hibernated_note(&id, cx);
+        // Already away (Edit on the waiting card): only when changes, so it
+        // stays open where he's looking.
+        let already = self.threads.get(&id).is_some_and(|t| t.snoozed(now_ms()));
+        if !already {
+            self.launch_flight(&id, crate::archive_flight::Destination::Hibernate, cx);
+            self.show_hibernated_note(&id, cx);
+        }
         let before = self.threads.get(&id).cloned();
         if let Some(t) = self.threads.get_mut(&id).map(std::sync::Arc::make_mut) {
             t.snoozed_until = Some(threadbear_core::pending_updates::UNTIL_RESTART.into());
@@ -1410,7 +1479,9 @@ impl Threadbear {
             self.notify_panes_summary(&id, cx);
             self.refresh_dock_badge();
         }
-        self.leave_selection(&id, next, window, cx);
+        if !already {
+            self.leave_selection(&id, next, window, cx);
+        }
         let params = json!({ "threadId": id, "said": said });
         let going = crate::call_action(self.client.clone(), "threads.hibernateWhen", params);
         cx.spawn(async move |this, cx| {
@@ -1584,6 +1655,7 @@ impl Threadbear {
             }
             MenuAction::DeleteSchedule(id) => return self.delete_schedule(id, window, cx),
             MenuAction::LivePage(action) => return self.run_live_page_action(action, window, cx),
+            MenuAction::Plugin(action) => return self.run_plugin_action(action, window, cx),
             MenuAction::LeftBar(..) | MenuAction::EditLeftBar => {
                 return self.run_left_bar_menu(action, window, cx)
             }
@@ -1627,12 +1699,10 @@ impl Threadbear {
             MenuAction::ShouldHaveShown => self.should_have_shown(&id, cx),
             MenuAction::Wake => self.wake_row(&id, cx),
             MenuAction::Hibernate(preset) => {
-                let until = rows::snooze_date(preset, &rows::local_now());
-                self.snooze_row(id, until, false, window, cx);
+                self.hibernate_preset(id, preset, false, window, cx);
             }
             MenuAction::HibernateOrEmptyInbox(preset) => {
-                let until = rows::snooze_date(preset, &rows::local_now());
-                self.snooze_row(id, until, true, window, cx);
+                self.hibernate_preset(id, preset, true, window, cx);
             }
             MenuAction::HibernateUntilRestart => self.snooze_until_restart(id, window, cx),
             MenuAction::PickTime => self.open_pick_time(id, window, cx),
@@ -1688,6 +1758,7 @@ impl Threadbear {
             | MenuAction::PauseSchedule(..)
             | MenuAction::DeleteSchedule(_)
             | MenuAction::LivePage(_)
+            | MenuAction::Plugin(_)
             | MenuAction::LeftBar(..)
             | MenuAction::EditLeftBar
             | MenuAction::Project(_)
@@ -1843,21 +1914,23 @@ impl Threadbear {
     /// Inbox empties (another runner's can't yet: hibernation.md, "Or if inbox empties").
     fn snooze_menu_rows(&self, local: bool) -> Vec<MenuRow> {
         let now = rows::local_now();
-        let mut items: Vec<MenuRow> = rows::snooze_presets(&now)
-            .into_iter()
-            .map(|p| {
-                let row = MenuRow::item(p.title, p.symbol(), MenuAction::Hibernate(p.id));
-                if local {
-                    row.with_trailing(
-                        "tray",
-                        rows::OR_EMPTY_INBOX_TIP,
-                        MenuAction::HibernateOrEmptyInbox(p.id),
-                    )
-                } else {
-                    row
-                }
-            })
-            .collect();
+        let mut items: Vec<MenuRow> =
+            rows::snooze_presets(&now, self.settings.saved.last_hibernate_at_ms)
+                .into_iter()
+                .map(|p| {
+                    let row =
+                        MenuRow::item(p.title.as_ref(), p.symbol(), MenuAction::Hibernate(p.id));
+                    if local {
+                        row.with_trailing(
+                            "tray",
+                            rows::OR_EMPTY_INBOX_TIP,
+                            MenuAction::HibernateOrEmptyInbox(p.id),
+                        )
+                    } else {
+                        row
+                    }
+                })
+                .collect();
         // Only while a restart is waiting, so a thread holding it up can go
         // away now and come back after (`app.restartPending`).
         if self.client.restart().is_pending() {
@@ -2121,6 +2194,12 @@ impl Threadbear {
         cx.notify();
     }
 
+    /// The popup menu open now, for a caller that wants to hear it close
+    /// (a Tasks view's unfinished chip goes with its menu).
+    pub(crate) fn find_open_menu_view(&self) -> Option<Entity<PopupMenu>> {
+        self.sidebar.menu.as_ref().map(|m| m.view.clone())
+    }
+
     pub(crate) fn open_row_menu(
         &mut self,
         id: String,
@@ -2155,7 +2234,18 @@ impl Threadbear {
         cx: &mut Context<Self>,
     ) {
         let entity = cx.entity().downgrade();
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(rows::WAKE_PLACEHOLDER));
+        // Changing a wait starts from its own words.
+        let said = self
+            .threads
+            .get(&id)
+            .and_then(|t| t.person_wait(now_ms()))
+            .map(|wait| wait.words_to_edit())
+            .unwrap_or_default();
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rows::WAKE_PLACEHOLDER)
+                .default_value(said)
+        });
         let field_focus = field.clone();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (entity, field_read, id) = (entity.clone(), field.clone(), id.clone());
@@ -2280,7 +2370,11 @@ impl Threadbear {
                     };
                     let id = id.clone();
                     entity
-                        .update(cx, |this, cx| this.snooze_row(id, ms, false, window, cx))
+                        .update(cx, |this, cx| {
+                            this.settings.saved.last_hibernate_at_ms = Some(ms);
+                            this.settings.save();
+                            this.snooze_row(id, ms, false, window, cx);
+                        })
                         .ok();
                     true
                 })
@@ -2740,10 +2834,14 @@ impl Threadbear {
 
     /// The open row or heading menu, drawn over the whole window rather than
     /// inside the sidebar panel (the dock clips what a panel draws).
-    /// Where the open menu is, so a web panel's page (a native view, which
+    /// Where the open menu (or a view's calendar) is, so a web panel's page (a native view, which
     /// it can't draw over) gets out of its way (web_panels.rs).
     pub(crate) fn open_menu_at(&self) -> Option<Point<Pixels>> {
-        self.sidebar.menu.as_ref().map(|m| m.position)
+        self.sidebar
+            .menu
+            .as_ref()
+            .map(|m| m.position)
+            .or_else(|| self.day_picker_at())
     }
 
     pub(crate) fn render_open_menu(&self) -> Option<AnyElement> {
@@ -2751,7 +2849,7 @@ impl Threadbear {
         self.sidebar.menu.as_ref().map(|m| {
             deferred(
                 anchored()
-                    .position(m.position)
+                    .position(self.dashed_menu_at().unwrap_or(m.position))
                     .snap_to_window_with_margin(px(8.))
                     .child(div().occlude().child(m.view.clone())),
             )
@@ -3767,9 +3865,19 @@ impl Threadbear {
         } else {
             rows::byline(t)
         };
-        let place = t.place();
+        // Whom a hibernating thread waits for, or whose message just woke it,
+        // where its place would be (person_wait.rs).
+        let about = (child.is_none() && !t.is_archived())
+            .then(|| t.person_line(&rows::local_now()))
+            .flatten();
+        let byline = byline.filter(|_| about.is_none());
+        let place = about
+            .as_ref()
+            .map_or_else(|| t.place(), |(line, _)| line.clone());
         let runner_label = self.runner_label(t);
-        let place_tip_text = if let Some(byline) = &byline {
+        let place_tip_text = if let Some((_, tip)) = &about {
+            format!("{tip}\n{}", rows::place_tip(t))
+        } else if let Some(byline) = &byline {
             byline.tip.clone()
         } else {
             rows::place_tip(t)
@@ -3853,31 +3961,20 @@ impl Threadbear {
             }
             _ => None,
         };
-        let watch = t
-            .event_watch
-            .as_ref()
-            .filter(|watch| mode == RowMode::Hibernating && !watch.stopped && !t.is_remote());
         // The thread's most pressing open task, as a pill before the place
-        // (inbox_priority.rs): not on a nested thread's line, a watch's, or
-        // an archived row.
-        let task_pill = (child.is_none() && watch.is_none() && !t.is_archived())
+        // (inbox_priority.rs): not on a nested thread's line or an
+        // archived row.
+        let task_pill = (child.is_none() && !t.is_archived())
             .then(|| self.render_row_task_pill(&t.id, cx))
             .flatten();
         let second_line = h_flex()
             .items_baseline()
             .gap(px(6.))
             .children(task_pill)
-            .child(match (watch, child) {
-                (Some(watch), _) => div()
-                    .id(place_id)
-                    .min_w_0()
-                    .overflow_hidden()
-                    .tip(watch.title.clone())
-                    .child(crate::scheduled::render_watch_sources(watch, p, cx))
-                    .into_any_element(),
+            .child(match child {
                 // A nested thread: its question in orange while it waits on
                 // Mike, else where it's up to.
-                (_, Some((line, question))) => div()
+                Some((line, question)) => div()
                     .id(place_id)
                     .min_w_0()
                     .truncate()
@@ -3887,7 +3984,7 @@ impl Threadbear {
                     .tip(line.clone())
                     .child(line)
                     .into_any_element(),
-                (_, None) => h_flex()
+                None => h_flex()
                     .id(place_id)
                     .min_w_0()
                     .items_baseline()
@@ -3958,7 +4055,7 @@ impl Threadbear {
                         .child(crate::spinner::TurningArc::new(10., p.faint).layered()),
                 )
             })
-            .when(!show_buttons && watch.is_none(), |s| {
+            .when(!show_buttons, |s| {
                 s.child(render_trailing(
                     &trailing,
                     id.clone(),
@@ -4518,7 +4615,7 @@ impl Threadbear {
                 "waiting": t.waiting_for_room_until_ms().map(|u| rows::waiting_line(u, &clock)).or_else(|| t.waiting_for_network.as_ref().map(|_| "Waiting for connection".to_string())),
                 "subagents": subagents,
                 "origin": rows::byline(t).map(|b| b.symbol),
-                "place": t.place(),
+                "place": t.person_line(&rows::local_now()).map_or_else(|| t.place(), |(line, _)| line),
                 "bold": plain.emphasised,
                 "mark": mark,
                 "trailing": tail.text,
@@ -5306,6 +5403,9 @@ pub(crate) fn fill_menu(
                     fill_menu(sub, &children, entity2.clone(), thread2.clone(), window, cx)
                 },
             );
+            if let Some(tint) = row.tint {
+                menu = menu.last_icon_color(tint);
+            }
             continue;
         }
         let action = row.action.clone();
@@ -5326,8 +5426,14 @@ pub(crate) fn fill_menu(
         if let Some(symbol) = symbol {
             item = item.icon(symbol);
         }
+        if let Some(tint) = row.tint {
+            item = item.icon_color(tint);
+        }
         if let Some(detail) = row.detail {
             item = item.detail(detail);
+        }
+        if let Some(partly) = row.heads {
+            item = item.heads(partly);
         }
         if let Some(shortcut) = &row.shortcut {
             item = item.shortcut(shortcut.clone());

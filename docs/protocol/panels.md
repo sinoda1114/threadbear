@@ -308,9 +308,13 @@ than in the browser. Un-moved PR panels follow their thread (closing on
 switch and returning with the thread); dragging one to another group or a
 window of its own keeps it open across threads. The runner reads it with
 the gh CLI (`runner/src/github-pr.ts`), signed in as whoever `gh auth` is
-on this Mac: `github.pr` runs `gh pr view`, `gh pr diff` and `gh repo view`
-with `-R owner/repo` from the temp folder, never inside a checkout, so no
-repo's git config or hooks run.
+on this Mac: `github.pr` runs `gh pr view` and `gh pr diff` with `-R
+owner/repo`, and one `gh api graphql` (owner, repo and number passed as
+variables) for the repo's merge settings and who wrote each comment and
+review (avatar, and whether it's a bot), all from the temp folder, never
+inside a checkout, so no repo's git config or hooks run. If that GraphQL
+read fails, the PR still shows, with no merge methods (so no Merge) and no
+`bot` or `avatar` on its activity.
 
 ```ts
 type PrView = {
@@ -324,13 +328,52 @@ type PrView = {
   canMerge: boolean;       // gh's account has write access and it's open
   mergeMethods: ('rebase' | 'squash' | 'merge')[];   // what the repo allows
   checks: { name: string; state: 'passed' | 'failed' | 'running' | 'pending' | 'skipped'; url?: string; seconds?: number }[];  // failed first
-  activity: { kind: 'comment' | 'review'; author, body, at: string; review?: 'approved' | 'changes' | 'commented' }[];  // oldest first
+  activity: { kind: 'comment' | 'review'; author, body, at: string; review?: 'approved' | 'changes' | 'commented';
+              bot?: boolean;     // written by a GitHub App or bot account
+              avatar?: string;   // the author's avatars.githubusercontent.com picture
+              id?: string;       // GitHub's node id, for an edit or a reaction
+              url?: string;      // the entry's own address
+              mine?: boolean;    // gh's account wrote it
+              reactions?: { content: 'THUMBS_UP' | 'THUMBS_DOWN' | 'LAUGH' | 'HOORAY' | 'CONFUSED' | 'HEART' | 'ROCKET' | 'EYES'; count: number; mine: boolean }[];
+            }[];  // oldest first
   files: { path: string; from?: string; additions, deletions: number; hunks: Hunk[]; binary?: boolean }[];
   filesError?: string;     // the diff couldn't be read
   filesCut?: number;       // lines left out past 20,000
   filesLater?: boolean;    // asked for with files: false
+  attach?: boolean;        // gh is 2.99.0 or later, so a comment can take pictures
 };
 ```
+
+`bot` and `avatar` are joined onto each entry by its author's login, so
+both are missing for a login the GraphQL read didn't see (its last and
+first 100 comments and reviews). An app reading an older runner, with
+neither, draws every entry as a person's, with a letter for the picture.
+The app fetches an `avatar` only where it fetches a PR's own pictures
+(`pr_pictures.rs`).
+
+`url`, `mine` and `reactions` are joined by the entry's `id`. An app reading
+an older runner has none of them, nor `attach`, and leaves out what needs
+them (Copy link, Edit, reactions, pictures).
+
+`github.prAct` does one thing to the PR and answers `{}`:
+
+| `action` | With | Does |
+| --- | --- | --- |
+| `merge` | `method` | Merges it |
+| `close`, `reopen`, `ready` | | As named |
+| `comment` | `body`, `images?` | Comments. `images` are paths `media.import` answered with; any other file is refused. `gh pr comment --attach` uploads them, under plain names. `body` may be empty with pictures |
+| `approve`, `requestChanges` | `body` | Reviews it, without pictures |
+| `edit` | `id`, `body` | Changes a comment or review |
+| `react` | `id`, `content`, `on` | Adds a reaction, or takes it off with `on: false` |
+
+`github.prDraft` (`{ url, text?, replyTo?, threadId? }`) writes a comment for
+the user to edit and answers `{ text, read: 'thread' | 'pr', note? }`. It
+posts nothing. `text` is what's in the box, which steers it; `replyTo` is an
+entry's `id`, or the last comment by someone else without one; `threadId` is
+the thread it may read as well as the PR. That's the thread's last messages
+and replies, never its tools, and never a thread in a private folder (`note`
+says so). It can take 90 seconds. `~/.threadbear/pr-reply.md`, when it's
+there, says how the user writes (`runner/src/pr-draft.ts`).
 
 A big PR's diff is the slowest read (two seconds for 600 KB), so the app
 asks `github.pr` with `files: false` and `github.prFiles` together, and
@@ -338,7 +381,7 @@ shows the PR while its files are on their way. A runner older than that
 ignores `files` and answers `github.prFiles` with `-32601`, and the app
 keeps the files the first answer brought.
 
-`github.prStates` gives the coloured state of each PR link in a transcript,
+`github.prStates` gives the state and title of each PR link in a transcript, for its pill or mark,
 one `gh pr list` per repo (its latest 300), kept a minute; `github.prAct`
 forgets that repo's states so the icons catch up. `github.repoPrs` lists a
 project's open (or all) pull requests across the GitHub repos resolved from
@@ -522,6 +565,13 @@ Only a catalog entry for the service's own server (Slack's
 `https://mcp.slack.com/mcp`) takes keys. `connectors.serviceStatus` (`id`) returns that
 service's `id`, `state` and `message?`, for any thread. A client that doesn't
 know `setup` shows the row with Add, which then says to set it up first. Local held calls use thread approval cards.
+
+On a Tailscale host the gateway checks that the client end of the loopback
+connection belongs to Tailscale Serve before accepting its login on
+`/admin`, `/admin/*` and `/oauth/*`. An unknown peer gets a 403.
+The public host, login allowlist and form checks still apply. The local
+mode sign-in code and cookie work as before.
+
 On hosts with provider limits,
 each session gets only services allowed for its provider and its runner.
 Clients with `sendProvider` set include the provider ID in the signed `tb1`
@@ -535,20 +585,23 @@ runner. An older host may return only its origin. Remote `open` opens that
 service's sign-in page on the configured host. Add and Remove stay on the host.
 
 The private HTTPS host accepts signed POSTs at `/runner/connectors` for
-`status`, `pending` and `decide`. These use a separate signature over the
-whole request including its origin and expiry. MCP grants cannot sign them.
-Only runners explicitly allowed to handle approvals can request pending
-calls and return a one-time decision. The host checks enrollment, service
-access, provider and thread on each request. The runner uses its existing
-approval card in the originating thread. A decision never starts a new call.
+`status`. These use a separate signature over the whole request including
+its origin and expiry. MCP grants cannot sign them. The host checks
+enrollment on each request and lists only the services that runner may use.
+Older runners also send `pending` and `decide`, from when the host held
+calls for approval; the host answers those 401, which they read as nothing
+waiting.
 
 **The host's own tools.** Beside each service's tools (`<prefix>__<tool>`) a
-session's MCP grant lists the host's: `connectors__status`,
-`connectors__await_approval` and, for a session with at least one service,
-`connectors__search` and `connectors__open` (`connectors_search` and so on
-for a client on the `_` naming). They come with the grant, so a thread on
+session's MCP grant lists the host's: `connectors__status` and, for a
+session with at least one service, `connectors__search` and
+`connectors__open` (`connectors_search` and so on for a client on the `_`
+naming). They come with the grant, so a thread on
 another runner has them with nothing more to send
-(`connector-engine/src/gateway.ts`, `search.ts`).
+(`connector-engine/src/gateway.ts`, `search.ts`). A session that listed
+tools before approvals were removed may still call
+`connectors__await_approval`: it answers an error saying approvals were
+removed and nothing waiting ran.
 
 - `connectors__search` takes `query`, and optionally `keywords` (strings),
   `since` and `until` (`YYYY-MM-DD`, the host's time zone), `sources`
@@ -568,6 +621,6 @@ another runner has them with nothing more to send
   the last `@`, as a chat id can hold one), or the id a `context_search`
   service gave.
 - Each call either tool makes gets the policy decision and the call log row
-  a direct call would. One that isn't allowed outright is skipped, never
-  held for approval, and a service the session can't use is never called.
+  a direct call would. One the policy denies is skipped, and a service the
+  session can't use is never called.
   The whole search or open counts as one call against the per-agent limit.

@@ -19,7 +19,7 @@ struct TaskPageTests {
     }
 
     func pairs(_ tasks: [PhoneTask]) -> [TaskView.Pair] {
-        tasks.map { ($0, ProjectTasks.status($0) { _ in nil }) }
+        tasks.map { ($0, ProjectTasks.status($0) { _ in nil }, ProjectTasks.needsYou($0) { _ in nil }) }
     }
 
     func lines(_ tasks: [PhoneTask], subtaskRows: Bool = false) -> [TaskLine] {
@@ -117,6 +117,102 @@ struct TaskPageTests {
         #expect(TaskFilter(storageKey: "project:") == .all)
     }
 
+    // MARK: Saved views
+
+    /// A synced list as the Mac writes it: Pressing, a priority view with
+    /// its own sort and grouping, one for done tasks and one for agents'.
+    func syncedViews() throws -> [SavedTaskView] {
+        let text = """
+        [{"id":"v_pressing","name":"Pressing","builtin":"pressing","filter":{"all":[]}},
+         {"id":"v_high","name":"High","sort":"due","group":"status","layout":"board",
+          "filter":{"all":[{"field":"priority","op":"is","values":["high","urgent"]}]}},
+         {"id":"v_done","name":"Done","filter":{"all":[{"field":"status","op":"is","values":["done"]}]}},
+         {"id":"v_agents","name":"From agents","filter":{"all":[{"field":"addedBy","op":"is","values":["agent"]}]}}]
+        """
+        return SavedTaskView.listViews(try JSONValue.decode(Data(text.utf8)))
+    }
+
+    @Test func aSyncedListReplacesTheFixedChips() throws {
+        let views = try syncedViews()
+        #expect(TaskFilter.listChips(views: nil) == TaskFilter.fixedFilters)
+        #expect(TaskFilter.listChips(views: []) == [.all], "an empty synced list still replaces them")
+        #expect(TaskFilter.listChips(views: views) == [.all, .view("v_pressing"), .view("v_high"), .view("v_done"), .view("v_agents")])
+        #expect(TaskFilter.view("v_high").findView(in: views)?.name == "High")
+        #expect(TaskFilter.view("v_gone").findView(in: views) == nil)
+        #expect(TaskFilter.pressing.findView(in: views) == nil)
+    }
+
+    @Test func savedViewChipsMatchAndCountAsTheFixedOnesDo() throws {
+        let views = try syncedViews()
+        let utc = TimeZone(identifier: "UTC")!
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-19T12:00:00Z"))
+        var agents = task(6)
+        agents.by = "agent"
+        let tasks = [
+            task(1, priority: "urgent"), // pressing and high
+            task(2, priority: "high"),
+            task(3, due: "2026-12-18"), // pressing
+            task(4, state: .done, priority: "high"), // closed: not counted
+            task(5),
+            agents,
+        ]
+        let chips = TaskFilter.listChips(views: views)
+        let counts = TaskFilters.countOpenTasks(pairs(tasks), filters: chips, today: today, timeZone: utc, views: views, now: now)
+        #expect(counts[.all] == 5)
+        #expect(counts[.view("v_pressing")] == 2, "the builtin is the badge's rule")
+        #expect(counts[.view("v_pressing")] == TaskFilters.countOpenTasks(pairs(tasks), filters: [.pressing], today: today, timeZone: utc)[.pressing])
+        #expect(counts[.view("v_high")] == 2)
+        #expect(counts[.view("v_done")] == 0, "open tasks only, as every chip counts")
+        #expect(counts[.view("v_agents")] == 1)
+        let done = pairs(tasks).filter { TaskFilter.view("v_done").matches($0.task, status: $0.status, needsYou: $0.needsYou, today: today, timeZone: utc, views: views, now: now) }
+        #expect(done.map(\.task.number) == [4])
+        #expect(!TaskFilter.view("v_gone").matches(tasks[0], status: .todo, needsYou: false, today: today, views: views, now: now))
+    }
+
+    @Test func aRememberedChipFallsBackWhenTheListChanges() throws {
+        let views = try syncedViews()
+        #expect(TaskFilter(storageKey: TaskFilter.view("v_high").storageKey) == .view("v_high"))
+        #expect(TaskFilter(storageKey: "view:") == .all)
+        #expect(TaskFilter.view("v_high").resolve(views: views) == .view("v_high"))
+        #expect(TaskFilter.view("v_gone").resolve(views: views) == .all, "a view deleted on the Mac")
+        #expect(TaskFilter.view("v_high").resolve(views: nil) == .all, "no synced list: only the fixed chips")
+        #expect(TaskFilter.pressing.resolve(views: views) == .view("v_pressing"))
+        #expect(TaskFilter.pressing.resolve(views: Array(views.dropFirst())) == .all)
+        #expect(TaskFilter.pressing.resolve(views: nil) == .pressing)
+        for f in [TaskFilter.needsYou, .upNext, .backlog, .noProject] {
+            #expect(f.resolve(views: views) == .all)
+            #expect(f.resolve(views: nil) == f)
+        }
+        #expect(TaskFilter.project("p1").resolve(views: views) == .project("p1"))
+        #expect(TaskFilter.all.resolve(views: []) == .all)
+    }
+
+    @Test func aViewAskingForDoneOrAgentsTasksShowsThemWhateverTheSwitches() throws {
+        let views = try syncedViews()
+        let off = TaskShow(closed: false, subtaskRows: true, agentAdded: false)
+        #expect(off.applying(nil) == off)
+        #expect(off.applying(views[1]) == off)
+        #expect(off.applying(views[2]) == TaskShow(closed: true, subtaskRows: true, agentAdded: false))
+        #expect(off.applying(views[3]) == TaskShow(closed: false, subtaskRows: true, agentAdded: true))
+        #expect(TaskShow(closed: true).applying(views[1]).closed, "a switch already on stays on")
+        #expect(views[1].sort == .due && views[1].group == .status)
+    }
+
+    @Test func userPrefsReadTheSyncedViewsLeniently() throws {
+        let row = """
+        {"accent":"blue","taskViews":[{"id":"v_a","name":"A","filter":{"all":[]}},{"name":"no id"}],"revs":{"accent":2,"taskViews":3}}
+        """
+        let prefs = try JSONDecoder().decode(UserPrefsSnapshot.self, from: Data(row.utf8))
+        #expect(prefs.taskViews?.map(\.id) == ["v_a"])
+        #expect(prefs.accent == "blue")
+        #expect(prefs.rev(for: "taskViews") == 3)
+        let none = try JSONDecoder().decode(UserPrefsSnapshot.self, from: Data(#"{"revs":{}}"#.utf8))
+        #expect(none.taskViews == nil)
+        let empty = try JSONDecoder().decode(UserPrefsSnapshot.self, from: Data(#"{"taskViews":[],"revs":{}}"#.utf8))
+        #expect(empty.taskViews == [])
+        #expect(try JSONDecoder().decode(UserPrefsSnapshot.self, from: JSONEncoder().encode(prefs)) == prefs)
+    }
+
     @Test func searchFindsEveryWordAnywhere() {
         var t = task(1)
         t.title = "Compare SQLite and plain files"
@@ -131,11 +227,12 @@ struct TaskPageTests {
     // MARK: Board
 
     @Test func boardColumnsGoInTheMacsOrderAndSkipEmptyOnes() {
-        let tasks = [task(1, state: .waiting), task(2, list: "Backlog"), task(3, state: .doing), task(4), task(5, state: .done)]
-        #expect(TaskFilters.listBoardColumns(lines(tasks)).map(\.title) == ["Backlog", "To do", "In progress", "Waiting"])
+        let tasks = [task(1, state: .waiting), task(2, list: "Backlog"), task(3, state: .doing), task(4), task(5, state: .done),
+                     task(6, type: .question, list: "Up next")]
+        #expect(TaskFilters.listBoardColumns(lines(tasks)).map(\.status) == [.backlog, .todo, .upNext, .doing, .waiting])
         let all = pairs(tasks)
         let withClosed = TaskView.lines(all, all: all, show: TaskShow(closed: true), sort: .added)
-        #expect(TaskFilters.listBoardColumns(withClosed).map(\.title).last == "Done")
+        #expect(TaskFilters.listBoardColumns(withClosed).last?.status == .done)
     }
 
     // MARK: Month
@@ -205,15 +302,43 @@ struct TaskPageTests {
     @Test func editsApplyAtOnceAndClosingStampsIt() {
         let t = task(1, priority: "low", due: "2026-12-20", list: "Backlog")
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let moved = t.applyingEdits(TaskStatusPick.upNext.edits + [.priority(nil), .due("2026-12-24"), .projects(["p2"]), .tags(["a"])], at: now)
+        let moved = t.applyingEdits(TaskStatus.upNext.listEdits(for: t) + [.priority(nil), .due("2026-12-24"), .projects(["p2"]), .tags(["a"])], at: now)
         #expect(moved.list == "Up next" && moved.state == .todo && moved.priority == nil && moved.due == "2026-12-24")
         #expect(moved.projectIds == ["p2"] && moved.projectId == "p1" && moved.tags == ["a"])
-        #expect(TaskStatusPick.upNext.isCurrent(for: moved) && !TaskStatusPick.todo.isCurrent(for: moved))
+        #expect(TaskStatus.upNext.isCurrent(for: moved) && !TaskStatus.todo.isCurrent(for: moved))
         let done = t.applyingEdits(TaskEdits.listTickEdits(t), at: now)
         #expect(done.state == .done && done.closedAt != nil)
         let reopened = done.applyingEdits(TaskEdits.listTickEdits(done), at: now)
         #expect(reopened.state == .todo && reopened.closedAt == nil)
         #expect(TaskEdits.listTickEdits(t).allSatisfy(\.isTick) && !TaskEdit.state(.doing).isTick)
+    }
+
+    @Test func pickingAStatusWritesItsStateAndItsList() {
+        let backlog = task(1, list: " backlog ")
+        let ideas = task(2, state: .doing, list: "Ideas")
+        #expect(TaskStatus.backlog.listEdits(for: ideas) == [.state(.todo), .list("Backlog")])
+        #expect(TaskStatus.upNext.listEdits(for: backlog) == [.state(.todo), .list("Up next")])
+        for (status, state) in [(TaskStatus.todo, PhoneTask.State.todo), (.doing, .doing), (.waiting, .waiting)] {
+            #expect(status.listEdits(for: backlog) == [.state(state), .list(nil)], "off the Backlog")
+            #expect(status.listEdits(for: ideas) == [.state(state)], "a list of the user's own stays")
+        }
+        for (status, state) in [(TaskStatus.done, PhoneTask.State.done), (.dropped, .dropped)] {
+            #expect(status.listEdits(for: backlog) == [.state(state)])
+        }
+        // Each lands on the status picked.
+        for status in TaskStatus.allCases {
+            #expect(status.isCurrent(for: backlog.applyingEdits(status.listEdits(for: backlog))))
+        }
+    }
+
+    @Test func aNewTasksListIsItsStatusWhenItIsOne() {
+        var picks = TaskPicks()
+        #expect(picks.status == nil && picks.ownList == nil)
+        picks.list = .chosen("Up next")
+        #expect(picks.status == .upNext && picks.ownList == nil)
+        picks.list = .chosen("Ideas")
+        #expect(picks.status == .todo && picks.ownList == "Ideas")
+        #expect(TaskCapture.lists.allSatisfy { TaskStatus(list: $0) == nil })
     }
 
     @Test func thePatchHasEachFieldOnceWithNullForCleared() {
@@ -269,5 +394,16 @@ struct TaskPageTests {
         let counts = TaskFilters.countOpenTasks(pairs(tasks), filters: [.pressing], today: TaskDay(date: now))
         #expect(badge.count == counts[.pressing])
         #expect(badge.tone == "red")
+    }
+
+    /// docs/protocol/task-workspace.md, "The Tasks badge": the views' pills (API 164).
+    @Test func theViewsBadgesDecodeAndStackRedAmberBlue() throws {
+        let json = #"[{"runnerId":"m","name":"Mac","lastSeenAt":"2026-12-21T00:00:00.000Z","taskWorkspace":true,"taskBadge":{"count":3,"tone":"red"},"taskBadges":[{"color":"blue","count":5,"view":"Needs you","new":1},{"color":"green","count":1,"view":"G"},{"color":"red","count":2,"view":"Overdue"},{"color":"amber","count":0,"view":"None"}]},{"runnerId":"o","name":"Old","lastSeenAt":"2026-12-21T00:00:00.000Z","taskBadge":{"count":1,"tone":"amber"}}]"#
+        let runners = try JSONDecoder().decode([PhoneRunner].self, from: Data(json.utf8))
+        let pills = PhoneTaskBadgeCount.pills(try #require(runners[0].taskBadges))
+        #expect(pills.map(\.color) == ["red", "blue"])
+        #expect(PhoneTaskBadgeCount.spoken(pills) == "2 in Overdue, 5 in Needs you")
+        #expect(runners[1].taskBadges == nil)
+        #expect(PhoneTaskBadgeCount.pills([]).isEmpty)
     }
 }

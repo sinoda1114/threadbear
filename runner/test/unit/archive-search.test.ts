@@ -63,7 +63,7 @@ function setup(values: string[] = []) {
     dbFile: path.join(home, 'archive-search', 'index.db'),
     threadsDir,
     scrub: (t) => redactSecrets(known.mask(t)).text,
-    mask: (t, b, a) => known.maskBetween(t, b, a),
+    maskSpans: (t, b, a) => known.maskSpans(t, b, a),
   });
   return { home, threadsDir, index, known };
 }
@@ -1043,6 +1043,16 @@ test("the index never makes the shared scrubber look again and again at an archi
   } finally {
     await s.close();
   }
+});
+
+test('a private folder named through a link covers the folder it leads to', () => {
+  const dir = fs.realpathSync.native(tmpDir());
+  fs.mkdirSync(path.join(dir, 'real'));
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'), 'junction');
+  const privacy = new FolderPrivacy({ folders: () => [path.join(dir, 'link')], mainCheckout: (d) => d });
+  assert.equal(privacy.thread({ cwd: path.join(dir, 'real') }), true);
+  assert.equal(privacy.thread({ cwd: path.join(dir, 'link', 'sub') }), true);
+  assert.equal(privacy.thread({ cwd: path.join(dir, 'other') }), false);
 });
 
 test('the private check keeps each folder’s answer, forgets them all when the private list changes, and reads a thread’s folders each time', () => {

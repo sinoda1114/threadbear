@@ -6,20 +6,27 @@ import Foundation
 /// it has none, and the phone reads the sentence itself (`NotePill`).
 public struct NoteCard: Codable, Sendable, Hashable {
     /// "hibernate", "wake", "archive", "inbox", "schedule", "login",
-    /// "folder", "outside", "saved" or "other"; one the phone doesn't know
-    /// draws as "other".
+    /// "folder", "outside", "saved", "model" or "other"; one the phone
+    /// doesn't know draws as "other". (A runner before API 165 sends a
+    /// model note as "other".)
     public var kind: String
     public var warning: Bool?
     public var headline: String
     public var detail: String?
     public var facts: [NoteFact]?
+    /// What the opened box says when it isn't the note's whole text: a
+    /// usage limit's switch sends only its sentence, as the pill and the
+    /// facts say the rest; "" is no sentence at all. Absent, the box says
+    /// the whole text (API 165).
+    public var full: String?
 
-    public init(kind: String, warning: Bool? = nil, headline: String, detail: String? = nil, facts: [NoteFact]? = nil) {
+    public init(kind: String, warning: Bool? = nil, headline: String, detail: String? = nil, facts: [NoteFact]? = nil, full: String? = nil) {
         self.kind = kind
         self.warning = warning
         self.headline = headline
         self.detail = detail
         self.facts = facts
+        self.full = full
     }
 }
 
@@ -42,7 +49,9 @@ public struct NoteFact: Codable, Sendable, Hashable {
 public struct NotePill: Sendable, Hashable {
     public enum Kind: String, Sendable, Hashable, CaseIterable {
         /// `message`: a schedule's message to the thread, not a change to it.
-        case hibernate, wake, later, archive, inbox, schedule, message, login, folder, outside, lifted, saved, other
+        /// `model`: the thread's model changed, or a usage limit moved it
+        /// to another (a cpu, as the Mac's `NoteKind::Model`).
+        case hibernate, wake, later, archive, inbox, schedule, message, login, folder, outside, lifted, saved, model, other
     }
 
     public var kind: Kind
@@ -51,13 +60,17 @@ public struct NotePill: Sendable, Hashable {
     public var headline: String
     /// The quieter words after them: "until 11:37 am".
     public var detail: String?
-    /// The whole sentence, for the box.
+    /// The whole sentence, for the box (or the card's `full`); empty, the
+    /// box has no sentence.
     public var full: String
     /// What the sentence names, label over value in the box.
     public var facts: [NoteFact]
     /// A schedule's message, as Markdown: the box draws it like a reply's
     /// words in place of `full`.
     public var message: String?
+    /// The thread a follow-up was started in: the pill opens it, in place
+    /// of a box (the Mac's note_pill `link`).
+    public var startedThreadId: String?
 
     public init(kind: Kind, warning: Bool = false, headline: String, detail: String? = nil, full: String, facts: [NoteFact] = []) {
         self.kind = kind
@@ -75,7 +88,14 @@ public struct NotePill: Sendable, Hashable {
 
     /// Whether opening it shows anything the pill doesn't.
     public var opens: Bool {
-        !facts.isEmpty || full != pillText
+        startedThreadId == nil && (!facts.isEmpty || (!full.isEmpty && full != pillText))
+    }
+
+    /// A usage limit moved the thread to another model or login ("Out of
+    /// Claude: now on Gemini Neon."), so its box offers Move to… (the
+    /// Mac's `is_out_of_note`).
+    public var isOutOf: Bool {
+        warning && (kind == .model || kind == .login) && headline.hasPrefix("Out of ")
     }
 
     /// The longest detail a pill shows before "…" (the Mac's DETAIL_CHARS).
@@ -91,11 +111,15 @@ public struct NotePill: Sendable, Hashable {
             // The runner sends a lifted hold as "outside" too; it gets an open lock.
             let known = Kind(rawValue: card.kind) ?? .other
             let lifted = known == .outside && card.headline.trimmingCharacters(in: .whitespaces) == "Hold lifted"
+            // The card's `full` when it sent one: just the sentence, the
+            // rest being the pill and the facts.
+            let box = card.full.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? full
             self.init(kind: lifted ? .lifted : known, warning: card.warning ?? false,
-                      headline: card.headline, detail: card.detail, full: full, facts: card.facts ?? [])
+                      headline: card.headline, detail: card.detail, full: box, facts: card.facts ?? [])
         } else {
             self = Self.fallback(full)
         }
+        startedThreadId = message.startedThreadId.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A sentence with no card: its first clause as the headline when

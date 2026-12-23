@@ -2,7 +2,7 @@
 // scripts/install-runner.sh); tests run it with THREADBEAR_HOME and
 // THREADBEAR_PORT pointing at temp places.
 // First, so every process the runner starts on Windows has no console window.
-import { localDay, taskBadge } from './task-badge.ts';
+import { localDay, taskBadge, taskBadges, threadLive } from './task-badge.ts';
 import { Exposure, exposure, setExposure } from './patch-exposure.ts';
 import './win32-hide.ts';
 // Before any patch can run: patch trust reads files through its own copy of
@@ -28,9 +28,8 @@ import { BuildCacheCleaner } from './build-cache-cleanup.ts';
 import { startArchivedWorktreeSweep, startBorrowSweep } from './runner/worktrees.ts';
 import { win32Helper } from './win32-helper.ts';
 import { RELEASE, markConfigStop, markGoodLater, onStopRequest, onSupervisorGone, ownCheckout, readRelease, readState, requestHandover, supervised, takeRollbackNotice, tellLaunchListening } from './release.ts';
-import { PatchTrust } from './patch-trust.ts';
 import type { RunnerUpdates } from './runner.ts';
-import { dropScheduled, outsideElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
+import { dropScheduled, outsideElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, takeOver, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
 import { RunnerUpdater, releaseTreeAt, releaseTreeAtAsync } from './update.ts';
 import { forgetProven, noteProven, readProven } from './proven-runners.ts';
 import { RELEASE_NOTES_SYSTEM, SETTLE_MS, Upstream } from './upstream.ts';
@@ -52,22 +51,25 @@ import { experimentOn } from './experiments.ts';
 import { AgentArchive, ARCHIVE_EXPERIMENT, ARCHIVE_MCP_NAME, archiveMcpServer, archiveMethods } from './agent-archive.ts';
 import { ARCHIVE_SEARCH_EXPERIMENT, ArchiveSearch, FolderPrivacy, keptThreadIds, lockHolderAlive, type IndexedThread } from './archive-search.ts';
 import { askMethods, ThreadAsk } from './thread-ask.ts';
+import { PluginEngine } from './plugin-engine.ts';
+import { PluginPanels } from './plugin-panels.ts';
+import { prDraftMethods, saidIn } from './pr-draft.ts';
 import { AgentPluginsStore, agentPluginMethods, wrapStdioWithCwd, type RunnerMcpServer } from './agent-plugins.ts';
 import { MemorySync } from './memory-sync.ts';
 import { listMemoryAccess, setMemoryAccess, type MemoryAccessDeps } from './memory-access.ts';
-import { MemoryVault, mainCheckoutPath, memoryToolControl, memoryVaultMethods, runnerVaultHooks, VAULT_EXPERIMENT } from './memory-vault.ts';
+import { MemoryVault, mainCheckoutPath, memoryToolControl, memoryVaultMethods, runnerVaultHooks } from './memory-vault.ts';
 import { RULES_PATH, rulesForThread, VaultRules, writesGlobalRules } from './vault-rules.ts';
 import { ruleProposalHost } from './rule-cards.ts';
 import { Reinstaller } from './reinstall.ts';
 import { MacScreen } from './mac-screen.ts';
 import { Projects, drainProjectMethods, projectMethods } from './projects.ts';
-import { ProjectTaskStore, drainTaskMethods, taskMethods, type TasksSource } from './project-tasks-store.ts';
+import { ProjectTaskStore, answerParseView, drainTaskMethods, taskMethods, type ReadView, type TasksSource } from './project-tasks-store.ts';
 import { fillTask, tagExamples } from './task-autofill.ts';
-import { listViewLists, parseView } from './task-views.ts';
+import { parseView, viewContext } from './task-views.ts';
+import { Quilt, quiltMethods } from './quilt.ts';
 import { LivePagesStore, livePageMethods, wireLivePages, type HostedPage } from './live-pages-store.ts';
 import { artifactPath } from './artifact-paths.ts';
 import { Librarian, librarianMethods } from './librarian.ts';
-import { connectorAnswer } from './shared-panel.ts';
 import { SharedConnectors } from './shared-connectors.ts';
 import { ConnectorsMonitor, claudeSessionGateway, connectorsMethods, serviceState } from './connectors.ts';
 import { DEFAULT_RECIPES_FOLDER, Recipes, recipeMethods } from './recipes.ts';
@@ -99,6 +101,8 @@ import { TokenTally } from './token-tally.ts';
 import { usageStatsMethods } from './usage-stats.ts';
 import { Relay } from './relay.ts';
 import { applyShared, LoginSharer, mergedList, openShared, type SharedLogin } from './login-share.ts';
+import { CloudRunner, setSealKey } from './cloud-runner.ts';
+import { FlyConnect } from './fly-connect.ts';
 import { VirtualRunners } from './virtual-runners.ts';
 import { RpcServer } from './rpc.ts';
 import { AppSeen } from './app-seen.ts';
@@ -419,6 +423,11 @@ async function main(): Promise<void> {
   let crossHooks: CrossRunnerHooks | undefined;
   let routerCache: ThreadRouter | undefined;
   let updaterReady = false;
+  // Set once it's made, further down. Declared here as `adopt` below reads it
+  // from peers.startAdopting() on (a `let` read before its line throws).
+  let relayRef: Relay | undefined;
+  // Likewise, for when a draining runner goes (onLost).
+  let knownValues: Scrubber['known'] | undefined;
   // Set once this runner has handed over and is finishing its kept turns.
   let draining = false;
   const scheduleControl = () => scheduleRouter(scheduler, () => primaryLink);
@@ -430,6 +439,8 @@ async function main(): Promise<void> {
   // the Restarter, made below; nothing calls them before start().
   const acpPaths: Record<AcpProvider, string | undefined> = { cursor: cfg.cursorPath, opencode: cfg.opencodePath, grok: cfg.grokPath, antigravity: cfg.antigravityPath, devin: cfg.devinPath };
   const acpBinary = (p: AcpProvider) => () => ACP_AGENTS[p].findBinary({ explicit: acpPaths[p], home: os.homedir(), pathEnv: process.env.PATH ?? '' });
+  // The Fly machine this is, for a personal cloud runner (docs/cloud-runner.md).
+  const cloudMachineId = !box && cfg.sync.runnerId !== undefined && process.env.RUNNER_ID === cfg.sync.runnerId ? process.env.FLY_MACHINE_ID : undefined;
   const updates = new CliUpdates({
     cfg,
     log,
@@ -454,7 +465,8 @@ async function main(): Promise<void> {
         }
       },
     },
-    codex: { resolve: (start) => resolveCodexBinary(start), checkSurface, testedVersion },
+    // `enrolled` is fly-runner.sh's: another runner someone keeps on Fly hasn't one.
+    codex: { resolve: (start) => resolveCodexBinary(start), checkSurface, testedVersion, rememberChecks: !!cloudMachineId && fs.existsSync(path.join(cfg.home, 'secrets', 'enrolled')) },
     notice: (level, message) => runner.notice(level, message),
     acp: { providers: ACP_PROVIDERS, binary: (p) => acpBinary(p as AcpProvider)(), updateArgs: (p) => ACP_AGENTS[p as AcpProvider].updateArgs },
   });
@@ -525,10 +537,21 @@ async function main(): Promise<void> {
     claudeMainDir: cfg.claudeMainDir,
     codexMainDir: cfg.codexMainDir,
     publish: (payload) => runner.publish({ method: 'plugins.updated', params: payload }),
+    uiOn: () => !box && experimentOn(cfg.home, 'plugins'),
+    threadFolders: () => [...(runner?.threads.values() ?? [])].filter((st) => !st.rt.deleted && !st.rec.archivedAt).map((st) => st.rec.cwd),
+    uiChanged: () => runner?.rereadAllPatches(),
   });
   agentPlugins.syncSkills();
+  // A plugin that only has buttons isn't otherwise looked at while its
+  // threads are idle, so a newer version of it wouldn't go in.
+  setInterval(() => {
+    try {
+      agentPlugins.activeUi();
+    } catch (e) {
+      log.warn('could not look at the plugins', { error: String(e) });
+    }
+  }, 15_000).unref();
   const shared = new SharedConnectors({
-    active: (id) => !!runner?.threads.get(id)?.rt.turn,
     home: cfg.home,
     canUse: (id) => {
       const st = runner?.threads.get(id);
@@ -541,24 +564,6 @@ async function main(): Promise<void> {
         const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
         execFile(command, args, { timeout: 15_000 }, (err) => (err ? reject(new Error('Could not open the browser.')) : resolve()));
       });
-    },
-    ask: async (id, record, signal) => {
-      const st = runner.threads.get(id);
-      if (!st?.rt.turn) return 'expired';
-      const answer = await runner.requestApproval(st, st.rt.generation, {
-        name: 'mcp__threadbear_shared__' + record.tool,
-        title: record.tool.endsWith('send_message') ? 'Send this message once?' : 'Allow ' + record.tool + ' once?',
-        input: JSON.parse(record.argsJson),
-        signal,
-        canAlwaysAllow: false,
-        noReview: true,
-        reason: 'Shared connection · ' + record.upstream + ' · ' + record.upstreamTool,
-      });
-      if (answer.noApp && st.rt.turn && !signal.aborted) {
-        const page = shared.approvalPage(record.id);
-        if (page) runner.emit(st, { type: 'system.note', text: 'Review ' + record.tool + ' on the connector host at ' + page }, st.rt.turn.turnId);
-      }
-      return connectorAnswer(answer);
     },
     startSetup: (p) => runner.create({ text: p.text, title: p.title, worktree: false, startedBy: { kind: 'runner', label: 'Connectors', why: p.title } }).thread,
     askedDirs: () => runner.secrets.dirs(),
@@ -583,7 +588,7 @@ async function main(): Promise<void> {
     registry,
     log,
     mcpServersFor: (threadId) => ({
-      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, vaultTools, () => taskControl, experimentOn(cfg.home, 'multiReview'), archiveTools, runner.councilToolFor(threadId)),
+      [SERVER_NAME]: threadbearMcpServer(router(), threadId, scheduleControl(), projectControl(), appRestarts, () => cfg.bulletReplies, () => cfg.oneReply, () => cfg.connectorsUrl, gatewayHealth, remoteControl, vaultTools, () => taskControl, archiveTools, runner.councilToolFor(threadId), !box && experimentOn(cfg.home, 'plugins')),
       ...Object.fromEntries(
         Object.entries(sessionMcpServers({threadId,provider:'claude'})).map(([name, server]) => [
           name,
@@ -599,13 +604,13 @@ async function main(): Promise<void> {
     alwaysAsk: ALWAYS_ASK_TOOLS,
     neverAsk: NEVER_ASK_TOOLS,
     claudeMainDir: cfg.claudeMainDir,
-    autoMemoryOff: () => experimentOn(cfg.home, VAULT_EXPERIMENT) && memoryVault.autoMemoryOff(),
+    autoMemoryOff: () => memoryVault.autoMemoryOff(),
   });
   // The threadbear tools for an agent that isn't given them in-process.
   // What Codex and ACP agents get beside the tools: the rich blocks and
   // live pages.
   const richGuidance = () => `${RICH_BLOCKS_LINE} ${LIVE_PAGES_LINE} ${WEB_PAGES_LINE}`;
-  const codexStyleTools = (threadId: string, unreadRefusal?: 'nextPrompt') => buildThreadbearTools(router(), threadId, Date.now, scheduleControl(), projectControl(), appRestarts, { provider: 'codex', ...(unreadRefusal ? { unreadRefusal } : {}), bulletReplies: () => cfg.bulletReplies, oneReply: () => cfg.oneReply, gateway: () => cfg.connectorsUrl, gatewayHealth, remote: remoteControl, memory: vaultTools, tasks: () => taskControl, multiReview: experimentOn(cfg.home, 'multiReview'), archive: archiveTools, council: runner.councilToolFor(threadId) });
+  const codexStyleTools = (threadId: string, unreadRefusal?: 'nextPrompt') => buildThreadbearTools(router(), threadId, Date.now, scheduleControl(), projectControl(), appRestarts, { provider: 'codex', ...(unreadRefusal ? { unreadRefusal } : {}), bulletReplies: () => cfg.bulletReplies, oneReply: () => cfg.oneReply, gateway: () => cfg.connectorsUrl, gatewayHealth, remote: remoteControl, memory: vaultTools, tasks: () => taskControl, archive: archiveTools, council: runner.councilToolFor(threadId) });
   // One app-server per live Codex thread, each starting what E says is
   // current, with the same threadbear tools as dynamic tools.
   const codex = new CodexAdapter({
@@ -678,6 +683,18 @@ async function main(): Promise<void> {
     source: () => tasksSource(),
     projectExists: (id) => Boolean(projects.find(id)),
   });
+  // A saved view's sentence, read by the model (task-views.ts): for the
+  // Mac's tasks.parseView and the website's parseView command alike. A
+  // project in a private folder, and its tasks' titles, stay out of it.
+  const readView: ReadView = (text, current) => {
+    const isPrivate = (projectId: string) => projects.find(projectId)?.folders.some((f) => models.isPrivateFolder(f)) === true;
+    return parseView({
+      generate: (p) => models.generate(p),
+      log,
+      now: () => realClock.now(),
+      context: () => viewContext(projects.list(), taskStore.list({ all: true }), isPrivate),
+    }, text, current);
+  };
   // The Live pages list (live-pages-store.ts): this Mac's record of the HTML
   // pages it has shown or opened, with their web copies once sync is made.
   let hostedPages: () => Promise<HostedPage[] | undefined> = () => Promise.resolve(undefined);
@@ -699,6 +716,16 @@ async function main(): Promise<void> {
   });
   // The done card's Tasks strip for the phone and the website (sync.ts
   // doneTasks; docs/protocol/task-workspace.md, "On the phone and the website").
+  // The saved views' badges for the phones and the website (task-badge.ts
+  // taskBadges): each open task's status from what its threads on this
+  // runner are doing, as the Mac's list shows it.
+  const countTaskBadges = (views: readonly unknown[] | undefined) => {
+    if (!views) return undefined;
+    const tasks = taskStore.list();
+    const ids = [...new Set(tasks.flatMap((t) => (t.state === 'done' || t.state === 'dropped' ? [] : t.threadIds)))];
+    const states = new Map(ids.length ? runner.list(['inbox', 'snoozed', 'archived'], ids).map((t) => [t.id, threadLive(t.waitState)]) : []);
+    return taskBadges(views, tasks, (id) => states.get(id), Date.now());
+  };
   const doneTaskCard = {
     shown: (threadId: string) => taskStore.doneTasks(threadId),
     threads: () => taskStore.doneTaskThreads(),
@@ -707,6 +734,11 @@ async function main(): Promise<void> {
       if (!taskStore.workspace()) throw new Error('Tasks is off on this Mac.');
       taskStore.setClosing(taskId, on, threadId);
     },
+    settle: (threadId: string, taskId: string) => {
+      if (!taskStore.workspace()) throw new Error('Tasks is off on this Mac.');
+      taskStore.settleClosing(taskId, threadId);
+    },
+    agentFinished: () => taskStore.agentFinished(),
   };
   // What the task tools drive: the new runner's tasks once this one hands over.
   // Words said aloud count only from a schedule runner.json lists now, on a
@@ -734,7 +766,7 @@ async function main(): Promise<void> {
   // The main Mac's full rules as synced to this runner (MemorySync.syncedGlobal), once memorySync is made.
   let syncedGlobal: () => string | undefined = () => undefined;
   const instructions = new InstructionsStore({ home: cfg.home, token, publish: (n) => runner.publish(n) });
-  // Unified git-backed Markdown Memory Vault (memory-vault.ts, memoryVault experiment),
+  // Unified git-backed Markdown Memory Vault (memory-vault.ts),
   // HMAC-keyed by the runner's startup token so direct filesystem edits cannot bypass gates.
   // A snapshot view a thread here names stays. Whether one none names is
   // unused only a runner holding every thread can say: not a draining one
@@ -758,7 +790,6 @@ async function main(): Promise<void> {
   memoryVault.mainRunner = () => vaultFollower !== undefined && !vaultFollower() && !draining;
   const memoryTools = memoryToolControl({
     vault: memoryVault,
-    on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
     home: os.homedir(),
     remoteRunner: () => {
       if (!vaultFollower) throw new Error('Threadbear is still starting up, so nothing was saved. Try again in a moment.');
@@ -769,8 +800,10 @@ async function main(): Promise<void> {
     // Its "Add this rule" card, on the turn's own card (rule-cards.ts).
     proposed: (threadId, note) => runner.noteRuleProposal(threadId, note),
   });
-  // remember and propose_rule, for sessions that start while the experiment is on.
-  const vaultTools = () => (experimentOn(cfg.home, VAULT_EXPERIMENT) ? memoryTools : undefined);
+  // remember and propose_rule, for every session but a box's: what one saved
+  // would wait in the box's own memory-offers/ and go with it, as a box runs
+  // no memory sync (and its key may not offer).
+  const vaultTools = () => (box ? undefined : memoryTools);
   // search_threads and read_thread's ranges, while archiveSearch is on (archive-search.ts).
   const archiveTools = () => (archiveSearch?.on() ? archiveSearch : undefined);
   // Not in box mode: its spawn gate (spawn-gate.ts) holds processes on the
@@ -791,40 +824,43 @@ async function main(): Promise<void> {
     followCheckout: readRelease()?.checkout,
     // The "Add this rule" card's Add and Skip: Librarian's own approve and
     // dismiss (memoryVaultMethods, made below), so it's the same path.
-    ruleProposals: ruleProposalHost({ on: () => experimentOn(cfg.home, VAULT_EXPERIMENT), vault: memoryVault, methods: () => methods }),
+    // Not in a box, which gets no memory tools, briefs or vault.
+    ...(box ? {} : { ruleProposals: ruleProposalHost({ vault: memoryVault, methods: () => methods }) }),
     // His own, then the habits of the recipes that are on (recipes.ts): both
     // are for every thread, and a change to either is news the same way.
     standingInstructions: () => [instructions.given().trim(), recipesHabits?.() ?? ''].filter(Boolean).join('\n\n'),
-    ...runnerVaultHooks(memoryVault, {
-      on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
-      home: os.homedir(),
-      prepare: () =>
-        memoryVault.importLegacyOnce({
+    ...(box
+      ? {}
+      : runnerVaultHooks(memoryVault, {
           home: os.homedir(),
-          claudeDirs: runner.safeAccounts().filter((a) => a.provider === 'claude').map((a) => a.configDir),
-          projects: projects.forVault(),
-        }),
-      // The global rules by exactly one route per provider, topics whole for Codex and the injected ones (vault-rules.ts).
-      rules: (rec) =>
-        rulesForThread({
-          vaultRules,
-          vault: memoryVault,
-          home: os.homedir(),
-          provider: rec.provider ?? 'claude',
-          configDir: runner.safeAccounts().find((a) => a.id === rec.accountId)?.configDir,
-          env: rec.provider === 'opencode' ? { ...process.env, ...opencodeEnv() } : process.env,
-          syncedFull: syncedGlobal(),
-        }),
-    }),
+          prepare: () =>
+            memoryVault.importLegacyOnce({
+              home: os.homedir(),
+              claudeDirs: runner.safeAccounts().filter((a) => a.provider === 'claude').map((a) => a.configDir),
+              projects: projects.forVault(),
+            }),
+          // The global rules by exactly one route per provider, topics whole for Codex and the injected ones (vault-rules.ts).
+          rules: (rec) =>
+            rulesForThread({
+              vaultRules,
+              vault: memoryVault,
+              home: os.homedir(),
+              provider: rec.provider ?? 'claude',
+              configDir: runner.safeAccounts().find((a) => a.id === rec.accountId)?.configDir,
+              env: rec.provider === 'opencode' ? { ...process.env, ...opencodeEnv() } : process.env,
+              syncedFull: syncedGlobal(),
+            }),
+        })),
     projects,
     taskNews: (threadId, text) => taskStore.workspace() ? taskStore.threadBrief(threadId, text) : undefined,
-    taskWaitWhy: (threadId) => taskStore.waitingWhy(threadId),
-    closeTasksWith: (threadId) => {
+    taskWaitWhy: (threadId) => taskControl.waitingWhy?.(threadId),
+    forgetTaskRowsWith: (threadId, gone) => {
       try {
-        return taskStore.closeWith(threadId).map((t) => `#${t.number} ${t.title}`);
+        // A kept thread's, once handing over: the notes are the new runner's.
+        if (draining) void taskControl.forgetClosingWith?.(threadId, gone);
+        else taskStore.forgetClosingWith(threadId, gone);
       } catch (e) {
-        log.warn("couldn't close the tasks waiting on an archived thread", { threadId, error: String(e) });
-        return [];
+        log.warn("couldn't put away an archived thread's task rows", { threadId, error: String(e) });
       }
     },
     crossThreadOn: () => !box,
@@ -848,9 +884,6 @@ async function main(): Promise<void> {
     clock: realClock,
     log,
     models,
-    // A box's clone is its own checkout too: its repo's worktree setup runs as a new thread's would.
-    // The slow looks at folders on worker threads, not the main one (trust-off-thread.ts).
-    patchTrust: new PatchTrust({ file: path.join(cfg.home, 'patch-trust.json'), always: [ownCheckout(), ...(box && !box.broken ? [box.checkout] : [])], offThread: trustWorker }),
     offThread: trustWorker,
     // Keeps any text end_turn's own sign-up or wait_for_app_restart gave.
     appRestartAsked: (threadId) => {
@@ -887,25 +920,32 @@ async function main(): Promise<void> {
       adopt: (threadId, o) => {
         // Only the primary takes threads in. A draining runner has closed
         // its peers, but one already on its way in mustn't land here.
-        if (draining) return undefined;
-        relayRef?.forget(threadId);
-        const t = handover.adopt(threadId, o);
-        // A review the old runner couldn't start (runner/lab-review.ts),
-        // after the resume, which it would otherwise turn away.
-        runner.startOwedReviews(threadId);
-        // It may have finished on the old runner while a thread waiting on
-        // it had already come across. After its own carry-ons, which are
-        // new work, so a finish they replace doesn't count.
-        runner.reconcileWaits();
-        // Told now if the app restarted while it was over there.
-        if (t) appRestarts.adopted(threadId);
-        return t;
+        if (draining) return false;
+        return takeOver(threadId, {
+          runner,
+          log,
+          before: ['forget it as another runner\'s', () => relayRef?.forget(threadId)],
+          adopt: () => handover.adopt(threadId, o),
+          after: [
+            // A review the old runner couldn't start (runner/lab-review.ts),
+            // after the resume, which it would otherwise turn away.
+            ['owed reviews', () => runner.startOwedReviews(threadId)],
+            // It may have finished on the old runner while a thread waiting on
+            // it had already come across. After its own carry-ons, which are
+            // new work, so a finish they replace doesn't count.
+            ['reconcile waits', () => runner.reconcileWaits()],
+            // Told now if the app restarted while it was over there.
+            ['app restarts', () => runner.has(threadId) && appRestarts.adopted(threadId)],
+          ],
+        });
       },
+      has: (threadId) => runner.has(threadId),
       // A thread here may be waiting on one deleted over there.
       waitedOnDeleted: (threadId) => runner.waitedOnDeleted(threadId),
       publish: (n) => runner.publish(n),
     },
     usage: (accountId, reading) => usage.record(accountId, reading),
+    onLost: () => knownValues?.answerSoon(),
     onChange: () => publishUpdates(),
     sweep: async (pid) => {
       const theirs = new ProcessRegistry(paths.run(cfg.home), log, drainChildrenName(pid));
@@ -936,6 +976,8 @@ async function main(): Promise<void> {
   // Threads handed over while it connected, now that start has run. As
   // before startup waited for them, this is before the restarter exists.
   peers.startAdopting();
+  // Not here, but not gone either: as one that can't be taken in.
+  peers.keepArriving(runner.unread);
   bootStep('threads');
   // Answers to ask_secret go after a day (docs/protocol/threads.md, "Secrets").
   if (!answersInUse) runner.secrets.keepInSecrets();
@@ -1019,12 +1061,17 @@ async function main(): Promise<void> {
   runner.recheckWaitStates();
   runner.scheduleChecks = () => scheduler.localChecks();
   runner.pluginFolders = () => agentPlugins.sourceDirs();
-  const ensureVaultImported = () =>
+  const pluginEngine = new PluginEngine({ log });
+  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, log, changed: (cwd) => runner.rereadPluginPanels(cwd) });
+  // Never in a box, which keeps no vault (vaultTools).
+  const ensureVaultImported = () => {
+    if (box) return;
     memoryVault.importLegacyOnce({
       home: os.homedir(),
       claudeDirs: runner.safeAccounts().filter((a) => a.provider === 'claude').map((a) => a.configDir),
       projects: projects.forVault(),
     });
+  };
   // The librarian needs both the loaded projects and the recovered threads.
   const librarian = new Librarian({
     host: runner,
@@ -1036,7 +1083,6 @@ async function main(): Promise<void> {
     home: cfg.home,
     crossThread: { on: () => !box },
     vault: {
-      on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
       read: (rel) => memoryVault.read(rel),
       listTopicFiles: (scope) => memoryVault.listTopicFiles(scope),
       listScopes: () => memoryVault.listScopes(),
@@ -1102,6 +1148,7 @@ async function main(): Promise<void> {
     runner.sharedPools = sharedPools;
   }
   const scrubber = new Scrubber({ secretsDir: paths.secrets(cfg.home), ...(answersInUse ? { answersDir: paths.answers(cfg.home) } : {}), log });
+  knownValues = scrubber.known;
   // A login's year-long token, whole and without its fixed prefix.
   onYearToken((t) => {
     scrubber.known.add(t);
@@ -1221,8 +1268,6 @@ async function main(): Promise<void> {
       throw e;
     }
   };
-  // Set once the relay is made, further down; sync's list goes through it.
-  let relayRef: Relay | undefined;
   // Other runners' threads that are moving, as this (the main Mac's) runner
   // knows: one it started between two other runners, or one coming here
   // (docs/protocol/moves.md, "Moving a thread to another runner"). The backend's
@@ -1266,14 +1311,13 @@ async function main(): Promise<void> {
     if (scheduler.forMove(id).some((sc) => sc.check)) leftBehind.push("its schedules' shell checks");
     return { ...info, leftBehind };
   };
-  // Shared memory (memory-sync.ts, the sharedMemory & memoryVault experiments):
-  // the main Mac's global CLAUDE.md, memory folders and Memory Vault, on every runner.
+  // Shared memory (memory-sync.ts): the main Mac's global CLAUDE.md and Memory
+  // Vault (and Claude's memory folders until the vault has taken them in), on
+  // each other runner it has switched on (memory-access.ts).
   const memorySync = new MemorySync({
     home: os.homedir(),
     dataDir: cfg.home,
-    on: () => experimentOn(cfg.home, 'sharedMemory'),
     vault: {
-      on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
       dir: memoryVault.dir,
       scan: () => {
         memoryVault.importLegacyOnce({
@@ -1288,10 +1332,10 @@ async function main(): Promise<void> {
         return files;
       },
       scanLocal: () => memoryVault.scanLocalForOffers(),
+      reconciled: () => memoryVault.reconciled(),
       isVerified: (p) => memoryVault.isVerified(p),
       apply: (p, text) => memoryVault.applySynced(p, text),
       removed: (p) => memoryVault.removedThroughVault(p),
-      hasViews: () => memoryVault.hasViews(),
       removeViews: () => memoryVault.removeViews(),
       dropHistory: () => memoryVault.dropHistory(),
     },
@@ -1305,17 +1349,23 @@ async function main(): Promise<void> {
   });
   syncedGlobal = () => memorySync.syncedGlobal();
   // Keep each project's vault mirror in step (including clears/archives) whenever projects.json changes.
-  runner.onNotification((n) => {
-    if (n.method !== 'projects.updated' || !experimentOn(cfg.home, VAULT_EXPERIMENT)) return;
-    // As Full threads are told it (projects.ts, Brief ceilings): every
-    // session of the vault's reads these.
-    for (const p of projects.forVault()) memoryVault.syncProject(p);
-  });
+  // Not in a box, which keeps no vault; a vault that can't be written is said once (setupFailed).
+  if (!box) {
+    runner.onNotification((n) => {
+      if (n.method !== 'projects.updated') return;
+      // As Full threads are told it (projects.ts, Brief ceilings): every
+      // session of the vault's reads these.
+      try {
+        for (const p of projects.forVault()) memoryVault.syncProject(p);
+      } catch (e) {
+        memoryVault.setupFailed(e);
+      }
+    });
+  }
   // Made once the fixers are (below); the first heartbeats can come before.
   // Off with followMain, like the rest of following main.
   let reportedFailure: () => UpdateFailure | undefined = () => (cfg.followMain ? reportedOnDisk(cfg.home) : undefined);
   let remoteFixer: RemoteUpdateFixer | undefined;
-  const cloudMachineId = !box && process.env.RUNNER_ID === syncRunnerId ? process.env.FLY_MACHINE_ID : undefined;
   const sync = new ConvexSync({
     cloudMachineId,
     config: { ...cfg.sync, runnerId: syncRunnerId, icon: runnerIcon },
@@ -1353,6 +1403,10 @@ async function main(): Promise<void> {
       peek: (id) => runner.peek(id),
       events: (id, o) => runner.events(id, o),
       cuts: (id) => runner.cuts(id),
+      threadIsPrivate: (id) => {
+        const st = runner.threads.get(id);
+        return Boolean(st && runner.isThreadPrivate(st.rec));
+      },
       ...(box
         ? {}
         : {
@@ -1396,6 +1450,8 @@ async function main(): Promise<void> {
       ...(box ? {} : { yearToken: (accountId: string, p: { code?: string; check?: boolean; cancel?: boolean }) => runner.yearToken(accountId, p) }),
       // The main Mac's Use a reset for a login here that it has no twin of.
       useReset: (accountId: string) => runner.useReset(accountId),
+      // The website's saved views read in words (API 159): tasks.parseView's own checks and model.
+      ...(box ? {} : { parseView: (p: Record<string, unknown>) => answerParseView(taskStore, readView, p) }),
       // The main Mac's Use this Mac's Claude logins (login-share.ts): its
       // logins sealed to this runner's secrets key, set up in accounts/.
       // A box's login is its cloud token, so not there.
@@ -1408,6 +1464,8 @@ async function main(): Promise<void> {
               return runner.createAfterModelProbe({ ...p, id: box.secrets.threadId, cwd: box.cwd, accountId: 'claude-main' });
             },
             save: saveBox,
+            // A box runs its one thread: no follow-up starts another there.
+            startFollowUp: undefined,
           }
         : {}),
     },
@@ -1425,7 +1483,7 @@ async function main(): Promise<void> {
             saving: () => saveHold?.saving ?? false,
           },
         }
-      : { sample: machineSampler(cfg.home), schedules: scheduler, pools: sharedPools, memory: memorySync, sharedUsage: usage, taskWorkspace: () => taskStore.workspace(), taskBadge: () => taskBadge(taskStore.list(), localDay(new Date())), doneTasks: doneTaskCard }),
+      : { sample: machineSampler(cfg.home), schedules: scheduler, pools: sharedPools, memory: memorySync, sharedUsage: usage, taskWorkspace: () => taskStore.workspace(), taskBadge: () => taskBadge(taskStore.list(), localDay(new Date())), taskBadges: (views) => countTaskBadges(views), doneTasks: doneTaskCard }),
     // The sidebar's list carries what the relay has changed that the
     // backend's rows don't show yet (relay.ts overlay); made below.
     publish: (n) => {
@@ -1446,6 +1504,7 @@ async function main(): Promise<void> {
     scrubber,
     elsewhere: (id) => peers.owns(id) || peers.isArriving(id),
     elsewhereIds: () => [...peers.summaries(['inbox', 'snoozed', 'archived']).map((t) => t.id), ...peers.arrivingIds()],
+    arrivingSoon: (id) => peers.arrivingSoon(id),
     elsewhereThread: (id) => peers.find(id),
     movedAway: (id) => (movesRef?.gone(id) ?? false) || movingPacked(runner.threads.get(id)?.rt.moving),
     version: RUNNER_VERSION,
@@ -1467,13 +1526,19 @@ async function main(): Promise<void> {
     const draining = peers.summaries(['inbox']).filter((t) => elsewhereInInbox({ ...t, unread: false }, now)).length;
     return draining + r.threads.filter((t) => online.has(t.runnerId) && elsewhereInInbox(t, now)).length;
   };
+  // The main Mac's own runner on the real data dir: the one that writes
+  // ~/.claude from the vault and brings Claude's memory folders into it. A dev
+  // or test runner on a data dir of its own, a copy of the real one, a box
+  // and a second runner leave both alone (vault-rules.ts writesGlobalRules).
+  const ownsRealClaude = () => writesGlobalRules({ dataDir: cfg.home, realDataDir: defaultHome(), box: Boolean(box), copyOfReal: Boolean(copyOfReal), secondRunner: sync.secondRunner() });
+  memoryVault.ownsClaudeMemory = ownsRealClaude;
   // The vault's RULES.md as ~/.claude/CLAUDE.md, on the main Mac's own runner
-  // only (vault-rules.ts, the memoryVault experiment).
+  // only (vault-rules.ts).
   vaultRules = new VaultRules({
     vault: memoryVault,
     dataDir: cfg.home,
     home: os.homedir(),
-    on: () => writesGlobalRules({ vaultOn: experimentOn(cfg.home, VAULT_EXPERIMENT), dataDir: cfg.home, realDataDir: defaultHome(), box: Boolean(box), copyOfReal: Boolean(copyOfReal), secondRunner: sync.secondRunner() }),
+    on: ownsRealClaude,
     sign: (text) => crypto.createHmac('sha256', token).update(`vault-rules\n${text}`, 'utf8').digest('hex'),
     log,
     onChange: () => runner.publish({ method: 'memoryVault.updated', params: {} }),
@@ -1496,6 +1561,21 @@ async function main(): Promise<void> {
   // Pages an agent shows (a reply's ![title](page.html), a pinned .html)
   // go on the Live pages list with their thread, opened or not.
   wireLivePages(runner, livePages, livePagesOn);
+  // The quilt's squares (quilt.ts, experiment quilt). Not in a box, which has no one at it.
+  const quilt = new Quilt({
+    file: path.join(cfg.home, 'quilt.json'),
+    clock: realClock,
+    log,
+    on: () => !box && experimentOn(cfg.home, 'quilt'),
+    threads: () => [...runner.threads.values()].map((t) => t.rec),
+    eventsFile: (id) => path.join(store.threadDir(id), 'events.ndjson'),
+    inboxCount: () => runner.inboxCount(),
+    idleMs: hidIdleMs,
+    publish: (n) => runner.publish(n),
+  });
+  runner.onNotification((n) => quilt.hear(n));
+  runner.onThreadActivity((a) => quilt.turnEnded(a));
+  quilt.start();
   // Counts only, and off unless runner.json asks (src/secret-check.ts).
   const secretCheck = new SecretCheck({ home: cfg.home, enabled: cfg.secretCheck === true, log });
   if (secretCheck.on) {
@@ -1574,6 +1654,11 @@ async function main(): Promise<void> {
       onMain: (commit) => commitOnMain(updateCheckout, commit),
       before: (a, b) => commitBefore(updateCheckout, a, b),
       ownAt: (commit) => updateFixer.openAt(commit),
+      asleep: (threadId) => {
+        const st = runner.threads.get(threadId);
+        return Boolean(st && !st.rec.archivedAt && st.rec.status === 'idle' && !st.rt.turn && !st.rec.queue.length && runner.agentTimeSnooze(st));
+      },
+      ownFailing: (threadId) => updateFixer.isOn(threadId) && !['idle', 'waiting'].includes(updater.status().state),
     });
     // Its own timer, not the app's list of other runners: that's watched
     // only while an app is connected.
@@ -1584,8 +1669,10 @@ async function main(): Promise<void> {
       const seen = await sync.readFailedRunners();
       if (seen && !draining) fixer.consider(seen.failed, seen.through);
     };
-    setTimeout(() => void lookAtFailures(), 30_000).unref();
-    setInterval(() => void lookAtFailures(), 2 * 60_000).unref();
+    // A look that throws is logged, not an unhandled rejection (a restart).
+    const look = () => void lookAtFailures().catch((e) => log.warn("could not look at the other runners' failed updates", { error: String(e) }));
+    setTimeout(look, 30_000).unref();
+    setInterval(look, 2 * 60_000).unref();
   }
   // Stale desktop, worktree, iPhone and local-check build caches cleared
   // before the disk fills (build-cache-cleanup.ts).
@@ -1692,16 +1779,13 @@ async function main(): Promise<void> {
     clock: realClock,
     log,
     host: {
-      matchWatchEmail: (email, text) => runner.matchWatchEmail(email, text),
       mailThreads: () => runner.mailThreads(),
-      wakeForMail: (id, text) => runner.wakeForMail(id, text),
-      holdMail: (id, text, line) => runner.holdMail(id, text, line),
+      wakeForMail: (id, text, source, reply, only) => runner.wakeForMail(id, text, source, reply, only),
+      holdMail: (id, text, line, answered) => runner.holdMail(id, text, line, answered),
       passMail: (id, text, opts) => runner.passMail(id, text, opts),
-      send: (threadId, text, why, o) => {
-        if (!openThread(threadId)) return false;
-        runner.send(threadId, text, [], { origin: 'runner', queue: true, wakeReason: why, ...(o?.outside ? { outside: 'email' } : {}) });
-        return true;
-      },
+      mailToSortAgain: () => runner.mailToSortAgain(),
+      settleMailAgain: (id, emailId, waits) => runner.settleMailAgain(id, emailId, waits),
+      send: (threadId, text, why, o) => runner.actOnMail(threadId, text, why, o?.outside),
       // A thread acting on an email runs on Auto, so Claude Code checks what it
       // does, as the email's words came from outside; the list's is held back
       // too (runner/outside.ts).
@@ -1711,8 +1795,14 @@ async function main(): Promise<void> {
     looks: () => !sync.secondRunner(),
     settings: () => mailWatchSettings(cfg.home),
     generate: (p) => models.generate(p),
+    canSort: () => models.unavailable() === undefined,
+    onWatching: (on) => runner.noteMailWatching(on),
     isPrivate: (cwd) => models.isPrivateFolder(cwd),
   });
+  runner.mailWatching = () => mailWatch.watching();
+  runner.ringMail = () => {
+    if (mailWatch.watching()) mailWatch.ring();
+  };
   // Agent Archive through Threadbear (agent-archive.ts, docs/agent-archive-plan.md).
   const agentArchive = new AgentArchive({
     home: cfg.home,
@@ -1741,6 +1831,7 @@ async function main(): Promise<void> {
     return drainFolders.list;
   };
   const privacy = new FolderPrivacy({ folders: privateFolderList, mainCheckout: mainCheckoutPath });
+  runner.threadPrivate = (rec) => privacy.thread(rec);
   const searchable = (rec: ThreadRecord): boolean => !privacy.thread(rec);
   const asIndexed = (rec: ThreadRecord): IndexedThread => ({ id: rec.id, title: rec.title, cwd: rec.cwd, lastActivityAt: rec.lastActivityAt, ...(rec.archivedAt ? { archived: true } : {}), projects: (rec.projects ?? []).map((p) => p.id), ...(rec.rewinds ? { rewinds: rec.rewinds } : {}), ...(rec.withheldSeqs ? { withheldSeqs: rec.withheldSeqs } : {}) });
   const indexedThread = (st: { rec: ThreadRecord; rt: { deleted?: boolean } } | undefined): IndexedThread | undefined => (st && !st.rt.deleted && !movesRef?.gone(st.rec.id) && searchable(st.rec) ? asIndexed(st.rec) : undefined);
@@ -1764,6 +1855,9 @@ async function main(): Promise<void> {
           threads: () => [...[...runner.threads.values()].flatMap((st) => indexedThread(st) ?? []), ...keptIds().flatMap((id) => keptThread(id) ?? [])],
           thread: (id) => indexedThread(runner.threads.get(id)) ?? keptThread(id),
           kept: keptIds,
+          stuck: () => peers.stuckIds(),
+          // Nothing is put into Convex while this runner hands over (archive-put.ts).
+          handingOver: () => (draining ? 'this runner is handing over to a newer one' : undefined),
           isPrivate: (id) => {
             const rec = runner.threads.get(id)?.rec ?? store.load(id);
             return rec ? !searchable(rec) : undefined;
@@ -1805,7 +1899,9 @@ async function main(): Promise<void> {
     setExperiment: (id, on) => settings.update({ experiments: { [id]: on } }),
     featureStatus: (id) => (id === 'mailWatch' ? mailWatchStatus(cfg.home) : { configured: false, on: false }),
     setFeature: (id, on, opts) => {
-      if (id === 'mailWatch') setMailWatchEnabled(cfg.home, on, opts);
+      if (id !== 'mailWatch') return;
+      setMailWatchEnabled(cfg.home, on, opts);
+      mailWatch.tellWatching();
     },
     schedules: { list: () => scheduler.list(), update: (p) => scheduler.update(p), delete: (id) => scheduler.delete(id) },
     threads: (since) => runner.recipeRunsSince(since),
@@ -1940,6 +2036,7 @@ async function main(): Promise<void> {
     if (u.commit) out.commit = u.commit.slice(0, 7);
     if (u.subject) out.subject = u.subject;
     if (u.reason) out.reason = u.reason;
+    if (u.hostWait) out.hostWait = u.hostWait;
     if (u.launcherChanged) out.launcherChanged = true;
     if (u.launcherReason) out.launcherReason = u.launcherReason;
     if (u.checkout) out.checkout = u.checkout;
@@ -2013,33 +2110,14 @@ async function main(): Promise<void> {
     ...restartMethods(restarter),
     ...scheduleMethods(scheduler),
     ...projectMethods(projects),
-    ...taskMethods(taskStore, {
-      // A saved view's sentence, read by the model (task-views.ts). A
-      // project in a private folder, and its tasks' titles, stay out of it.
-      parseView: (text) => {
-        const isPrivate = (projectId: string) => projects.find(projectId)?.folders.some((f) => models.isPrivateFolder(f)) === true;
-        return parseView({
-          generate: (p) => models.generate(p),
-          log,
-          context: () => {
-            const tasks = taskStore.list({ all: true });
-            return {
-              projects: projects.list().filter((p) => !isPrivate(p.id)).map((p) => ({ id: p.id, title: p.title })),
-              lists: listViewLists(tasks.map((t) => t.list)),
-              tags: [...new Set(tasks.flatMap((t) => t.tags ?? []))].slice(0, 60),
-              tagExamples: tagExamples(tasks, (t) => [t.projectId, ...(t.projectIds ?? [])].some(isPrivate)),
-            };
-          },
-        }, text);
-      },
-    }),
+    ...taskMethods(taskStore, { parseView: readView }),
     ...livePageMethods(livePages, livePagesOn),
+    ...quiltMethods(quilt),
     ...drainProjectMethods(projects),
     ...drainTaskMethods(taskStore),
     ...librarianMethods(librarian),
     ...memoryVaultMethods({
       vault: memoryVault,
-      on: () => experimentOn(cfg.home, VAULT_EXPERIMENT),
       ensureImported: ensureVaultImported,
       dreamStatus: () => librarian.dreamStatus(),
       dreamNow: () => librarian.dreamSweep({ force: true }),
@@ -2068,6 +2146,14 @@ async function main(): Promise<void> {
     }),
     ...archiveMethods(agentArchive),
     ...askMethods(threadAsk),
+    // Draft reply in the PR panel (pr-draft.ts).
+    ...prDraftMethods({
+      thread: (id) => {
+        const rec = runner.threads.get(id)?.rec;
+        return rec && { rec, said: () => saidIn(rec, runner.store.log(id)) };
+      },
+      models,
+    }),
   };
   const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
   const readArtifactFile = (filePath: string, expectedDigest?: string): { bytes: Buffer; digest: string } => {
@@ -2277,7 +2363,10 @@ async function main(): Promise<void> {
     const text = (p as { text?: unknown } | undefined)?.text;
     if (text !== undefined && text !== null && (typeof text !== 'number' || !Number.isSafeInteger(text) || text <= 0)) throw new RpcError(ErrorCode.badParams, 'text must be a whole number of bytes, or null for the default');
     try {
-      return { limits: await sync.archiveLimits(text as number | null | undefined) };
+      const limits = await sync.archiveLimits(text as number | null | undefined);
+      if (text !== undefined) archiveSearch?.limitSet();
+      const index = archiveSearch?.status()?.index;
+      return { limits, ...(index ? { index } : {}) };
     } catch (e) {
       throw new RpcError(ErrorCode.badParams, e instanceof Error ? e.message : String(e));
     }
@@ -2285,12 +2374,13 @@ async function main(): Promise<void> {
   // tb archive build (docs/protocol/connection.md, "archive.build"): a trial
   // build of the archive's index segments, its sizes and timings (API 154).
   methods['archive.build'] = async (p) => {
-    const { at, keep } = (p ?? {}) as { at?: unknown; keep?: unknown };
+    const { at, keep, upload } = (p ?? {}) as { at?: unknown; keep?: unknown; upload?: unknown };
     if (at !== undefined && (typeof at !== 'number' || !Number.isFinite(at))) throw new RpcError(ErrorCode.badParams, 'at must be a time in ms');
+    if (upload !== undefined && typeof upload !== 'boolean') throw new RpcError(ErrorCode.badParams, 'upload must be true or false');
     if (keep !== undefined && (typeof keep !== 'string' || !path.isAbsolute(keep))) throw new RpcError(ErrorCode.badParams, 'keep must be an absolute folder');
     if (!archiveSearch) throw new RpcError(ErrorCode.badParams, 'thread search is off on this runner');
     try {
-      return { build: await archiveSearch.build({ ...(at !== undefined ? { at } : {}), ...(keep !== undefined ? { keep } : {}) }) };
+      return { build: await archiveSearch.build({ ...(at !== undefined ? { at } : {}), ...(keep !== undefined ? { keep } : {}), ...(upload ? { upload: true } : {}) }) };
     } catch (e) {
       throw new RpcError(ErrorCode.badParams, e instanceof Error ? e.message : String(e));
     }
@@ -2448,12 +2538,10 @@ async function main(): Promise<void> {
     }
   };
   // Which computers get this Mac's memory (memory-access.ts): each other
-  // runner's switch in Settings > Runners, the main Mac's key only. With
-  // either memory experiment on here; without, the app shows no switch.
+  // runner's switch in Settings > Runners, the main Mac's key only.
   const memoryAccessDeps: MemoryAccessDeps = {
     apiVersion: () => sync.relaySource()?.apiVersion,
     ownerKey: () => sync.ownerKey(),
-    sharing: () => experimentOn(cfg.home, 'sharedMemory') || experimentOn(cfg.home, VAULT_EXPERIMENT),
     selfId: () => syncRunnerId,
     call: (kind, fn, args) => sync.ownerCall(kind, fn, args),
   };
@@ -2479,6 +2567,7 @@ async function main(): Promise<void> {
       const id = logins.length ? runner.pickAccount(logins, undefined) : undefined;
       return logins.find((a) => a.id === id);
     },
+    keptPool: (cwd) => runner.keptPoolFor(cwd)?.pool,
     claudePath: () => cfg.claudePath,
     made: (row) => relay.noteMade({ ...row, provider: 'claude', status: 'starting', needsYou: false, unread: false, lastActivityAt: row.createdAt }),
     log,
@@ -2488,6 +2577,21 @@ async function main(): Promise<void> {
   methods['cloudTokens.set'] = (p) => virtualRunners.set(String(p.login ?? ''), String(p.token ?? ''));
   methods['cloudTokens.useMac'] = (p) => virtualRunners.useMac(String(p.login ?? ''));
   methods['cloudTokens.list'] = () => virtualRunners.list();
+  // The owner's cloud runner on Fly (cloud-runner.ts, docs/cloud-runner.md).
+  const cloudRunner = new CloudRunner({
+    on: () => experimentOn(cfg.home, 'cloudRunner') && sync.cloudHostReady(),
+    call: (kind, fn, args) => sync.ownerCall(kind, fn, args),
+    fly: new FlyConnect(),
+    runnerId: syncRunnerId,
+    url: cfg.sync.url ?? '',
+    commit: () => readRelease()?.commit,
+    setSealKey: () => setSealKey(cfg.home, cfg.sync.url ?? ''),
+  });
+  methods['cloudRunner.state'] = () => cloudRunner.state();
+  methods['cloudRunner.connect'] = () => cloudRunner.connect();
+  methods['cloudRunner.cancel'] = () => cloudRunner.cancel();
+  methods['cloudRunner.create'] = (p) => cloudRunner.create(String(p.orgId ?? ''));
+  methods['cloudRunner.remove'] = (p) => cloudRunner.remove(String(p.runnerId ?? ''), p.gone === true);
   // Starting threads on other runners, and a runner key's requests for
   // that (docs/protocol/runners.md, "Asking another runner").
   // A request's mode as the card showed it: none is the default (full
@@ -3055,6 +3159,7 @@ async function main(): Promise<void> {
     // launch.mjs gives a runner 20 s after its own SIGTERM (STOP_GRACE_MS);
     // a restart of its own has no deadline.
     const checksDone = scheduler.settled(/^SIG|supervisor/.test(signal) || leavingAfterError ? 15_000 : undefined);
+    pluginEngine.stop();
     librarian.stop();
     memorySync.stop();
     vaultRules?.stop();
@@ -3076,6 +3181,7 @@ async function main(): Promise<void> {
     clearInterval(movesTimer);
     moves.close();
     signIn.stop();
+    const flyEnded = cloudRunner.stop();
     tally.stop();
     webRuntimeUpdates.stop();
     updates.stop();
@@ -3085,6 +3191,7 @@ async function main(): Promise<void> {
     secretCheck.stop();
     // A superseded box's key is refused: there's no one to say bye to.
     await (stoppedSync ?? sync.stop({ bye: signal !== 'restart' && signal !== 'superseded' && !draining }));
+    await flyEnded;
     const stillSave = () => save && !runner.drainLost();
     try {
       await runner.shutdown({ save: stillSave() });
@@ -3169,8 +3276,9 @@ async function main(): Promise<void> {
       connectors.stop();
       await shared.handover().catch(() => log.warn('Shared connectors did not shut down cleanly'));
       projects.freeze();
-      taskStore.freeze();
+      await taskStore.freeze();
       livePages.stop();
+      quilt.stop();
       webRuntimeUpdates.stop();
       updates.stop();
       extraUpdates.stop();

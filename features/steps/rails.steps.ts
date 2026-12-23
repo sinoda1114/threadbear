@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { okValue } from '../support/driver.ts';
 import type { ThreadbearWorld } from '../support/world.ts';
 
-const shortcut: Record<string, string> = { Threads: '⌘1', Scheduled: '⌘2', Projects: '⌘3', Librarian: '⌘4', Recipes: '⌘5', 'Live pages': '⌘6' };
+const shortcut: Record<string, string> = { Threads: '⌘1', Scheduled: '⌘2', Projects: '⌘3', Librarian: '⌘4', Recipes: '⌘5', 'Live pages': '⌘6', Plugins: '⌘7' };
 
 When('I click {string} in the activity bar', async function (this: ThreadbearWorld, title: string) {
   // Scheduled, Projects and Librarian are only there once the runner has
@@ -55,10 +55,6 @@ When('I right-click {string} in the activity bar', async function (this: Threadb
   await this.app.do({ cmd: 'click-at', x, y, right: true });
 });
 
-// The count's colour: grey, amber or red (Tasks' badge, task_badge.rs).
-Then("the activity bar's {string} button's count is {word}", async function (this: ThreadbearWorld, title: string, tone: string) {
-  await this.until(`${title}'s count ${tone}`, (d) => (d.rails?.activity.find((b) => b.title === title) as { tone?: string } | undefined)?.tone === tone);
-});
 
 Then("the activity bar's {string} button has the accent dot", async function (this: ThreadbearWorld, title: string) {
   await this.until(`the accent dot on ${title}`, (d) => d.rails?.activity.find((b) => b.title === title)?.dot === true);

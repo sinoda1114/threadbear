@@ -7,8 +7,9 @@ import type { Duplex } from 'node:stream';
 import { awakeTimeout, type AwakeTimer } from './awake-timer.ts';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Runner, Notification, CliControl } from './runner.ts';
+import { paths } from './config.ts';
 import type { Logger } from './log.ts';
-import { AGENT_MESSAGE_PREFIX, ARCHIVE_VERDICTS, UNARCHIVE_VERDICTS, CLI_POLICIES, EFFORT_LEVELS, ErrorCode, PROVIDERS, RpcError, isEffortLevel, isPermissionMode, isProvider } from './protocol.ts';
+import { AGENT_MESSAGE_PREFIX, ARCHIVE_VERDICTS, UNARCHIVE_VERDICTS, CARRY_ON_MOVING, CLI_POLICIES, EFFORT_LEVELS, ErrorCode, PROVIDERS, RpcError, isEffortLevel, isPermissionMode, isProvider } from './protocol.ts';
 import { askRuleOf, type AskViews } from './rule-cards.ts';
 import type { Account, ArchiveVerdict, UnarchiveVerdict, ApprovalDecision, AskAnswer, CliPolicy, EffortLevel, ImageRef, PermissionMode, Provider, ShareAccess, ThreadStartedBy, ThreadSummary } from './protocol.ts';
 import { MAX_BYLINE } from './needs.ts';
@@ -118,12 +119,13 @@ export const THREAD_METHODS = new Set([
   'threads.commands',
   'threads.contextUsage',
   'threads.explain',
-  'threads.editWatch',
   'threads.hibernateWhen',
+  'threads.keepWaiting',
   'threads.removeHighlight',
   'threads.panelShown',
   'threads.showPanel',
   'threads.tickAsk',
+  'threads.carryOn',
   'threads.share',
   'approvals.respond',
   'plans.approve',
@@ -152,6 +154,8 @@ export type RemoteThreads = {
   call(threadId: string, method: string, params: Record<string, unknown>): Promise<unknown>;
   summaries(include: Bucket[]): ThreadSummary[];
   search(query: string, limit: number): Promise<ThreadSummary[]>;
+  /** Why a thread between the two runners can't be reached now (handover.ts). */
+  notHereYet?(threadId: string): RpcError | undefined;
 };
 
 // relay.ts's Relay, as the server uses it.
@@ -660,6 +664,10 @@ export class RpcServer {
     };
     try {
       params = this.gated(conn, msg.method, (msg.params ?? {}) as Record<string, unknown>);
+      // Use the caller we identified, including when forwarding to a draining runner.
+      if (msg.method === 'threads.update' && conn.caller !== undefined && (params.accountId !== undefined || params.model !== undefined || params.poolId !== undefined)) {
+        params = { ...params, byAgent: true, agentThreadId: conn.caller };
+      }
       result = this.dispatch(conn, msg.method, params);
       if (result instanceof Promise) result = result.finally(releaseHeld);
       else releaseHeld();
@@ -831,7 +839,12 @@ export class RpcServer {
         const { sender } = optSender(p);
         if (sender) r.checkSender(sender);
       }
+      // A draining runner makes no threads: a follow-up started from one of
+      // its threads waits for the thread to move (round-two review).
+      if (method === 'threads.carryOn' && this.opts.remote?.owns(tid)) throw new RpcError(ErrorCode.busy, CARRY_ON_MOVING);
       if (this.opts.remote?.owns(tid)) return this.forward(conn, method, p, tid);
+      const notYet = this.opts.remote?.notHereYet?.(tid);
+      if (notYet) throw notYet;
       if (this.opts.onlyOwn) throw new RpcError(ErrorCode.moved, 'This runner has handed that thread over to the new one.');
       if (this.opts.relay?.owns(tid)) {
         return this.opts.relay.call(tid, method, p).then((res) => {
@@ -1024,6 +1037,7 @@ export class RpcServer {
         // older one says an agent's move as `unconfine: false` (the sandbox
         // experiment's, taken out 16 Nov 2026), which still counts.
         if (p.byAgent === true || p.unconfine === false) upd.byAgent = true;
+        if (upd.byAgent && typeof p.agentThreadId === 'string') upd.agentThreadId = conn.caller ?? p.agentThreadId;
         if (p.provider !== undefined && p.poolId !== undefined) {
           if (!isProvider(p.provider)) throw bad(`provider must be one of ${PROVIDERS.join(', ')}`);
           upd.provider = p.provider as Provider;
@@ -1131,10 +1145,10 @@ export class RpcServer {
           accountId: p.accountId === undefined ? undefined : reqString(p, 'accountId'),
           permissionMode: optMode(p),
         });
-      case 'threads.editWatch':
-        return { thread: r.editWatch(reqString(p, 'threadId'), reqString(p, 'id'), reqString(p, 'action'), p.indices) };
       case 'threads.hibernateWhen':
         return r.hibernateWhen({ threadId: reqString(p, 'threadId'), said: reqString(p, 'said') });
+      case 'threads.keepWaiting':
+        return r.keepWaiting(reqString(p, 'threadId'), reqString(p, 'id'));
       case 'threads.removeHighlight':
         return r.removeHighlight(reqString(p, 'threadId'), reqString(p, 'highlightId'));
       case 'threads.panelShown':
@@ -1147,6 +1161,11 @@ export class RpcServer {
         if (p.newLink !== undefined && typeof p.newLink !== 'boolean') throw bad('newLink must be a boolean');
         return r.share(reqString(p, 'threadId'), { access: access as ShareAccess, ...(p.newLink ? { newLink: true } : {}) });
       }
+      // The Done card's "Start it in a new thread" (connection.md): a thread
+      // another runner has is passed on above; a draining runner's is refused
+      // there until it moves.
+      case 'threads.carryOn':
+        return r.startFollowUp({ threadId: reqString(p, 'threadId'), index: reqNumber(p, 'index'), text: reqString(p, 'text') });
       case 'threads.tickAsk':
         if (typeof p.ticked !== 'boolean') throw bad('ticked must be a boolean');
         return r.tickAsk(reqString(p, 'threadId'), reqNumber(p, 'asksSeq'), reqNumber(p, 'index'), p.ticked);
@@ -1287,7 +1306,7 @@ export class RpcServer {
         return ghCall(() => fetchPrFiles(reqPrRef(p)));
       case 'github.prStates': {
         if (!Array.isArray(p.urls) || p.urls.some((u) => typeof u !== 'string')) throw bad('urls must be an array of strings');
-        return ghCall(async () => ({ states: await prStates(p.urls as string[]) }));
+        return ghCall(() => prStates(p.urls as string[]));
       }
       // What decides whether each of a thread's PRs can merge, for
       // Highlights' Pull requests.
@@ -1311,10 +1330,11 @@ export class RpcServer {
         return r.listPrWatch();
       case 'github.prAct': {
         const ref = reqPrRef(p);
-        const action = { action: reqString(p, 'action'), method: optString(p, 'method'), body: optString(p, 'body') } as PrAction;
+        if (p.images !== undefined && (!Array.isArray(p.images) || p.images.some((i) => typeof i !== 'string'))) throw bad('images must be an array of paths');
+        const action = { action: reqString(p, 'action'), method: optString(p, 'method'), body: optString(p, 'body'), images: p.images, id: optString(p, 'id'), content: optString(p, 'content'), on: p.on !== false } as PrAction;
         return ghCall(async () => {
           try {
-            await prAct(ref, action);
+            await prAct(ref, action, undefined, paths.inbox(r.cfg.home));
           } finally {
             forgetStates(ref);
           }

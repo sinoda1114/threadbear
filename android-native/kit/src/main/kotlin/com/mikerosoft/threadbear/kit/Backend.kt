@@ -242,6 +242,17 @@ class PhoneBackend(
     }
 
     /**
+     * A done card's follow-up started in a new thread of its own (API 166):
+     * `text` is the row's own words, `next[index]`, which the runner checks
+     * are still on the card. A create command on the thread's runner, whose
+     * result names the new thread.
+     */
+    suspend fun carryOn(threadId: String, index: Int, text: String): String = command(
+        "phone:carryOn",
+        args("threadId" to JsonPrimitive(threadId), "index" to JsonPrimitive(index), "text" to JsonPrimitive(text)),
+    )
+
+    /**
      * API 37: pictures of rows read once, from `from` on. A picture can
      * finish uploading after its row went into a chunk or slid off the live
      * page, and neither is read again.
@@ -409,6 +420,59 @@ class PhoneBackend(
         return UserPrefsSnapshot.read(
             parseJson(raw) as? JsonObject ?: throw TransportError.Server("Couldn't read user preferences"),
         )
+    }
+
+    // Tasks (docs/protocol/projects.md, "Tasks"). Written straight to Convex, so a sleeping Mac still gets them.
+
+    /** Every task of a runner with Tasks on, live. */
+    fun allTasks(runnerId: String): Flow<List<PhoneTask>> =
+        live("phone:allTasks", args("runnerId" to JsonPrimitive(runnerId))) { it.lossyList(PhoneTask::read) }
+
+    /** A task's newest history, oldest first, live. */
+    fun taskActivity(runnerId: String, taskId: String): Flow<List<PhoneTaskActivity>> =
+        live("phone:taskActivity", args("runnerId" to JsonPrimitive(runnerId), "taskId" to JsonPrimitive(taskId))) { el ->
+            (el as JsonObject).arr("items")?.lossy { PhoneTaskActivity.read(it as JsonObject) } ?: emptyList()
+        }
+
+    suspend fun commentTask(runnerId: String, taskId: String, body: String) {
+        transport.mutation("phone:commentTask", args("runnerId" to JsonPrimitive(runnerId), "taskId" to JsonPrimitive(taskId), "body" to JsonPrimitive(body)))
+    }
+
+    /** Ticks a task off or opens it again from the rev shown: the new rev, or null when it changed elsewhere since. */
+    suspend fun setTaskState(runnerId: String, taskId: String, rev: Int, done: Boolean): Int? = newRev(
+        transport.mutation(
+            "phone:setTaskState",
+            args("runnerId" to JsonPrimitive(runnerId), "taskId" to JsonPrimitive(taskId), "rev" to JsonPrimitive(rev), "state" to JsonPrimitive(if (done) "done" else "todo")),
+        ),
+    )
+
+    /** Changes a task's fields from the rev shown (backend API 155): the new rev, or null when it changed elsewhere since. */
+    suspend fun updateTask(runnerId: String, taskId: String, rev: Int, edits: List<TaskEdit>): Int? = newRev(
+        transport.mutation(
+            "phone:updateTask",
+            args("runnerId" to JsonPrimitive(runnerId), "taskId" to JsonPrimitive(taskId), "rev" to JsonPrimitive(rev), "patch" to TaskEdits.getPatch(edits)),
+        ),
+    )
+
+    private fun newRev(answer: String): Int? {
+        val el = parseJson(answer)
+        if (el is JsonNull) return null
+        return (el as? JsonObject)?.num("rev")?.toInt() ?: throw TransportError.Server("Couldn't read the server's answer")
+    }
+
+    /** Adds a task. Fields an older backend refuses are left out when they're null (TaskCapture.kt). */
+    suspend fun createTask(runnerId: String, task: NewTask): PhoneTask {
+        fun texts(l: List<String>) = JsonArray(l.map(::JsonPrimitive))
+        val a = mutableListOf<Pair<String, JsonElement>>(
+            "runnerId" to JsonPrimitive(runnerId), "projectId" to JsonPrimitive(task.projectIds.firstOrNull() ?: "unfiled"),
+            "projectIds" to texts(task.projectIds), "title" to JsonPrimitive(task.title),
+        )
+        task.tags?.let { a += "tags" to texts(it) }
+        if (task.autoFields.isNotEmpty()) a += "autoFields" to texts(task.autoFields)
+        for ((name, value) in listOf("details" to task.details, "list" to task.list, "priority" to task.priority, "due" to task.due, "kind" to task.kind)) {
+            value?.let { a += name to JsonPrimitive(it) }
+        }
+        return PhoneTask.read(parseJson(transport.mutation("phone:createTask", args(*a.toTypedArray()))) as? JsonObject ?: throw TransportError.Server("Couldn't read the server's answer"))
     }
 
     companion object {

@@ -763,17 +763,137 @@
 //    writes the wrong hide down, as the Mac's does. relay:queueCommand
 //    passes it on an unarchive too. An app sends it only to a backend of
 //    156 or later; a runner from before brings the thread back without it.
-// 157: sync:artifactsList takes optional `cursor` and `numItems` and pages
+// 157: thread rows can carry `council` ({ stage, startedAt, round?,
+//    finishing?, canFinish?, models: [{ name, status, active? }] }): a
+//    council under way in the thread, for the stage bar the phone and the
+//    website draw, with Finish now and Stop on it (they send `/council
+//    finish` and `/council stop` as a typed message). Absent once it ends.
+//    A runner sends it only to a backend of 157 or later; an older app
+//    ignores it.
+// 158: userPrefs carries `taskViews`, the Mac's saved task views as one
+//    whole list (docs/protocol/task-workspace.md, "Saved views (desktop)"):
+//    at most 50 objects, each with an `id` ("v_" and 6 to 20 of a-z0-9) and
+//    a `name` (1 to 40 characters), at most 16 KB each and 256 KB in all,
+//    everything else in a view kept as it came. An older backend's validator
+//    refuses the field, so a runner sends it only to 158 or later.
+// 159: phone:parseView({ token, runnerId, text, current? }), the website's
+//    saved view in words: a `parseView` command for no thread, answered
+//    with the runner's tasks.parseView reply as phone:command's `result`
+//    ({ view?, unused, reason?, changed? }). text 1 to 500 characters,
+//    current an object of at most 16 KB as JSON. A heartbeat's
+//    `parseView: true` (with taskWorkspace only) says the runner answers
+//    it, and phone:runners passes it on; phone:parseView refuses a runner
+//    without it (badArgs), so nothing waits on a runner from before. A
+//    runner sends the flag only to 159 or later, whose validator takes it.
+// 160: sync:projectTasksSince { key, runnerId, since? } answers { tasks,
+//    newest?, more? }: without `since` every task, as sync:projectTasks;
+//    with it only those written at or after `since`, oldest first. Each
+//    projectTasks row keeps Convex's time of its last write (`changedMs`,
+//    never sent out). A runner follows it from 60 s before `newest`,
+//    so a change re-reads only what changed rather than the whole list
+//    (docs/protocol/projects.md, "Tasks"). A runner asks only a backend of
+//    160 or later and keeps sync:projectTasks for older ones.
+// 161: the runner's heartbeat can carry `agentFinished` ([{ taskId,
+//    threadId }], at most 100): the open tasks of the user's an agent says it
+//    finished, waiting on a tick on that thread's Done card or shelved after
+//    an archive (docs/protocol/task-workspace.md, "Closing on the done
+//    card"). Convex keeps it on the runners row only with Tasks on and
+//    phone:runners returns it, so the phone's and website's Tasks say "Agent
+//    finished" on those rows. phone:update's taskClosing takes `settle: true`
+//    (with on false): the user says it isn't finished, and the runner drops
+//    the note. A runner sends the field, and an app sends settle, only to a
+//    backend of 161 or later; an older runner sends neither and an older app
+//    ignores the field.
+// 162: sync:appendBodies takes `unknownJob` on a withheld body: a read of a
+//    background job whose start its runner never saw (a restart reads again
+//    only from its head). A full body with its answer at that seq stays over
+//    it; the mark isn't stored. A runner sends it only to 162 or later.
+// 163: thread rows can carry `nextNotes`, parallel to `next`: why the agent
+//    suggests each follow-up, drawn as a muted line under its row ("" for a
+//    row with none). A runner sends it only to a backend of 163 or later; an
+//    older app ignores it and ticking a row still sends only its text.
+// 164: the runner's heartbeat can carry `taskBadges` ([{ color: "red" |
+//    "amber" | "blue", count, view }]): a pill for each saved view holding a
+//    badge colour, the open tasks it matches, and the view's name
+//    (docs/protocol/task-workspace.md, "The Tasks badge"). Kept on the
+//    runners row only with Tasks on, at most one per colour, whole counts
+//    of 1 to 1,000,000, names cut to 40 characters, and returned by
+//    phone:runners beside `taskBadge`, which runners still send for older
+//    apps. [] is kept: the views hold no badge that counts anything, so the
+//    apps show no pill rather than taskBadge. A runner sends it only to a
+//    backend of 164 or later; an app without it shows taskBadge.
+// 165: a note row's `noteCard` can carry `full`, what its box says when it
+//    isn't the note's whole text (the "Out of Claude" note a usage limit's
+//    switch leaves: its sentence alone, its other lines being the pill and
+//    the facts), and the kind `model`, drawn with a cpu, which a backend
+//    from before keeps as "other". A runner sends `full` only to 165 or
+//    later; an app given a card without it shows the whole note.
+// 166: phone:carryOn({ token, threadId, index, text }), the done card's
+//    "Start it in a new thread" on one follow-up row: a `create` command on
+//    the thread's own runner, naming the thread, with `text: ""` and
+//    `carryOn: { threadId, index, text }`; relay:queueCommand's `create`
+//    takes the same from the main Mac. That runner starts it through its
+//    threads.carryOn, which checks the row and picks the folder, login and
+//    the rest from the source thread. The command's resultThreadId is the
+//    new thread. A runner from before 166 refuses it ("nothing to send")
+//    rather than starting a plain thread, as the row's text is only in
+//    `carryOn`. The apps show the menu item only from 166
+//    (CARRY_ON_API_VERSION in each app; runner/src/protocol.ts).
+// 167: a note row (role "note") can carry `startedThreadId`, the thread a done
+//    card's follow-up was started in (166), and phone:messages and the relay's
+//    pages return it: the note's pill opens that thread on the phones, the
+//    website and another Mac. A runner sends it only to 167 or later; a note
+//    without it is only words. The shared page has no notes.
+// 168: an owned schedule can carry `waitingFor`, the work its thread started
+//    and is waiting on ("the YouTube upload"), which puts the thread under
+//    Running (docs/protocol/needs-you.md, "Wait state"). A runner sends it
+//    only to 168 or later; without it the thread hibernates as before.
+// 169: the archive's index segments go up (stage 3, piece B):
+//    archive:liveSegments, archive:indexUploadUrl and the archive:putSegment
+//    action (docs/protocol/keys.md), which a runner calls only from 169 and
+//    then only from `tb archive build --upload`. Against an older backend a
+//    runner builds no segment for Convex and says the backend is too old.
+// 170: thread rows and threadIndex rows can carry `turnStartedAt`, when the
+//    turn under way started: what a working row's timer counts from.
+//    lastActivityAt moves with every message sent into the turn, so a row
+//    said 39m of a turn 1h 35m old. A runner sends it only to 170 or later;
+//    an app given a row without it counts from lastActivityAt as before.
+// 171: a shared pool can carry `keepThreads`: its folders' threads run on its
+//    logins only (docs/protocol/settings.md, "Kept folders"). sync:savePools
+//    keeps it as it was when a runner from before leaves it out, and a runner
+//    sends it, true or false, only to 171 or later.
+// 172: the owner's cloud runner on Fly is made, woken and deleted from here
+//    (cloudHost.ts: setUpCloud, cloud, removeCloud, exchange), and the
+//    CLOUD_RUNNER_FLY setting is gone (a trial machine it woke isn't woken
+//    any more: delete it on fly.io). A Mac's runner asks for one only of
+//    172 or later (CLOUD_HOST_API_VERSION).
+// 173: the reply that woke a thread, for another Mac (docs/protocol/
+//    hibernation.md, "The reply that woke it"). A message row from the runner
+//    itself, or a note row, can carry `reply` ({ id, from, app?, subject?,
+//    text?, at?, url? }), which the relay's pages return; the phones' and the
+//    shared page's don't. A thread row can carry `keepWaiting` ({ id, from,
+//    app? }) while its wait can still be put back, and relay:queueCommand's
+//    `update` takes `keepWaiting: <that id>` for that. One asleep until a
+//    person does something carries `wakeWhen` ({ said, topic?, person, agent?,
+//    watched? }), for the waiting card on another Mac. A runner sends the
+//    fields only to 173 or later, and only a row with `keepWaiting` is
+//    offered the command.
+// 174: phone:messages returns `reply` (173) too, so the phones and the
+//    website draw the message that woke a thread as its sender's, as the
+//    Mac does. The shared page still doesn't have it.
+// 175: sync:artifactsList takes optional `cursor` and `numItems` and pages
 //    through the hosted pages (`{ page, cursor, done }`), since old rows
 //    holding their HTML can make the whole list more than one call may
 //    read. Without `cursor` the answer stays the old bounded array, for a
-//    runner from before 157.
-// 159: sync:manageArtifact takes optional `migrateFrom` path hashes. When
-//    the canonical source has no row and one of those does, the row itself
-//    moves to the canonical source, keeping its link, storage and tables.
-// 158: thread rows can carry `outside` (the short source whose hold is on
+//    runner from before 175.
+// 176: thread rows can carry `outside` (the short source whose hold is on
 //    the thread). relay:fileRequest takes that synced state over the asking
 //    runner's own say-so, so an omitted or different `outside` there can't
 //    drop a hold the backend knows. A runner sends it only to a backend of
-//    158 or later.
-export const API_VERSION = 159;
+//    176 or later.
+// 177: sync:manageArtifact takes optional `migrateFrom` path hashes. When
+//    the canonical source has no row and one of those does, the row itself
+//    moves to the canonical source, keeping its link, storage and tables.
+// 175 to 177 are this copy's own; they were 157 to 159 here until
+//    release/2026-12-23, which has other things under those numbers.
+export const API_VERSION = 177;

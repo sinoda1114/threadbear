@@ -6,12 +6,13 @@ import type { Runner } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import { SAMPLE_THREADS, WELCOME_PATCH } from '../samples.ts';
 import type { Account, EffortLevel, ImageRef, MessageOrigin, PermissionMode, Provider, ThreadStartedBy, ThreadSummary } from '../protocol.ts';
-import { ErrorCode, LIMITS, PERSISTENT_EFFORT, RpcError } from '../protocol.ts';
+import { CARRY_ON_GONE, CARRY_ON_MOVING, ErrorCode, LIMITS, PERSISTENT_EFFORT, RpcError } from '../protocol.ts';
 import type { ThreadRecord } from '../store.ts';
 import { expandHome, peekRunnerJson } from '../config.ts';
 import { isDirectory } from '../fsutil.ts';
 import { ceilingMode, higherMode, LOWERED_SINCE, raises } from '../access.ts';
-import { standInFor } from '../pools.ts';
+import { poolLoginNote } from '../place-notes.ts';
+import { poolAccounts, standInFor } from '../pools.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -24,6 +25,7 @@ import { providerInfo, providerName } from '../providers.ts';
 import { cutSafely } from '../safe-cut.ts';
 import type { Spare } from './warm-start.ts';
 import { heldMode } from './outside.ts';
+import { keptElsewhere, keptFrom } from './pools.ts';
 
 // What a box's thread says when it was made again (boxThreadLost).
 export const BOX_THREAD_LOST_NOTE = "This thread's earlier messages are gone: its last cloud machine stopped before it saved them. It carries on here in a fresh copy of the repo.";
@@ -45,7 +47,102 @@ function startCeiling(params: { origin?: MessageOrigin; startedBy?: ThreadStarte
   return {};
 }
 
+// The new thread's first message: the row, then one plain line back to
+// where it came from, for an agent that wants the context.
+function carryOnText(row: string, source: { id: string; title: string }, why: string | undefined): string {
+  const said = why?.trim();
+  const title = source.title.trim() || 'a thread';
+  const because = said ? ` Why: ${said}${/[.!?]$/.test(said) ? '' : '.'}` : '';
+  return `${row}\n\n(Carried on from "${title}", thread ${source.id.slice(0, 8)}.${because} Use read_thread on it for the context.)`;
+}
+
+// Where a carried-on thread starts: the source's main checkout, at the same
+// subfolder, when it has a worktree of its own (so a repo that asks for
+// worktrees gives the new one a fresh one), else the source's folder.
+function carryOnCwd(rec: ThreadRecord): string {
+  const wt = rec.worktree;
+  if (!wt?.mainCheckout) return rec.cwd;
+  const rel = path.relative(wt.path, rec.cwd);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    const there = path.join(wt.mainCheckout, rel);
+    if (isDirectory(there)) return there;
+  }
+  return wt.mainCheckout;
+}
+
+// startFollowUp's one go. The source is read again as the thread is made
+// (after any wait for model lists): its card must still have the row, and
+// the new thread takes the mode the source works at then (held back by
+// outside content, that's the held mode, as a held thread's create_thread
+// starts one: threadbear-mcp.ts), with its first message held to it
+// (startCeiling, via creatorMode). A draining runner makes no threads: it
+// refuses until the thread has moved (cross-lab review, 21 Dec 2026).
+async function startFollowUpOnce(r: Runner, params: { threadId: string; index: number; text: string; origin?: 'phone' }): Promise<{ thread: ThreadSummary }> {
+  const src = r.mustGet(params.threadId);
+  const { index, text } = params;
+  const card = () => {
+    const needs = src.rec.needs;
+    if (r.threads.get(params.threadId) !== src || src.rt.deleted) throw new RpcError(ErrorCode.threadNotFound, `Thread not found: ${params.threadId}`);
+    if (!Number.isInteger(index) || index < 0 || !needs?.next || index >= needs.next.length || needs.next[index] !== text) throw new RpcError(ErrorCode.badParams, CARRY_ON_GONE);
+    return needs;
+  };
+  const before = card().carried?.find((c) => c.index === index && c.text === text);
+  if (before) {
+    if (r.threads.has(before.threadId)) return { thread: r.get(before.threadId) };
+  }
+  const build = (): Parameters<Runner['create']>[0] => {
+    const needs = card();
+    const { rec } = src;
+    const projectIds = (rec.projects ?? []).map((m) => m.id).filter((id) => r.projects?.record(id));
+    // A thread outside content holds back wrote this row: the new one
+    // starts held back too, until Mike writes there (runner/outside.ts).
+    const outside = rec.outside?.source;
+    return {
+      text: carryOnText(text, { id: rec.id, title: rec.title }, needs.nextNotes?.[index]),
+      cwd: carryOnCwd(rec),
+      ...(rec.poolId ? { poolId: rec.poolId, provider: rec.provider } : { accountId: rec.accountId }),
+      ...(rec.model ? { model: rec.model } : {}),
+      ...(rec.effort ? { effort: rec.effort } : {}),
+      permissionMode: heldMode(rec),
+      creatorMode: heldMode(rec),
+      ...(projectIds.length ? { projectIds } : {}),
+      ...(outside ? { outside } : {}),
+      ...keptFrom(r, rec),
+      ...(params.origin ? { origin: params.origin } : {}),
+    };
+  };
+  if (r.draining) throw new RpcError(ErrorCode.busy, CARRY_ON_MOVING);
+  const made = await r.createAfterModelProbe(build);
+  // Unless it went meanwhile (deleted while the model lists loaded).
+  if (r.threads.get(src.rec.id) === src && !src.rt.deleted) {
+    const needs = src.rec.needs;
+    if (needs?.next?.[index] === text) {
+      needs.carried = [...(needs.carried ?? []).filter((c) => c.index !== index), { index, text, threadId: made.thread.id }];
+      r.markDirty(src);
+    }
+    r.emit(src, { type: 'system.note', text: `Started a new thread from a follow-up: "${cutSafely(text, 120, '...')}".`, startedThreadId: made.thread.id });
+  }
+  return { thread: made.thread };
+}
+
 export const newThreadsPart = {
+  // The Done card's "Start it in a new thread" (threads.carryOn; a phone's
+  // or another Mac's `create` with `carryOn`, sync.ts): one of the card's
+  // follow-ups as a thread of its own, made as threads.create makes Mike's
+  // (no startedBy, so it neither nests nor goes in the quiet inbox), on
+  // the source's folder, login, model, effort, mode and projects. The
+  // source keeps its card and gets a note naming the new thread. Once per
+  // row: a repeat (a retry after a timeout, a second tap) gets the thread
+  // already made, until the card changes (needs.carried).
+  startFollowUp(this: Runner, params: { threadId: string; index: number; text: string; origin?: 'phone' }): Promise<{ thread: ThreadSummary }> {
+    const key = JSON.stringify([params.threadId, params.index, params.text]);
+    const going = this.followUpsGoing.get(key);
+    if (going) return going;
+    const run = startFollowUpOnce(this, params).finally(() => this.followUpsGoing.delete(key));
+    this.followUpsGoing.set(key, run);
+    return run;
+  },
+
   create(this: Runner, params: {
     persistentOnce?: true;
     fastOnce?: 'claude' | 'codex';
@@ -101,6 +198,9 @@ export const newThreadsPart = {
     // held back until Mike writes there (runner/outside.ts). A thread that
     // a held-back one starts is held back too.
     outside?: string;
+    // The pool the thread it comes from is kept on (Pool.keepThreads): a
+    // follow-up, a review or a council's seat is too, wherever it runs.
+    keptPoolId?: string;
   }, { probed }: { probed?: ReadonlySet<string> } = {}): { thread: ThreadSummary; turnId: string } {
     if (!params.text && !params.images?.length && !params.videos?.length) throw new RpcError(ErrorCode.badParams, 'text or images required');
     checkImages(params.images ?? []);
@@ -322,6 +422,7 @@ export const newThreadsPart = {
     worktree?: boolean;
     startedBy?: ThreadStartedBy;
     creatorMode?: PermissionMode;
+    keptPoolId?: string;
     fromThread?: true;
     detached?: boolean;
     id?: string;
@@ -344,10 +445,19 @@ export const newThreadsPart = {
     // An accountId pins the thread to that login. Otherwise a pool picks
     // the login (docs/protocol/settings.md, "Pools"), except on a dev runner whose
     // keepAccount pins new threads to its own account.
+    // A folder that keeps its threads on a pool overrides both: another
+    // login or pool named (a schedule's, the phone's last pick) gives way.
+    const kept = this.keptPool({ cwd, keptPoolId: params.keptPoolId });
+    if (kept && !poolAccounts(kept, this.usableAccounts()).length) {
+      throw new RpcError(ErrorCode.badParams, keptElsewhere(kept));
+    }
+    const offPool = kept && (params.accountId !== undefined ? !kept.accountIds.includes(params.accountId) : params.poolId !== undefined && params.poolId !== kept.id);
+    if (kept && (offPool || params.accountId === undefined)) params = { ...params, accountId: undefined, poolId: kept.id };
     let poolId: string | undefined;
     let accountId = params.accountId;
     let model = params.model;
     let usesFallback = false;
+    let movedOffGoogle = false;
     const strictModel = params.origin === 'schedule' && params.modelFallback === false;
     const scheduleFallback = Boolean(params.origin === 'schedule' && params.poolId && params.model && params.modelFallback === true && !accountId);
     const allowFallback = Boolean(model && !accountId && !strictModel);
@@ -356,6 +466,10 @@ export const newThreadsPart = {
       if (picked) {
         ({ poolId, accountId } = picked);
         usesFallback = picked.useDefaultModel === true;
+        if (picked.model) {
+          model = picked.model;
+          movedOffGoogle = true;
+        }
       }
     }
     // A schedule pinned to a signed-out login runs this time on a pool
@@ -363,11 +477,11 @@ export const newThreadsPart = {
     let loginNote: string | undefined;
     if (params.origin === 'schedule' && accountId !== undefined && params.poolId === undefined) {
       const accounts = this.usableAccounts();
-      const stand = standInFor(this.pools(), accounts, accountId, cwd);
+      const stand = standInFor(kept ? [kept] : this.pools(), accounts, accountId, cwd);
       if (stand) {
         const title = (id: string) => accounts.find((a) => a.id === id)?.title ?? id;
         const ended = accounts.find((a) => a.id === accountId)?.planEnded;
-        loginNote = `Moved to ${title(stand.accountId)}: ${title(accountId)}${ended ? "'s plan has ended" : ' is signed out'}.`;
+        loginNote = poolLoginNote(title(stand.accountId), `${title(accountId)}${ended ? "'s plan has ended" : ' is signed out'}.`, this.clock.now());
         ({ poolId, accountId } = stand);
       }
     }
@@ -392,6 +506,7 @@ export const newThreadsPart = {
       cwd,
       accountId,
       ...(poolId ? { poolId } : {}),
+      ...(kept ? { keptPoolId: kept.id } : {}),
       ...(poolId && scheduleFallback ? { modelFallback: true as const } : poolId && strictModel && params.model ? { modelFallback: false as const } : {}),
       ...startCeiling(params, permissionMode),
       provider: account.provider,
@@ -412,6 +527,8 @@ export const newThreadsPart = {
     };
     const selectedModel = usesFallback ? model : model || this.defaultModelFor(account.provider);
     const checked = this.checkSettings(account, selectedModel, params.effort ?? this.defaultEffortFor(account.provider));
+    if (offPool) checked.notes.unshift(`This folder's threads are kept on ${kept.title}, so this one runs there.`);
+    if (movedOffGoogle) checked.notes.unshift(`Your Google login can't run Claude right now, so this thread runs on ${account.title}.`);
     if (usesFallback && fallbackModel !== null) {
       const uses = checked.model ?? account.defaultModel;
       const where = params.origin === 'schedule' ? "the schedule's pool" : 'the pool';

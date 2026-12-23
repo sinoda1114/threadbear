@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ThreadState } from '../runner.ts';
+import { movedNotice } from './mail.ts';
 
 // npm install inputs a landing touches. `package-lock.json` records which
 // dependencies have install scripts; `.npmrc` changes how npm runs. The
@@ -655,7 +656,7 @@ export const worktreesPart = {
     this.tellActivity({ kind: 'moved', threadId: rec.id, from, to });
     if (!fresh) {
       this.emit(st, { type: 'system.note', text: words.main(to) }, turnId);
-      rec.agentNotice = `[Threadbear] ${words.told} You're now in the main checkout, ${to}, which other threads share: stage your own files by name.`;
+      rec.agentNotice = movedNotice(rec.agentNotice, `[Threadbear] ${words.told} You're now in the main checkout, ${to}, which other threads share: stage your own files by name.`);
       return rec.agentNotice;
     }
     const nw = fresh.made.worktree;
@@ -665,12 +666,16 @@ export const worktreesPart = {
     // no point setting it up. As prepareWorktreeNow does.
     // Saved with the move, before setup, so a runner that stops during
     // setup still tells the agent with its next message (deliver).
-    rec.agentNotice = `[Threadbear] ${words.told} You're now in a fresh worktree of your own at ${nw.path}, on the branch ${nw.branch}, made from main as it is now. Commit there and run tb land when it's done, as before.`;
+    rec.agentNotice = movedNotice(rec.agentNotice, `[Threadbear] ${words.told} You're now in a fresh worktree of your own at ${nw.path}, on the branch ${nw.branch}, made from main as it is now. Commit there and run tb land when it's done, as before.`);
     this.markDirty(st);
     if (!rec.archivedAt) await this.setUpWorktree(st, fresh.made, fresh.patch, turnId);
     // Moved to another folder during setup: the notice no longer says where
     // it is.
-    if (rec.cwd !== to) delete rec.agentNotice;
+    if (rec.cwd !== to) {
+      const notIt = movedNotice(rec.agentNotice);
+      if (notIt) rec.agentNotice = notIt;
+      else delete rec.agentNotice;
+    }
     return rec.agentNotice;
   },
 
@@ -881,6 +886,10 @@ export const worktreesPart = {
       const allRebasedFiles = [...new Set([...changedFiles, ...mainChangedFiles])];
       const modifiedCheckFiles = allRebasedFiles.filter((f) => commandTargets.some((t) => f === t || path.posix.basename(f) === t));
       const installScripts = await installScriptRiskForLanding(w.path, [params.commit, mainSha], allRebasedFiles);
+      // The repo's shared git hooks, which tb land puts in once this lands
+      // (main-hooks.ts) and git then runs for every checkout: said on the
+      // card, as the files line can leave them out (reviews, 21 Dec 2026).
+      const modifiedHooks = allRebasedFiles.filter((f) => f.startsWith('scripts/git-hooks/'));
       const count = Number(countStr) || 0;
       const commits = count > 10 && logLines ? `${logLines}\n… and ${count - 10} more` : (logLines ?? '');
       const filesSummary = changedFiles.length > 15
@@ -888,6 +897,7 @@ export const worktreesPart = {
         : changedFiles.join(', ');
       const flags: string[] = [];
       if (modifiedCheckFiles.length) flags.push(`modifies ${modifiedCheckFiles.slice(0, 2).join(', ')}`);
+      if (modifiedHooks.length) flags.push('changes git hooks');
       if (params.allowFormat) flags.push('--allow-format');
       const title = `Land ${w.branch} (${short}) onto main${flags.length ? ` (${flags.join(', ')})` : ''}`;
       const input: Record<string, unknown> = {
@@ -900,8 +910,15 @@ export const worktreesPart = {
         ...(setup ? { setup } : {}),
         ...(params.full ? { full: true } : {}),
         ...(formatDetails?.length ? { formatChanges: formatDetails.join('\n') } : {}),
-        ...(modifiedCheckFiles.length ? { warning: `Rebasing onto main (${mainSha.slice(0, 9)}) modifies ${modifiedCheckFiles.join(', ')}, which Threadbear runs during landing.` } : {}),
         ...(installScripts ? { installScripts } : {}),
+        ...(modifiedCheckFiles.length || modifiedHooks.length
+          ? {
+              warning: [
+                ...(modifiedCheckFiles.length ? [`Rebasing onto main (${mainSha.slice(0, 9)}) modifies ${modifiedCheckFiles.join(', ')}, which Threadbear runs during landing.`] : []),
+                ...(modifiedHooks.length ? [`It changes ${modifiedHooks.join(', ')}: git hooks that git runs in every checkout of this repo once they're installed.`] : []),
+              ].join(' '),
+            }
+          : {}),
         note: check
           ? `Runs ${check} on this branch's code (executes branch scripts and tests as you) in an isolated checkout, then moves main to ${short}.`
           : `Moves main to ${short}.`,

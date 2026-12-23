@@ -10,6 +10,7 @@
 // helper below names the Swift expression it stands for.
 use super::format::{int_checked, whole_count};
 use super::text;
+use crate::person_wait::WokenBy;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -110,6 +111,23 @@ fn strings_strict(c: &Object, key: &str) -> Option<Vec<String>> {
 
 fn lossy_strings(c: &Object, key: &str) -> Vec<String> {
     lossy(c, key, |v| v.as_str().map(str::to_owned))
+}
+
+/// `nextNotes`, kept in step with `next` by position: anything that isn't a
+/// string is "", a short list is padded with "" and a long one cut, so an
+/// old runner (no field) or a bad one never moves a reason onto the wrong row.
+fn next_notes(notes: Option<&Value>, rows: usize) -> Vec<String> {
+    let mut notes: Vec<String> = notes
+        .and_then(Value::as_array)
+        .map(|notes| {
+            notes
+                .iter()
+                .map(|n| n.as_str().map(str::trim).unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    notes.resize(rows, String::new());
+    notes
 }
 
 // ---- Models the rows carry ----
@@ -227,6 +245,9 @@ pub struct LooseEnd {
     pub text: String,
     pub thread_id: Option<String>,
     pub at: Option<String>,
+    /// A booked one watching the thread's own work: the card's heading says
+    /// it instead, while it waits.
+    pub work: bool,
     /// The PR an `unmerged` one names, drawn as its chip in the words.
     pub pr: Option<LooseEndPr>,
 }
@@ -264,6 +285,7 @@ impl LooseEnd {
             text: text.to_owned(),
             thread_id: None,
             at: None,
+            work: false,
             pr: None,
         }
     }
@@ -304,6 +326,7 @@ impl LooseEnd {
             text: c.get("text")?.as_str()?.to_owned(),
             thread_id: string_strict(c, "threadId").ok()?,
             at: string_strict(c, "at").ok()?,
+            work: c.get("work").and_then(Value::as_bool) == Some(true),
             // A runner from before has none; one that's odd is left out,
             // and the line is its words.
             pr: LooseEndPr::decode(c),
@@ -1811,6 +1834,9 @@ pub struct TurnCompletion {
     pub next_pick: Option<String>,
     /// Recommended follow-up index into `next` when `next_pick` is "one".
     pub next_suggested: Option<usize>,
+    /// Why the agent suggests each follow-up (`nextNotes`), one per row of
+    /// `next`, "" for a row with none: padded or cut to `next`'s length.
+    pub next_notes: Vec<String>,
     /// On the turn that answered another lab's findings: the ledger
     /// (`review`, docs/protocol/needs-you.md "Review by another lab").
     pub review: Option<LabReview>,
@@ -1838,6 +1864,7 @@ impl TurnCompletion {
                 .filter(|i| (0..next.len() as i64).contains(i))
                 .map(|i| i as usize)
         });
+        let next_notes = next_notes(c.get("nextNotes"), next.len());
         TurnCompletion {
             turn_id: string(c, "turnId").unwrap_or_default(),
             outcome: c
@@ -1870,6 +1897,7 @@ impl TurnCompletion {
             next,
             next_pick,
             next_suggested,
+            next_notes,
             review: c.get("review").and_then(LabReview::decode),
         }
     }
@@ -2264,6 +2292,8 @@ pub enum EventPayload {
         answers: Vec<AskAnswer>,
         edit_of: Option<i64>,
         review: Option<ReviewAnswer>,
+        /// The email or message that woke the thread (`reply`).
+        reply: Option<Box<WokenBy>>,
     },
     /// `summary`: the turn's summary, written by the runner from end_turn.
     /// `gives_way`: on a summary, with bullet replies off. `final_reply`:
@@ -2280,6 +2310,12 @@ pub enum EventPayload {
     Reasoning {
         item_id: String,
         text: String,
+    },
+    /// The agent's harness saying its login ran out, in place of the
+    /// message it streamed as (Antigravity's "⚠ Third-party quota
+    /// reached…"): never shown, as the pool's "Out of …" note says it.
+    UsageBanner {
+        item_id: String,
     },
     ToolCall(ToolCall),
     ToolResult(ToolResult),
@@ -2310,7 +2346,16 @@ pub enum EventPayload {
         woke_by: Vec<BackgroundTask>,
     },
     TurnCompleted(TurnCompletion),
-    SystemNote(String),
+    /// `started_thread`: the thread a done card's follow-up was started in
+    /// (`startedThreadId`, `threads.carryOn`). Another runner's note names it
+    /// from backend API 167.
+    /// `reply`: the message it woke for, on a thread whose agent only
+    /// starts on it once Mike writes (Codex).
+    SystemNote {
+        text: String,
+        started_thread: Option<String>,
+        reply: Option<Box<WokenBy>>,
+    },
     Error(String),
     ActionRun(ActionRun),
     /// The ticks on the card of asks that came with the turn.completed at
@@ -2436,6 +2481,7 @@ struct TextFields {
     gives_way: bool,
     final_reply: bool,
     part: u32,
+    reply: Option<Box<WokenBy>>,
 }
 
 impl TextFields {
@@ -2458,6 +2504,10 @@ impl TextFields {
             part: lenient_int(c, "part")
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0),
+            reply: c
+                .get("reply")
+                .and_then(|reply| WokenBy::read(reply.clone()))
+                .map(Box::new),
         }
     }
 }
@@ -2478,6 +2528,7 @@ fn decode_payload(type_: &str, c: &Object) -> Result<EventPayload, ()> {
                 answers: f.answers,
                 edit_of: f.edit_of,
                 review,
+                reply: f.reply,
             }
         }
         "assistant.text" => {
@@ -2499,6 +2550,9 @@ fn decode_payload(type_: &str, c: &Object) -> Result<EventPayload, ()> {
                 text: f.text,
             }
         }
+        "usage.banner" => EventPayload::UsageBanner {
+            item_id: TextFields::decode(c).item_id,
+        },
         "tool.call" => EventPayload::ToolCall(ToolCall::decode(c)),
         "tool.result" => EventPayload::ToolResult(ToolResult::decode(c)),
         "edit.diff" => EventPayload::EditDiff(EditDiff::decode(c)),
@@ -2556,7 +2610,14 @@ fn decode_payload(type_: &str, c: &Object) -> Result<EventPayload, ()> {
             EventPayload::TurnStarted { woke_by }
         }
         "turn.completed" => EventPayload::TurnCompleted(TurnCompletion::decode(c)),
-        "system.note" => EventPayload::SystemNote(TextFields::decode(c).text),
+        "system.note" => {
+            let f = TextFields::decode(c);
+            EventPayload::SystemNote {
+                text: f.text,
+                started_thread: string(c, "startedThreadId").filter(|id| !id.is_empty()),
+                reply: f.reply,
+            }
+        }
         "error" => {
             let f = TextFields::decode(c);
             EventPayload::Error(

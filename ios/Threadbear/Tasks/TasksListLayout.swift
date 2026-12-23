@@ -23,9 +23,13 @@ struct TasksListLayout: View {
                     }
                 } header: {
                     if !group.section.title.isEmpty {
-                        Text(group.section.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Text(group.section.title)
+                            Text("\(group.section.lines.count)").foregroundStyle(.tertiary).monospacedDigit()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -114,7 +118,7 @@ private struct TaskListRow: View {
         .modifier(TickSwipe(task: t, actions: actions))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(t.title)
-        .accessibilityValue(TaskQuietLine.spoken(line, today: actions.today, projectTitle: store.projectTitle))
+        .accessibilityValue(TaskQuietLine.spoken(line, today: actions.today, projectTitle: store.projectTitle, finished: actions.finished(line.task)))
         .accessibilityHint("Opens the task")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { actions.open(t) }

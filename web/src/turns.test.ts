@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fold, gapLabel, splitTurns, workedTitle, type Item, type TurnMessage } from './turns.ts';
+import { doneCardSeq, fold, startedRows, gapLabel, splitTurns, workedTitle, type Item, type TurnMessage } from './turns.ts';
 
 let seq = 0;
 const at = (s: number) => new Date(Date.UTC(2026, 10, 3, 9, 0, s)).toISOString();
@@ -103,6 +103,7 @@ test('folding follows the shared cases', () => {
   const shown = (i: Item): string => {
     if (i.kind === 'message') return `m${i.m.seq}`;
     if (i.kind === 'note') return `note ${i.m.seq}`;
+    if (i.kind === 'reply') return `reply ${i.m.seq}`;
     if (i.kind === 'tools') return `tools ${i.items.map((m) => m.seq).join(' ')}`;
     if (i.kind === 'gap') return `gap ${gapLabel(i.gap)}`;
     return `${workedTitle(i.ms)}: ${i.items.map(shown).join(', ')}`;
@@ -113,6 +114,26 @@ test('folding follows the shared cases', () => {
   }
 });
 
+test("a done card's rows started in a new thread follow the shared cases", () => {
+  type Case = { name: string; input: { next: string[]; notes: { seq: number; text: string; startedThreadId?: string }[]; card: number }; expect: Record<string, string>; differs?: Record<string, string> };
+  const file = new URL('../../shared/cases/started-rows.json', import.meta.url);
+  const { cases } = JSON.parse(readFileSync(file, 'utf8')) as { cases: Case[] };
+  assert.ok(cases.length >= 7);
+  for (const c of cases.filter((x) => !x.differs?.web)) {
+    const notes = c.input.notes.map((n): TurnMessage => ({ ...n, role: 'note', at: '2026-12-23T00:00:00.000Z' }));
+    assert.deepEqual(Object.fromEntries(startedRows(c.input.next, notes, c.input.card)), c.expect, c.name);
+  }
+});
+
 test("a divider whose times won't parse says Moments later, never NaN", () => {
   assert.equal(gapLabel({ seq: 1, from: '', to: '2026-11-23T08:00:00Z', wokeBy: [], runnerWake: 'Codex answered' }), 'Moments later · Codex answered');
+});
+
+test("a Done card is its last message that isn't a note, so a note after it keeps its ticks", () => {
+  const note = (text: string): TurnMessage => ({ seq: ++seq, role: 'note', text, at: at(9) });
+  const reply = said('Done.', 5);
+  assert.equal(doneCardSeq([user('go', 0), reply]), reply.seq);
+  assert.equal(doneCardSeq([user('go', 0), reply, note('Started a new thread'), note('Another')]), reply.seq);
+  assert.equal(doneCardSeq([note('only a note')]), undefined);
+  assert.equal(doneCardSeq([]), undefined);
 });

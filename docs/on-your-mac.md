@@ -58,6 +58,12 @@ opening the page asks the runner for that page alone (`sync:artifactPreview`).
 The viewer keeps the HTML in memory and runs it as a single file without
 network access.
 
+The quilt's squares (an experiment) are in `quilt.json` in the same folder: which
+you've earned, when, and the most threads you've had. To find two of them it looks
+once through your past threads' events for a message sent from the phone or the
+website, and for a patch an agent wrote, and keeps only yes or no. None of it is
+uploaded. A picture you share has the squares and your number of threads.
+
 ## What setup and install add
 
 Tool-result image copies use owner-private `threadbear-tool-image-*` folders
@@ -125,10 +131,13 @@ output cannot renew image work. Rejected oversized output imports no images.
   2026: the Mac app moves it to the Trash to take the name, unless it's
   running, when it waits for a later restart. Beside the Swift app,
   `./threadbear setup` installs the Mac app under its old name, and it
-  renames itself the same way. The GPUI app keeps its window and panel layout and the Tasks page's saved views in `desktop-settings.json` and
-  `gpui-prefs.json` in the data folder, including the optional fixed model,
-  effort and pool or login for new threads on this device. While fixed, this
-  app neither sends nor applies synced last-picker choices. It keeps what a click on a link in a reply
+  renames itself the same way. The GPUI app saves the last Hibernate calendar
+  time in `desktop-settings.json`. It keeps its window and panel layout and
+  Tasks saved views in `desktop-settings.json` and `gpui-prefs.json`; with
+  Convex sync and backend API 158 or later, saved views also sync to `userPrefs`.
+  The optional fixed model, effort and pool or login for new threads stay on
+  this device; while fixed, the app neither sends nor applies synced last-picker
+  choices. It keeps what a click on a link in a reply
   does (its menu's Default) and the kinds of file you said always open in their app in `desktop-links.json` there, the side pane's
   folded headings in `desktop-highlights.json`, and how it shows files and
   folders (Preview or Markdown, list or icons, the sort, hidden files) in
@@ -416,16 +425,19 @@ output cannot renew image work. Rejected oversized output imports no images.
 
 ## What runs in the background
 
-The **Event watches** experiment stores the sources you specify in the
-thread's own file until the watch ends. The runner checks a GitHub Actions run
-with gh every 30 seconds and a Slack conversation via `~/.local/bin/slack-read`
-about every five minutes. This starts a read-only Codex request with workspace,
-channel, member ID and the thread timestamp or the start time for a direct
-message watch. Small Slack profile photos are fetched
-from Slack's CDN and cached under `watch-photos/` in the runner data folder.
-Email comes from the existing email watcher. Other Threadbear reports use the
-same checks as waiting for a thread. The first match stops the remaining checks.
-
+- **Plugins' panels (an experiment, off by default)**
+  A plugin you've turned on can have a script that fills its panel
+  (`runner/src/plugin-engine.ts`). Each plugin's run in a process of its own,
+  `plugin-engine-child.mjs`, started when a panel is read and ended a minute
+  after the last read, four at most. It's Node with its permission model on: no files
+  but its own code, no other programs, no network, and none of your environment.
+  Each read is a fresh JavaScript engine in WebAssembly with at most 64 MB. What
+  a script asks for, the runner does, if it's on the list you allowed: one of
+  its commands, word for word, with no shell, in the thread's folder and as you
+  (at most 20 seconds each), or read-only git (`branch`, `log`, `status`,
+  `worktree list` and the like). A panel is read when you open it. One marked
+  live is also read by itself, at most every 20 seconds, for threads in your
+  inbox.
 - **Council (an experiment, off by default)**
   `/council <question>` in a thread starts up to three more threads, one per
   lab on your own logins, then a short chair thread to pick a measurement, a
@@ -618,11 +630,13 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   if there is one: a second copy of the login (an old Codex Security plugin
   made them), which spoils the real one on its next token refresh. It goes by
   the file's name only and never opens it.
-- **With the Memory vault experiment on, your global rules come from the
-  vault** (`runner/src/vault-rules.ts`), on your main Mac's own runner only
-  (never another runner, a box or a dev runner). Until a `global/RULES.md`
-  is approved it only reads `~/.claude/CLAUDE.md` and offers it as a
-  proposal for one (once per text). From then on `~/.claude/CLAUDE.md` is
+- **Your global rules come from the memory vault** (`runner/src/vault-rules.ts`),
+  on your main Mac's own runner only, on Threadbear's real data folder
+  (never another runner, a box, a dev runner or a copy of the real data
+  folder). Until a `global/RULES.md` is approved it only reads
+  `~/.claude/CLAUDE.md` and offers it as a proposal for one (once per
+  text), so on a first start nothing in `~/.claude` is written until you
+  approve that proposal in Librarian's Memory section. From then on `~/.claude/CLAUDE.md` is
   written from it, with a first line saying so (and that agents add, change or
   remove a rule with the propose_rule tool), atomically to the file's
   real path so links to it stay links, and each vault
@@ -958,11 +972,14 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   pushes only if it passes. Otherwise `tb land` never pushes.
 - **A git hook in Threadbear's own checkout** (`scripts/git-hooks/pre-push`,
   put in by `scripts/git-hooks/install.sh`, which `worktree-setup.sh` runs
-  for each thread's worktree of this repo): a copy at `.git/hooks/pre-push`,
-  which git runs on every `git push` in that checkout and its worktrees. It
-  reads the refs being pushed and the repo's git config, refuses a push of
-  `main` to `origin` made by hand (docs/thread-worktrees.md, "A hand push of
-  main is refused"), and does nothing else. A `pre-push` hook or
+  for each thread's worktree of this repo, and `tb land` and
+  `scripts/sync-main.sh` run after main moves): main's committed copy of
+  `scripts/git-hooks/pre-push`, never a checkout's own edit of it, at
+  `.git/hooks/pre-push`, which git runs on every `git push` in that
+  checkout and its worktrees. It reads the refs being pushed and the repo's
+  git config, refuses a push of `main` to `origin` made by hand
+  (docs/thread-worktrees.md, "A hand push of main is refused"), and does
+  nothing else. A `pre-push` hook or
   `core.hooksPath` of your own, or a hook or hooks folder that is a link, is
   left as it is, with an empty
   `.git/threadbear-pre-push-not-installed` so that's said only once. Two
@@ -972,7 +989,10 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   (docs/thread-worktrees.md, "A hand move of main is refused"). After
   refusing a merge or reset they put that checkout's files and index back
   to `main`, keeping uncommitted edits. In your own terminal they do
-  nothing. No other repo of yours gets a hook.
+  nothing. No other repo of yours gets a hook: after a landing, `tb land`
+  writes main's committed hooks itself, running none of the repo's files,
+  and only where main's `scripts/git-hooks/install.sh` is this one (its
+  second line says so) (`runner/src/main-hooks.ts`).
 - **Following GitHub on a second machine** (`runner/src/follow-origin.ts`):
   only with `followOrigin: true` in that machine's `runner.json`, which
   nothing sets for you. Every 5 minutes the runner runs `git fetch origin
@@ -1104,7 +1124,8 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   stronger model call agrees, at most three a day per thread), add an email
   to a thread's next turn, start a thread (to act on an email, or the
   twice-daily list unless `mailWatch.digestAt` is `[]`) and keeps `runner/mail-watch.json` in the data folder
-  (the ids it has seen, the list's emails and the day's counts). A thread an
+  (the ids it has seen, the list's emails, any whose thread had moved on and
+  which it's about to sort once more, and the day's counts). A thread an
   email woke or was passed to is held to Auto, with sending tools asking you,
   until you next write in it (guide, "What an agent may do after an email").
   Before running a command and as it reads the decisions, it fingerprints
@@ -1176,8 +1197,8 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   a few short turns go as one file. The deployment's archive text has a
   limit, 450 MiB unless you set another with `tb archive limits` (for
   example `tb archive limits 10G`; backend API 152), which leaves room for
-  pictures on Convex's free plan: past 65% of it older threads stop going
-  up while live ones go on, and at the limit new text waits, which `tb
+  pictures on Convex's free plan: once text is at 45% of it older threads stop going
+  up (the search index below takes about as much again) while live ones go on, and at the limit new text waits, which `tb
   status` says with the numbers. Text sent again (a secret found in it, a
   tool withheld, a rewind) goes on up to 64 MiB past the limit, and
   anything taken out never waits. A runner key uploads nothing until the owner allows
@@ -1189,12 +1210,33 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   month's weeks, and today, is to build when any of its days has). `tb archive build [--period <date>] [--keep <folder>]` runs a
   trial build of those periods' search segments (backend API 154) into
   `archive-search/build/`, prints each one's sizes and timings, never its
-  text, and deletes the files, or moves them to `--keep`. Nothing builds
-  one on its own and nothing of it is uploaded yet; a period with no
+  text, and deletes the files, or moves them to `--keep`; with `--upload`
+  it puts them into Convex. A period with no
   words writes none and says it's empty, and one build runs at a time,
   a period at a time; it ends with a total line (periods built, empty,
   not built, built again, the time, and the worker's memory at most).
-  Against an older backend `tb status` says none is built.
+  Against an older backend `tb status` says there is none.
+  `tb status` and `tb archive limits` say when that index last took today's
+  text, which older parts wait and why (no room, a day too big, a failure),
+  which threads are left out of it (by title, never a private one's), how
+  much was sent since midnight UTC or the runner's start, and whether the
+  text upload it's built from is paused, failing or behind. Times are your
+  Mac's; the dates of older parts are UTC days.
+  On the main Mac (owner key, backend API 169) the runner also builds and
+  uploads these by itself (`runner/src/archive-schedule.ts`): once a
+  minute it looks whether a period is due, and it puts only the ones that
+  changed. Today's goes up every 15 minutes while there is new text, less
+  often as the day grows (every 2 hours at the most), an older one an hour
+  after its last change, and one something was taken out of within about
+  15 minutes. Each upload is the whole period again, so a busy day comes
+  to a few hundred MiB, at most about 480 for today's; the first time, every period goes up once.
+  They count against the archive's limit above: periods before this week
+  are added until it's 85% full, today and the week until 92%, the rest
+  kept for new text. The
+  newest periods go first, and one with no room goes once there is, by what
+  Convex says is in use, asked hourly and after each upload. When each was
+  last tried and put, and its size, are in the index file. With the experiment or sync to Convex off,
+  or during an update, none is built or uploaded.
 - **Recipes** (`runner/src/recipes.ts`): every 30 seconds the
   runner reads the recipes that come with Threadbear (`runner/src/recipes/`)
   and your own, in `~/ThreadbearThreads/recipes` (runner.json's
@@ -1239,10 +1281,17 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   on automatic and a short title for long text
   (`runner/src/task-autofill.ts`). One saved in the iPhone's New task box
   does the same once the runner hears it from Convex, if it was saved in
-  the last week; `tasks.json` remembers which it has done (`autoFillHeard`).
+  the last week; `tasks.json` remembers which it has done (`autoFillHeard`)
+  and which were still being filled when it stopped (`autoFillRunning`).
   Making a view on the Tasks page sends the sentence you said once, with
   your projects, tags, list names and a few task titles for each tag
-  (`tasks.parseView`); the app then filters by itself, with no model.
+  (`tasks.parseView`); the app then filters by itself, with no model,
+  including conditions joined by "or". A sentence typed on the website's
+  Tasks page comes to the runner through Convex (a `parseView` command)
+  and is read the same way, private folders' projects and titles left out;
+  the answer goes back through Convex. One over 2 minutes old isn't read.
+  The memory vault's Dreamer and its daily merge pass go the same way, on
+  the main Mac's runner only (the memory vault item below).
   It also asks for a few search words for each thread, and threads from
   before that get them in batches of 15 (title, first message and last
   reply), every 2 minutes until each has some, once.
@@ -1272,6 +1321,10 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   threads that name that thread or read alike, their open questions and
   the start of their agent's last message, to tick off any you have
   already settled.
+  Emails and messages kept for a thread are in its `thread.json` until its
+  agent reads them (at most 10, the newest), as are the ones that came in
+  beside the one that woke it (at most 10 more), which the watcher may sort
+  once more if it goes back to waiting.
   Each thread's `thread.json` also keeps the GitHub PR and issue, Slack
   and Notion links in its messages (`links`, at most 40, travelling
   with the rest of the file), so a new thread opening with one can be told which thread
@@ -1394,7 +1447,16 @@ same checks as waiting for a thread. The first match stops the remaining checks.
 - Whether `~/.opencode/bin/opencode`, an
   `opencode` or `cursor-agent` on your PATH, `~/.local/bin/cursor-agent` and
   `~/.local/bin/agent` or an `agent` on your PATH exist and where they really
-  lead, and whether `~/.cursor/cli-config.json` exists (never opened). When
+  lead, and whether `~/.cursor/cli-config.json` exists (never opened).
+  Before a Cursor thread below Full access starts, whether Cursor trusts
+  its folder: whether a `.workspace-trusted` file exists (never opened) in
+  that folder's own folder in `~/.cursor/projects/` (or
+  `$CURSOR_DATA_DIR/projects/`), or in one for a folder above it below your
+  home folder. A Full access thread,
+  and each short Cursor job in an empty temp folder of the runner's (reading
+  its models), starts Cursor with `--trust` without that check, so Cursor
+  writes that file for the folder itself. The temp folder's is deleted again
+  when the job ends (`runner/src/adapters/acp/agents.ts`). When
   a Cursor, OpenCode, Grok or Gemini thread starts, it also reads that
   tool's MCP settings, in your home folder and in the thread's folder, for a
   server with the same name as one of Threadbear's, so a look-alike server
@@ -1471,12 +1533,21 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   (never opened, so Antigravity can read its lazy MCP tool schemas without
   tripping an outside-folder approval). Antigravity itself reads and writes
   its own folder there (its sign-in, conversations and settings).
-- With the Shared memory experiment on (off unless you turn it on): on your
-  main Mac, each Claude login's `CLAUDE.md` and the memory files under
-  `projects/*/memory/` for folders in your home folder, once a minute, which
-  go to your Convex deployment with known secret values masked. On your other
-  runners it writes those into each Claude login (`CLAUDE.md`,
-  `projects/<folder>/memory/`) and Codex's `AGENTS.md`, leaving alone any file
+- **Shared memory**, once your Convex deployment is connected: on your
+  main Mac, each Claude login's `CLAUDE.md` (the one the memory vault
+  writes, once it does) with the memory vault's files (and, only until the
+  vault has taken them in, the memory files under `projects/*/memory/` for
+  folders in your home folder; after that their copies are deleted from your
+  other runners, and marked gone in the deployment), once a minute,
+  which go to your Convex deployment with known secret values masked, but
+  only while at least one other runner is switched on to get them: nothing
+  goes up before you switch one on, and once the last one is switched off
+  nothing more goes up, while the deployment keeps the copy it already has
+  until one is switched on again, when what changed meanwhile goes (each
+  check is one call listing the switches; a backend from before API 144 has
+  none, so nothing goes up). On your other
+  runners it writes those into each Claude login (`CLAUDE.md`, and
+  `projects/<folder>/memory/` while those still go) and Codex's `AGENTS.md`, leaving alone any file
   that was there first, and sends their own new or changed memory files back
   to your main Mac, which saves them under `memory-offers/` in its data folder.
   It keeps the main Mac's copy in `memory-cache/` and what it last synced in `memory-sync.json` there
@@ -1494,15 +1565,17 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   `memory-sync.json`); a file changed there since, or there before sync, stays. That is
   done once for each time it's switched off (`removal` in
   `memory-sync.json`), and tried again every pass until all of it has gone.
-  Never switched on, it writes and deletes nothing. A runner with both
-  experiments off still asks while it holds such a copy, every ten minutes,
-  to remove it when told, and stops once that is done. On your main Mac, the switches
+  Never switched on, it writes and deletes nothing, and a backend from
+  before API 144, which has no switch, is never asked at all (it would answer
+  with every file), nor is one whose API this runner doesn't know yet. Every
+  other runner asks once a minute, switched on or not, as that is how it
+  hears of an off.
+  On your main Mac, the switches
   are read from and written to your Convex deployment
   (`runner/src/memory-access.ts`): from the app (never by a thread), or by
   `tb runner memory`, which a Full access thread on the main Mac can run
   like the other `tb runner` commands.
-- With the Memory vault experiment on (`memoryVault`, off unless you turn it
-  on): keeps one git-backed Markdown memory store in `memory-vault/` in the
+- **The memory vault** (`runner/src/memory-vault.ts`): keeps one git-backed Markdown memory store in `memory-vault/` in the
   data folder (`global/`, `projects/<id>/` and `repos/<folder>/`), authenticated
   with HMAC signatures in `memory-vault-sigs.json` so direct disk edits are
   never injected or synced, seeded on the main Mac from existing
@@ -1514,13 +1587,16 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   it's removed once no thread active in the last 14 days names it and it's
   an hour old, and never while a runner handover is under way.
   On another runner, all of them go at once when your main Mac switches that
-  runner's memory off (the Shared memory item above).
+  runner's memory off (the Shared memory item above). A dev runner on a
+  data folder of its own, or one made with `--clone-real`, has a vault of its
+  own in that folder.
   Agent writes to Tier-1 rule files (`RULES.md`, `global/rules/*.md`,
   `CREW.md`, and a `COORDINATOR.md` left from the removed project
   coordinators) save as proposals under
   `memory-vault-proposals/`, and untrusted or remote
   writes quarantine under `memory-offers/`. On the main Mac the Librarian's
-  background Dreamer sends your small model the first and latest few
+  background Dreamer, every half hour while the Librarian isn't paused or off,
+  sends your small model the first and latest few
   messages of threads that have gone quiet (never a private folder's), with
   their scopes' memory indexes, topic file names and a few related topics,
   and writes what it distils into the vault; once a day it sends a long
@@ -1532,15 +1608,17 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   (`runner/src/memory-vault.ts`, `runner/src/memory-sync.ts`), to the
   runners your main Mac has switched on only (the Shared memory item above). On the main
   Mac it reads `~/.claude/CLAUDE.md`, `~/.claude/rules/` and
-  `~/.claude/rule-topics/` (see "With the Memory vault experiment on, your global
-  rules come from the vault" above), and before each session it reads the
+  `~/.claude/rule-topics/` (see "Your global rules come from the memory
+  vault" above), and before each session it reads the
   file the thread's CLI loads rules from (the login's `CLAUDE.md`, or its
   `AGENTS.md` unless an `AGENTS.override.md` is there; for OpenCode
   `~/.claude/CLAUDE.md`, unless `~/.config/opencode/AGENTS.md` or one in its
   config folder is there) to tell whether the brief needs the rules too.
-  With Shared memory on as well, the `CLAUDE.md` it puts up is the one the
-  vault writes, not the file as it is.
-  Once per data dir, on the main Mac's runner only, it reconciles every
+  The `CLAUDE.md` it puts up for other runners is the one the vault writes,
+  not the file as it is.
+  Once per data dir, on the main Mac's runner on its real data dir only (not a
+  dev or test runner on a data dir of its own, a copy of the real one, a
+  second runner or a virtual runner's box), it reconciles every
   Claude login's `projects/*/memory/` into the vault (reading them, and the vault's git
   history; it never writes there), merges renamed repos' memory as
   runner.json's `memoryVaultAliases` says, keeps what clashes under
@@ -1552,7 +1630,7 @@ same checks as waiting for a thread. The first match stops the remaining checks.
   instead; a new file that turns up in those folders after that is only
   saved under `memory-offers/`. The threads that change a schedule are kept
   in `schedule-authors.json` in the data folder, so the threads it starts
-  answer for them. Whatever the experiment, that file also keeps `outside`
+  answer for them. That file also keeps `outside`
   for a schedule a thread made or changed while an email held it back, so
   every run is held back too (docs/protocol/outside.md, "Outside content").
 - Token Stats' files, if you have that app, and any logins you've added
@@ -1610,10 +1688,7 @@ Codex session starts. [Sharing across runners](shared-connectors.md)
 requires a separate opt-in on the host and each client. With `sendProvider`
 enabled the client includes the provider name in its signed requests so the
 host can apply its private `config/provider-access.json` rules. The runner
-asks the configured HTTPS host for service status. During active turns it
-checks for approvals using a thread digest and provider name. Only if the
-host grants approval access can the runner receive the pending arguments
-and return the owner's answer. An explicit `existingHost` in `choices.json`
+asks the configured HTTPS host for service status. An explicit `existingHost` in `choices.json`
 uses that data folder in place, including its private files, SQLite history
 and port. With `replaceGateway` the runner avoids a second set of tools for
 the same gateway in new sessions. It leaves CLI settings alone.
@@ -1621,25 +1696,25 @@ the same gateway in new sessions. It leaves CLI settings alone.
 
 | Service | Whose | What goes there |
 |---|---|---|
-| GitHub's picture hosts | GitHub | When a pull request's panel shows its description or comments, the GPUI app downloads the pictures they name on github.com (a repo's file, or one dropped into a comment) or GitHub's own picture hosts (`*.githubusercontent.com`, including camo, GitHub's proxy for other sites' pictures), without cookies, credentials or a proxy (30-second timeout, at most 20 MB each, four at a time). A redirect is followed only to another of those GitHub addresses, and on a Mac only to public internet addresses, as for the dragged picture below. They're kept in memory while the app runs, never written to disk. A picture from any other site is not fetched, so opening a PR can't tell that site you looked. |
+| GitHub's picture hosts | GitHub | When a pull request's panel shows its description or comments, the GPUI app downloads the pictures they name on github.com (a repo's file, or one dropped into a comment) or GitHub's own picture hosts (`*.githubusercontent.com`, including camo, GitHub's proxy for other sites' pictures), and the pictures of who wrote the comments (`avatars.githubusercontent.com`), without cookies, credentials or a proxy (30-second timeout, at most 20 MB each, four at a time). A redirect is followed only to another of those GitHub addresses, and on a Mac only to public internet addresses, as for the dragged picture below. They're kept in memory while the app runs, never written to disk. A picture from any other site is not fetched, so opening a PR can't tell that site you looked. |
 | A browser picture's URL | the site you drag from | When a picture dropped on the GPUI composer offers only an HTTP or HTTPS URL, the app downloads it directly without browser cookies, credentials or a proxy (30-second timeout, at most 25 MB). Only public internet addresses outside this Mac and its directly connected networks are used, including after DNS lookups and redirects. It is staged privately until the runner imports it. |
-| Your Convex deployment | yours | Thread titles and status, all message text (each message cut at 8,000 characters), one line per tool call, the line a thread writes when its login runs out and it moves to another or waits (your other machines, your phone and your signed-in website are given those, never a shared page), projects, schedules, your logins' emails and usage, whether you're at the Mac, whether this machine is low on memory or disk, and the pictures you paste into a message, up to 10 MB each, so your own website and your other Macs can show them. Those go up as they are, in your deployment's file storage: unlike text, nothing can scrub a secret out of a picture, so a screenshot of something sensitive goes too. `"sync": { "pastedPictures": false }` in `runner.json` keeps them on this Mac. While someone has the website's Runners view open, this machine's CPU, memory and disk use, its processor model, operating system and time since it started, every 10 seconds; with nobody looking, none of that is sent. Photos and videos you send from the phone (compressed to MP4 on the phone; clips over 10 MB split into up to twelve 9 MB chunks, capped at 108 MB per video), and pictures you send from the Mac app to a thread on another of your Macs, deleted once that Mac has fetched them. When the app shows a thread from another of your Macs, this runner downloads the pictures pasted into its messages from the deployment's file storage (25 MB at most each) and hands them to the app; it keeps them in memory and writes none of them to disk. Pictures and videos agents put in their replies or pin, at most 10 MB each, for the phone to show. When you open a design review on the phone, its options' stills (shrunk to fit 10 MB if need be, the copy kept beside the review's own pictures), their videos, sounds and single HTML files up to 10 MB each (HTML is stored as plain bytes and runs only in the native sealed view), the agent's marks, and its words, choices and notes; a review you never open there stays on the Mac. Marks you draw on the phone come down with a small cut-out of the picture each, kept beside the review. Other images only for threads you share by link. Other tool output and files stay on the Mac, unless you move a thread to another of your machines: then the whole thread, sealed so only that machine can open it, goes through for as long as the move takes. Text has known secrets taken out first: see below. |
+| Your Convex deployment | yours | Thread titles and status, all message text (each message cut at 8,000 characters), one line per tool call, the line a thread writes when its login runs out and it moves to another or waits (your other machines, your phone and your signed-in website are given those, never a shared page), projects, schedules, your logins' emails and usage, whether you're at the Mac, whether this machine is low on memory or disk, and the pictures you paste into a message, up to 10 MB each, so your own website and your other Macs can show them. Those go up as they are, in your deployment's file storage: unlike text, nothing can scrub a secret out of a picture, so a screenshot of something sensitive goes too. `"sync": { "pastedPictures": false }` in `runner.json` keeps them on this Mac. While someone has the website's Runners view open, this machine's CPU, memory and disk use, its processor model, operating system and time since it started, every 10 seconds; with nobody looking, none of that is sent. Photos and videos you send from the phone (compressed to MP4 on the phone; clips over 10 MB split into up to twelve 9 MB chunks, capped at 108 MB per video), and pictures you send from the Mac app to a thread on another of your Macs, deleted once that Mac has fetched them. When the app shows a thread from another of your Macs, this runner downloads the pictures pasted into its messages from the deployment's file storage (25 MB at most each) and hands them to the app; it keeps them in memory and writes none of them to disk. Pictures and videos agents put in their replies or pin, at most 10 MB each, for the phone to show. When you open a design review on the phone, its options' stills (shrunk to fit 10 MB if need be, the copy kept beside the review's own pictures), their videos, sounds and single HTML files up to 10 MB each (HTML is stored as plain bytes and runs only in the native sealed view), the agent's marks, and its words, choices and notes; a review you never open there stays on the Mac. Marks you draw on the phone come down with a small cut-out of the picture each, kept beside the review. Your global `CLAUDE.md`, Claude's memory folders under your home folder and the memory vault's files, from your main Mac once a minute, with known secrets masked, only while you have another runner switched on in Settings > Runners to get them, and only those runners are given them back; after the last one is switched off nothing more goes up, and the deployment keeps the copy it already has (the Shared memory item above). Other images only for threads you share by link. Other tool output and files stay on the Mac, unless you move a thread to another of your machines: then the whole thread, sealed so only that machine can open it, goes through for as long as the move takes. Text has known secrets taken out first: see below. |
 | Convex (the Convex panel) | yours | Only for a thread in a Convex project, when its Convex panel opens: the runner's Convex CLI asks api.convex.dev for the project's deployments and a deploy key, the runner asks the deployment whether a kept key still works (`/api/check_admin_key`), and the panel loads Convex's embedded dashboard (dashboard-embedded.convex.dev) with that key. Sign in to Convex goes to auth.convex.dev. For a project on a local deployment (`CONVEX_DEPLOYMENT=local:...`, the one `convex dev` runs on this Mac) nothing is made on Convex: the runner reads the admin key the Convex CLI keeps in the project's `.convex/local/default/config.json`, asks `http://127.0.0.1:<port>` (the port in the project's env file) for `/instance_name` and `/api/check_admin_key`, and the app lets that one dashboard page talk to this Mac's own address (Chromium's loopback permission, given to no other page). (`runner/src/convex-keys.ts`, `desktop/web/src/panel_rules.rs`) |
 | Your other Macs, over ssh | yours | Only when you run `tb runner add <name> --ssh <host>` or `tb runner check --ssh <host>` on your first Mac: it reads that Mac's Threadbear `runner.json`, writes its id and the deployment's address there if it hasn't them, writes its new key into that Mac's `secrets/convex-key`, and looks whether that Mac has a deploy key, Convex panel keys or a Convex login (names only, never a key), through your own ssh setup with agent and port forwarding off (`runner/src/runner-keys.ts`). `tb runner audit` asks this Mac's runner for its threads' last seqs and your deployment for what the main key made. `tb runner rotate-owner` sets env vars on your deployment with your deploy key, and, if you give it a Convex team access token for that run (`CONVEX_TEAM_TOKEN`, never kept), asks api.convex.dev for the deployment's deploy keys (their names and dates) before it rotates. |
 | Your update build hosts, over ssh | yours | Only from the installed GPUI app, when `runner.json` has `updateBuildHosts` and main's `desktop/` has changed: a copy of your main's files to build it from, rsynced to `~/.cache/threadbear-check/gpui` (or `gpui-update` beside it after a timeout) on the first one that's a Mac and answers, and the two built binaries copied back (`desktop/scripts/stage-update.sh`) |
 | threadbear.mikecann.app | Mike (the What's new page) | Only in a fork, while one of Mike's releases is waiting: at each release check (every 6 hours) the runner reads `/changelog.json` (about 20 KB, 15-second timeout, nothing sent with it), and the GPUI app then downloads the pictures of the cards its Updates panel shows (at most 4 MB each, public addresses only), once each while it runs. Nothing from it is run or merged. |
-| GitHub | Mike's repo | Release tags fetched every 6 hours (15 minutes after a failed look); the fork at setup; from `tb land`, through your `gh`, a marked workflow's recent runs on main; after a thread pushes, runs `gh workflow run` or `gh run rerun`, or passes `waitForRuns` to `end_turn`, through your `gh`, the workflow runs it set off while any are queued or running (`runner/src/ci-runs.ts`); when you open a PR link or view Highlights' Pull requests in the desktop app, through your `gh`, that PR, its diff, its checks, its repo's merge settings, and the status/state of PRs a thread links to; while any PR's auto-fix wand is on, which it is from the start for a PR a thread opens in a repo of the login `gh` is signed in as (or one `prAutoFixAlso` names and `prAutoFixNever` doesn't) unless Settings > Code review > Pull requests is off (`"prAutoFix": false`) (`runner/src/pr-watch.ts`, state in `pr-watch.json`, optional rules in `~/.threadbear/pr-auto-fix.md`), a GraphQL look at the watched PRs that are due one, 40 to a call: each a minute apart in its first quiet hour, then every 5 minutes for a day, 15 for a week and hourly after, and a PR watched by itself is dropped after 30 quiet days; a check-up comment on Mike's check-ups Discussion, through your `gh`, only after you say Send on its card (`runner/src/checkup.ts`); and only when you press its button, a merge, close, reopen, review or the comment you typed (`runner/src/github-pr.ts`). A runner that publishes releases (`releases.publish`) also pushes a settled main and each release tag to your origin, reads that commit's Actions runs from api.github.com (no token), and starts each new release's Mac build through your `gh` (`runner/src/upstream.ts`) |
+| GitHub | Mike's repo | Release tags fetched every 6 hours (15 minutes after a failed look); the fork at setup; from `tb land`, through your `gh`, a marked workflow's recent runs on main; after a thread pushes, runs `gh workflow run` or `gh run rerun`, or passes `waitForRuns` to `end_turn`, through your `gh`, the workflow runs it set off while any are queued or running (`runner/src/ci-runs.ts`); when you open a PR link or view Highlights' Pull requests in the desktop app, through your `gh`, that PR, its diff, its checks, its repo's merge settings, who wrote its comments and reviews (their pictures' addresses, and whether each is a bot or you), their links and reactions, and the status/state of PRs a thread links to; when a thread's agent ends a turn Done, through your `gh`, whether the PRs it opened or pushed to are still open (`runner/src/loose-ends.ts`, `openPrsOf`); while any PR's auto-fix wand is on, which it is from the start for a PR a thread opens in a repo of the login `gh` is signed in as (or one `prAutoFixAlso` names and `prAutoFixNever` doesn't) unless Settings > Code review > Pull requests is off (`"prAutoFix": false`) (`runner/src/pr-watch.ts`, state in `pr-watch.json`, optional rules in `~/.threadbear/pr-auto-fix.md`), a GraphQL look at the watched PRs that are due one, 40 to a call: each a minute apart in its first quiet hour, then every 5 minutes for a day, 15 for a week and hourly after, and a PR watched by itself is dropped after 30 quiet days; a check-up comment on Mike's check-ups Discussion, through your `gh`, only after you say Send on its card (`runner/src/checkup.ts`); and only when you press its button, a merge, close, reopen, review or the comment you typed (`runner/src/github-pr.ts`). A runner that publishes releases (`releases.publish`) also pushes a settled main and each release tag to your origin, reads that commit's Actions runs from api.github.com (no token), and starts each new release's Mac build through your `gh` (`runner/src/upstream.ts`) |
 | index.crates.io | crates.io (Rust's package registry) | With the daily CEF check above, the installed Mac runner reads `/3/c/cef`, the list of published releases of cef-rs (CEF's Rust bindings), so the warning can say whether a newer CEF can be moved to yet. It sends nothing else and keeps only the newest version in `<home>/runner/web-runtime-check.json`. |
 | cef-builds.spotifycdn.com | Spotify (CEF's official builds) | The installed Mac runner, only while a web runtime is installed, reads `/index.json` once a day, a minute after starting if due, to warn when this release's CEF pin is over 14 days behind stable (or checks fail for 3 days). Dev runners/tests do not poll; `THREADBEAR_CLI_UPDATES=off` disables it too. It sends no user content and stores the check in `<home>/runner/web-runtime-check.json`. From the GPUI app, only when you press Install web runtime: one download of the pinned build (141 MB), which nothing is sent with. Threadbear will publish its own signed copy later. Chromium itself then goes online only for the pages the GPUI app's web panels show; its own background requests are off (`--disable-background-networking`), and an agent's html and diagrams reach nothing (`desktop/web/src/mac/sealed.rs`). |
 | downloads.claude.ai, registry.npmjs.org, github.com/openai/codex, Homebrew's API and download hosts | Anthropic, npm, OpenAI, Homebrew | CLI version checks and installs (Codex's archives come from its GitHub releases, verified against signed npm provenance or built-in pins); `npm ci` |
-| Anthropic, OpenAI | yours | Your threads, through the official CLIs on your own logins, and small jobs' text (titles, summaries, the librarian and fuzzy Wake when…) on whichever pool and provider order you pick in Settings > Models (Claude first, then Codex by default, using isolated `codex exec` with tools disabled). An approval card in a thread on Auto, with the thread's first and latest messages, goes to Opus through the same CLI so it can decide in your place. With Settings > Notifications > Quiet inbox (`"quietInbox": true`, off by default) on, when one of your own threads finishes with nothing for you, your last message to it and the agent's reply go to Opus (or Codex when the pool's Claude logins are out of room) through the same CLI to guess whether you needed to see it (not for a thread in a private folder). Unless you turn off Settings > Code review (`"labReview": false`), a thread's code change, with your message and the agent's reply, goes to your other provider's CLI as a review thread, as if you'd started one (or a fresh session of the same provider, with no other login). After a turn fails because the API couldn't be reached (or an ACP turn stalls while offline or after laptop sleep), the runner itself opens (and straight away closes) a verified TLS connection to that provider's API on port 443 (api.anthropic.com, chatgpt.com, api2.cursor.sh, cli-chat-proxy.grok.com, cloudcode-pa.googleapis.com, or for OpenCode the selected model vendor's API host — generativelanguage.googleapis.com, api.anthropic.com, api.openai.com, api.x.ai, openrouter.ai — falling back to opencode.ai): 5 seconds after, then twice as long each time up to once a minute (resetting to 5 seconds when the Mac wakes from sleep), for at most 24 hours, until one succeeds and the thread carries on. No application data is sent over it; through a proxy (`HTTPS_PROXY`), the proxy is asked to connect to that host (`runner/src/net-probe.ts`). |
+| Anthropic, OpenAI | yours | When you press Draft reply on a pull request, its title, description, latest comments and what's in the comment box go to Opus as a small job, with `~/.threadbear/pr-reply.md` (and the files it names) if you've written one. While its switch reads "PR + this thread", so do the last 40 messages of the thread beside it, without what its tools did, and never from a private folder (`runner/src/pr-draft.ts`). Your threads, through the official CLIs on your own logins, and small jobs' text (titles, summaries, the librarian and fuzzy Wake when…) on whichever pool and provider order you pick in Settings > Models (Claude first, then Codex by default, using isolated `codex exec` with tools disabled). An approval card in a thread on Auto, with the thread's first and latest messages, goes to Opus through the same CLI so it can decide in your place. With Settings > Notifications > Quiet inbox (`"quietInbox": true`, off by default) on, when one of your own threads finishes with nothing for you, your last message to it and the agent's reply go to Opus (or Codex when the pool's Claude logins are out of room) through the same CLI to guess whether you needed to see it (not for a thread in a private folder). Unless you turn off Settings > Code review (`"labReview": false`), a thread's code change, with your message and the agent's reply, goes to your other provider's CLI as a review thread, as if you'd started one (or a fresh session of the same provider, with no other login). After a turn fails because the API couldn't be reached (or an ACP turn stalls while offline or after laptop sleep), the runner itself opens (and straight away closes) a verified TLS connection to that provider's API on port 443 (api.anthropic.com, chatgpt.com, api2.cursor.sh, cli-chat-proxy.grok.com, cloudcode-pa.googleapis.com, or for OpenCode the selected model vendor's API host — generativelanguage.googleapis.com, api.anthropic.com, api.openai.com, api.x.ai, openrouter.ai — falling back to opencode.ai): 5 seconds after, then twice as long each time up to once a minute (resetting to 5 seconds when the Mac wakes from sleep), for at most 24 hours, until one succeeds and the thread carries on. No application data is sent over it; through a proxy (`HTTPS_PROXY`), the proxy is asked to connect to that host (`runner/src/net-probe.ts`). |
 | Anthropic | yours | To update Usage, the runner asks Claude Code for plan limits without a model turn. It checks for stale readings a minute after startup and every ten minutes, and when you open or refresh Usage. The CLI uses its regular sign-in and skips the local transcript scan. A year-long token still runs your turns. |
 | OpenCode's Zen (opencode.ai), models.dev, and whichever providers you've logged it into | theirs | Only with a thread on OpenCode: that thread's prompts and tool output, through the official CLI, and small jobs' text when a pool with OpenCode logins is picked for them in Settings (according to your provider order, or when earlier providers in the pool are out of room) |
 | Cursor (api2.cursor.sh) | theirs | Only with a thread on Cursor: the same, on your own login. Only if you've saved a Cursor user API key as `<data dir>/secrets/cursor-api-key` (or set `CURSOR_API_KEY` for the runner), every 10 minutes and soon after each Cursor turn: the key traded for an access token (`/auth/exchange_user_api_key`), then that token asks Cursor's dashboard for the share of your plan used, your plan's name and your account's email (`GetCurrentPeriodUsage`, `GetPlanInfo`, `GetMe`). Nothing else is sent, the token isn't kept, and with no key nothing goes (`runner/src/adapters/acp/cursor-usage.ts`). With no key, the same-timetabled quota read starts `cursor-agent` in a pty for its `/usage` panel instead |
 | xAI (cli-chat-proxy.grok.com and Grok's other services) | theirs | Only with a thread on Grok: the same, on your own login, and small jobs' text when a pool with Grok logins is picked for them in Settings (according to your provider order, or when earlier providers in the pool are out of room). After a Grok turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cli-chat-proxy.grok.com as it does for the others |
 | Google (cloudcode-pa.googleapis.com and Antigravity's other services) | theirs | With a thread on Gemini: the same, on your own Google login. When Gemini is set up, also its every-10-minute `/usage` read, which asks Google for your plan's quota. After a Gemini turn fails because the API couldn't be reached, the runner opens (and closes) a connection to cloudcode-pa.googleapis.com as it does for the others |
 | Cognition (server.codeium.com and Devin's other services) | theirs | Only with a thread on Devin: the same, on your own Devin login (its models, SWE-2.1 among them, are the ones your Devin plan offers). When Devin is set up, also its every-10-minute quota read, which starts `devin` in a pty for its status line. After a Devin turn fails because the API couldn't be reached, the runner opens (and closes) a connection to server.codeium.com as it does for the other agents |
-| Fly.io (api.machines.dev) | yours, if you set it up | The optional [personal runner setup script](cloud-runner.md) calls this API directly to list and create a volume and machine in a dedicated Fly app. If you enable automatic wake, the provisioning computer uses flyctl and the Convex CLI to give your deployment read and power access for that machine. With `--watch`, it renews that access at half the requested lifetime. For private usage estimates Convex reads recent machine events on boot and after shutdown. While awake, the runner also arranges a delayed read every 15 minutes in case of a crash. It can start the machine when work is queued. For per-thread virtual runners, only from your Convex deployment, and only once you've made a virtual runner there (`boxes:setRunnerService`, docs/virtual-runners.md) and set `FLY_API_TOKEN` and `FLY_APP` on the deployment. It makes, pauses, resumes, lists and deletes a Fly Machine for each thread on a virtual runner (`convex/boxService.ts`, `convex/boxProviders/fly.ts`), and every 5 minutes lists them to delete any nobody wants. A machine's environment holds only your deployment's address and a single-use boot token that lapses in 10 minutes, and its tags name the box's rows. |
+| Fly.io (api.machines.dev, api.fly.io) | yours, if you set it up | The optional [personal runner setup script](cloud-runner.md) calls this API directly to list and create a volume and machine in a dedicated Fly app. If you enable automatic wake, the provisioning computer uses flyctl and the Convex CLI to give your deployment read and power access for that machine. With `--watch`, it renews that access at half the requested lifetime. For private usage estimates Convex reads recent machine events on boot and after shutdown. While awake, the runner also arranges a delayed read every 15 minutes in case of a crash. It can start the machine when work is queued. With the `cloudRunner` experiment on, setting up a [cloud runner](cloud-runner.md) calls Fly from your Mac (`api.fly.io`, `runner/src/fly-connect.ts`): it starts a browser sign-in, lists your organizations, makes one app and a key for that app, and ends the sign-in, which is never written to disk. It also asks GitHub (`codeload.github.com`) that this release is there. Your Convex deployment keeps the app's key sealed, and with it makes, starts and deletes the one machine and disk in that app. It starts it only when work is queued, and reads recent machine events on boot, after shutdown and every 15 minutes while it's awake, for private usage estimates. For per-thread virtual runners, only from your Convex deployment, and only once you've made a virtual runner there (`boxes:setRunnerService`, docs/virtual-runners.md) and set `FLY_API_TOKEN` and `FLY_APP` on the deployment. It makes, pauses, resumes, lists and deletes a Fly Machine for each thread on a virtual runner (`convex/boxService.ts`, `convex/boxProviders/fly.ts`), and every 5 minutes lists them to delete any nobody wants. A machine's environment holds only your deployment's address and a single-use boot token that lapses in 10 minutes, and its tags name the box's rows. |
 | Mike's push relay | Mike's | Only when a paired iPhone or Android phone gets a notification (an Android phone's goes on to Google's Firebase Cloud Messaging, from the relay). It's sent from your Convex deployment, not the Mac. The text is encrypted for the phone; the relay sees the device token and thread id (`convex/push.ts`, `docs/push-relay.md`). The first time, your deployment registers with it, giving its own address; the relay keeps that address and checks it by posting a one-time code back to your deployment's `/relay/verify` (`convex/http.ts`). A deployment with an Apple push key of its own (`APNS_*` env vars) sends iPhone notifications straight to Apple's push service instead. |
 | A UnifiedPush server (ntfy.sh or whichever distributor the phone uses) | the distributor's | Only with the Android app's F-Droid build paired: each notification is posted from your Convex deployment, not the Mac, to the https address the phone's distributor gave it, encrypted so the server sees neither the text nor the thread (`convex/push.ts` `sendWebPush`, `docs/push-relay.md`, "UnifiedPush"). Private and local addresses are refused. |
 | A Connectors gateway | whoever runs it | Only if one is set in `runner.json` or `~/.claude.json`. Its `/health` every few minutes, and once more at the end of a turn where a call to one of its services failed, to see if it needs signing in |
@@ -1839,6 +1914,13 @@ re-checked as each session starts
 and pass trusted `mcp.json` servers into new threads. Turning a plugin off or
 removing it removes its Threadbear-managed skill symlinks and stops injecting
 its MCP servers.
+
+With the **Plugins** experiment on, a plugin can add buttons and panels too
+(docs/protocol/plugins.md). `agent-plugins.json` then also holds what you allowed
+each to reach, the projects it's on for and its last ten versions, with a
+read-only copy of each version in `agent-plugins-snapshots/`. The runner reads
+`.threadbear/plugins.json` at the top of the repos your threads are in, and the
+folders of the plugins it suggests, to list them. It runs none of them.
 
 For a new stable Codex release, Threadbear checks the launcher and platform
 package against signed provenance from the npm registry. It verifies the

@@ -75,7 +75,13 @@ through a patch. That is what the rest of this section holds.
   must be approved in their own repo (below, "The short list of shell").
 - A runner's first start with patch trust (no `patch-trust.json` yet)
   trusts the repos of every thread's folder and every project's, since it
-  was already running them.
+  was already running them. A virtual runner's box skips this step,
+  including on restore. It has no always-trusted checkout. It keeps
+  approvals in `box-patch-trust.json` and its companion files because
+  older boxes recorded automatic trust for their clones in the original files.
+  In a box, approval covers just the named patch at that path and the
+  hash of its contents and dependencies. A different version waits
+  for approval, even if a Full access agent made the change.
 - Carried over: the first start with repo trust (no
   `patch-trust-repos.json`) makes every repo with a patch version trusted
   in `patch-trust.json` a trusted repo, so you see no new asks (not one
@@ -906,7 +912,7 @@ access none of this changes anything.
 | `convex` | a folder with `convex/` and a `package.json` or `convex.json` beside it (a bare folder called `convex` isn't enough) | `convex.dashboard`, a `url` panel: `https://dashboard.convex.dev/d/<name>` for the `CONVEX_DEPLOYMENT` in `.env.local` (then `.env`), `http://127.0.0.1:6790` for an anonymous local deployment, the dashboard's front page with no deployment yet. A cloud deployment's panel also has `convex`, with the deployment's URL from the `.env.local` (then `.env`) line ending `CONVEX_URL` (`CONVEX_URL`, `VITE_CONVEX_URL`, ...). Only those lines of the file are read, and a file over 64 KB is skipped as if it weren't there |
 | `xcode` | a folder with an `.xcodeproj` or `.xcworkspace` | `xcode.simulator`, an `image` panel drawn by `panels.render` |
 | `worktree` | a thread with a worktree of its own (see Worktrees) | no panel: the action `worktree.land`, "Land", which runs `tb land` |
-| `council` | a thread whose council is running, or one waiting on the user with a choice while the `council` experiment is on (threads.md, "A council") | no panel: while one runs, the prompt actions `council.finish`, "Finish now", and `council.stop`, "Stop council", which send `/council finish` and `/council stop`; on a card with a choice, `council.ask`, "Ask the council", whose message asks the thread's agent to put the open question to the council |
+| `council` | a thread waiting on the user with a choice while the `council` experiment is on, with no council running (threads.md, "A council") | no panel: on a card with a choice, `council.ask`, "Ask the council", whose message asks the thread's agent to put the open question to the council |
 
 A client shows what it can: a `url` panel in a web view, an `image` panel
 by asking `panels.render` now and then while it's on screen, a `list`

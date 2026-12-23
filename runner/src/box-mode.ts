@@ -308,7 +308,7 @@ export function repoFolderName(origin: string): string {
   return /^[A-Za-z0-9._-]+$/.test(name) && !name.startsWith('.') ? name : 'repo';
 }
 
-export type Cloner = (url: string, to: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+export type Cloner = (url: string, to: string, destination?: 'box') => Promise<{ ok: true } | { ok: false; reason: string }>;
 export type Downloader = (url: string) => Promise<Buffer>;
 
 // The last save, from file storage: https (or this machine), no redirects,
@@ -325,9 +325,8 @@ async function downloadSave(url: string, fetchFn: typeof fetch = fetch): Promise
 
 /**
  * The thread's folder: the repo cloned into `workRoot` on its base branch
- * (and, with no save, that's all: the thread's `create` makes its worktree
- * as a new thread in that repo would, the repo's own patch trusted as the
- * runner's own checkout is), or the last save restored on top of the clone.
+ * or the last save restored on top of the clone. Neither operation grants
+ * trust to the repo's patches.
  *
  * Done once per box, and only by the start that traded the boot token
  * (`fresh`), into an empty place: a runner that starts again finds it done
@@ -353,7 +352,7 @@ export async function prepareBoxFolder(o: { secrets: BoxSecrets; fresh: boolean;
   const there = [checkout, `${checkout}-threads`, paths.thread(o.home, s.threadId)].filter((p) => fs.existsSync(p));
   if (there.length) throw new BoxFolderBroken(`the place for its folder isn't empty, so nothing is cloned or restored over it. ${found()}`);
   fs.mkdirSync(o.workRoot, { recursive: true });
-  const cloned = await (o.clone ?? cloneRepo)(s.repo.origin, checkout);
+  const cloned = await (o.clone ?? cloneRepo)(s.repo.origin, checkout, 'box');
   if (!cloned.ok) throw new Error(cloned.reason);
   const top = realpath(checkout);
   const on = await git(top, ['rev-parse', '--abbrev-ref', 'HEAD']);
