@@ -444,7 +444,11 @@ impl ThreadPane {
                     line = line.child(
                         mark_box()
                             .id(("queued", ix))
-                            .tip_own("Waiting for the current turn to finish")
+                            .tip_own(if self.summary.cloud_start.is_some() {
+                                "Goes once this thread starts on Cloud"
+                            } else {
+                                "Waiting for the current turn to finish"
+                            })
                             .child(parts::icon("clock", 14., quiet)),
                     )
                 }
