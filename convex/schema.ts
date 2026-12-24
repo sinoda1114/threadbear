@@ -358,7 +358,7 @@ export const threadFields = {
   // state a newer runner adds doesn't turn the row down.
   waitState: v.optional(v.string()),
   // The short source whose outside-content hold is on it (email, github),
-  // since API 176: backend checks a runner request against this, so the
+  // since API 179: backend checks a runner request against this, so the
   // asking runner's own say-so can't drop a hold the row knows.
   outside: v.optional(v.string()),
   // When the turn under way started, for a working row's timer. Since API 170.

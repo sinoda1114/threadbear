@@ -7077,6 +7077,8 @@ export class Runner {
     const st = this.mustGet(threadId);
     const i = st.rec.queue.findIndex((q) => q.turnId === turnId);
     if (i < 0) throw new RpcError(ErrorCode.badParams, 'That message is no longer queued.');
+    // Cloud may have been asked for it (cloud-starts.ts): its words would run in both places.
+    if (st.rec.cloudStart) throw new RpcError(ErrorCode.badParams, 'This thread is waiting to start on Cloud. Run it here first.');
     const q = st.rec.queue[i]!;
     const ordinary = (q.origin === undefined || q.origin === 'phone')
       && !q.scheduleId

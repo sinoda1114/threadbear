@@ -630,9 +630,9 @@ test('ConvexSync carries legacy page hashes only to a backend that can move them
     cs.stop();
     return calls;
   };
-  // Mike's 157 to 159 are other features: this one starts at 177.
-  for (const older of [159, 176]) assert.equal('migrateFrom' in (await heard(older))[0], false, `API ${older}`);
-  for (const newer of [177, BACKEND_API_VERSION]) assert.deepEqual((await heard(newer))[0].migrateFrom, [legacy], `API ${newer}`);
+  // Mike's 157 to 159 and 175 to 177 are other features: this one starts at 180.
+  for (const older of [159, 177, 179]) assert.equal('migrateFrom' in (await heard(older))[0], false, `API ${older}`);
+  for (const newer of [180, BACKEND_API_VERSION]) assert.deepEqual((await heard(newer))[0].migrateFrom, [legacy], `API ${newer}`);
 
   // A sync's answer carries the move through too: the Live pages list uses it
   // to drop the copy it still has under the old hash.
@@ -770,7 +770,7 @@ test('ConvexSync lists hosted pages only from an owner backend of API 137, with 
   old.cs.stop();
 });
 
-for (const [apiVersion, paged] of [[159, false], [174, false], [175, true], [BACKEND_API_VERSION, true]] as const) test(`ConvexSync ${paged ? 'pages through' : 'asks once for'} hosted pages on an API ${apiVersion} backend`, async () => {
+for (const [apiVersion, paged] of [[159, false], [175, false], [177, false], [178, true], [BACKEND_API_VERSION, true]] as const) test(`ConvexSync ${paged ? 'pages through' : 'asks once for'} hosted pages on an API ${apiVersion} backend`, async () => {
   const h = makeHarness();
   const cursors: unknown[] = [];
   const row = (n: number) => ({ url: `https://test.convex.site/a/${String(n).repeat(32)}`, title: `Page ${n}`, visibility: 'public', hasTables: false });

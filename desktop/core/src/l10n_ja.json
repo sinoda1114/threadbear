@@ -81,6 +81,7 @@
   "Starting the thread": "スレッドを開始しています",
   "Sending to the runner": "runner に送っています",
   "Waiting for the current turn to finish": "現在のターンの終了を待っています",
+  "Goes once this thread starts on Cloud": "このスレッドがクラウドで始まると送信されます",
   "Show today by the hour, or the last 7 days by the day": "今日を時間別、または過去7日間を日別で表示",
   "Needed from you": "対応が必要です",
   "Decision needed": "判断が必要です",

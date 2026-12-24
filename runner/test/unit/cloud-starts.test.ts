@@ -77,6 +77,16 @@ function make(home?: string, over: Partial<Cloud> = {}) {
   return { ...h, cloud, READY, starts, start, step, wait, until, gone };
 }
 
+test('a message waiting to start on Cloud is not split into a thread here, as it would run in both places', () => {
+  const s = make();
+  const t = s.start();
+  const threads = s.runner.threads.size;
+  const { turnId } = s.runner.threads.get(t.id)!.rec.queue[0]!;
+  assert.throws(() => s.runner.splitQueued(t.id, turnId), /waiting to start on Cloud\. Run it here first/);
+  assert.equal(s.runner.threads.size, threads);
+  assert.deepEqual(s.runner.threads.get(t.id)!.rec.queue.map((q) => q.turnId), [turnId]);
+});
+
 test('it starts on Cloud with its repo, login and words, and the thread here says where it went', async () => {
   const s = make();
   const t = s.start();
