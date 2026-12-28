@@ -150,6 +150,9 @@ export const PROJECT_ACTIVITY_MS = 10 * 60_000;
 // a day). The runner that made the reading still writes it at once, which is
 // what the others read; a copy on this row is only what a phone shows.
 export const USAGE_COPY_MS = 10 * 60_000;
+// A reset count's reading time still matters to other runners' newest-read
+// comparison, but time alone needn't rewrite the login on every reading.
+const RESET_READING_HOLD_MS = 10 * 60_000;
 // How long a start with a saved record waits before comparing rows with it. A
 // thread's patch links load a moment after the runner starts, so comparing at
 // once sees every thread with links as changed (464 of Mike's 716, each start).
@@ -2513,12 +2516,13 @@ export class ConvexSync {
   private projectsSent?: Map<string, [string, string, string?]>;
   private projectActivityAt = -Infinity;
   private projectsTimer?: TimerHandle;
-  // Each account as the backend has it, id -> digest without usage.readAt.
+  // Each account as sent: full and material digests, joined by a colon.
   private accountsSent?: Map<string, string>;
   private accountCopiedAt = new Map<string, number>();
   // Logins with a copied reading waiting. Its own reading after that goes even
   // if it matches what's up: otherwise the row's old time says the copy's newer.
   private accountCopyHeld = new Set<string>();
+  private accountResetDue = new Map<string, number>();
   private accountsTimer?: TimerHandle;
   // Project pictures (ICONS_API_VERSION): what the mirror has, projectId ->
   // picture name, read from it once; and whether the list has changed since
@@ -2783,6 +2787,7 @@ export class ConvexSync {
     this.holding = opts.hold === true;
     this.projectsSent = undefined;
     this.accountsSent = undefined;
+    this.accountResetDue.clear();
     this.full = true;
     this.sharesDue = true;
     this.seedFromCache();
@@ -5062,6 +5067,7 @@ export class ConvexSync {
     this.lastWrite.clear();
     this.projectsSent = undefined;
     this.accountsSent = undefined;
+    this.accountResetDue.clear();
     this.full = true;
     this.catchUpDue = false;
     for (const t of this.deps.runner.list(ALL)) this.mark(t);
@@ -5352,63 +5358,90 @@ export class ConvexSync {
     }
   }
 
-  // As projects: the whole list when the backend can't take less, or when
-  // this is the first this runner knows of what it has; else what changed.
-  // A reading's time isn't a change: Token Stats reads every few minutes
-  // whether or not a window has moved, and nothing shows it from the mirror.
-  // Nor is which source it came from, on its own.
+  // The first send is the full list. After that, only changed accounts go.
+  // A reading's time or source alone is ignored, except for the reset count's
+  // own reading time, which is sent after a hold unless other fields move.
   private async sendAccounts(list: Account[], v: number): Promise<void> {
-    const key = this.deps.key;
-    const docs = list.map((a) => toAccountDoc(a, v));
-    const entry = (d: (typeof docs)[number]) => {
-      const u = d.usage as Record<string, unknown> | undefined;
-      if (!u) return digest(JSON.stringify(d));
-      const { readAt: _readAt, source: _source, ...usage } = u;
-      return digest(JSON.stringify({ ...d, usage }));
-    };
+    const docs = list.map((a) => {
+      const doc = toAccountDoc(a, v);
+      const u = doc.usage as Account['usage'];
+      const { readAt: _readAt, source, ...usage } = u ?? {};
+      const full = digest(JSON.stringify(u ? { ...doc, usage } : doc));
+      let material = full;
+      if (u?.resets?.readAt !== undefined) {
+        const { readAt: _resetReadAt, ...resets } = u.resets;
+        material = digest(JSON.stringify({ ...doc, usage: { ...usage, resets } }));
+      }
+      return { doc, id: a.id, source, blocked: u?.blocked, full, material, entry: `${full}:${material}` };
+    });
     const sent = this.accountsSent;
     const now = this.deps.clock.now();
-    let copyWaits = Infinity;
-    const changed = sent
-      ? docs.filter((d) => {
-          const id = d.id as string;
-          const u = d.usage as { source?: string; blocked?: boolean } | undefined;
-          if (sent.get(id) === entry(d)) {
-            const heldOwn = this.accountCopyHeld.has(id) && u?.source !== 'shared';
-            this.accountCopyHeld.delete(id);
-            return heldOwn;
-          }
-          // Blocked goes at once: that's what a phone's picker most needs to know.
-          if (u?.source !== 'shared' || u.blocked) {
-            this.accountCopyHeld.delete(id);
-            return true;
-          }
-          const due = (this.accountCopiedAt.get(id) ?? -Infinity) + USAGE_COPY_MS;
-          if (now >= due) {
-            this.accountCopiedAt.set(id, now);
-            this.accountCopyHeld.delete(id);
-            return true;
-          }
-          this.accountCopyHeld.add(id);
-          copyWaits = Math.min(copyWaits, due);
+    const copied = new Set<string>();
+    let nextDue = Infinity;
+    const changed = sent ? docs.filter(({ id, source, blocked, full, material, entry }) => {
+      const previous = sent.get(id);
+      const heldOwn = this.accountCopyHeld.has(id) && source !== 'shared';
+      if (previous === entry || previous === full) {
+        // Older caches have only the full digest. Learn the material one
+        // when the live account already matches what the cache remembers.
+        sent.set(id, entry);
+        this.accountResetDue.delete(id);
+        this.accountCopyHeld.delete(id);
+        return heldOwn;
+      }
+      if (!heldOwn && previous?.endsWith(`:${material}`)) {
+        const due = this.accountResetDue.get(id) ?? now + RESET_READING_HOLD_MS;
+        this.accountResetDue.set(id, due);
+        if (now < due) {
+          nextDue = Math.min(nextDue, due);
           return false;
-        })
-      : docs;
-    if (copyWaits !== Infinity && !this.accountsTimer) {
-      this.accountsTimer = this.deps.clock.setTimeout(() => {
-        this.accountsTimer = undefined;
-        this.dirtyLists.add('accounts');
-        this.scheduleFlush();
-      }, Math.max(0, copyWaits - now));
-    }
-    const ids = new Set(docs.map((d) => d.id as string));
+        }
+      } else {
+        this.accountResetDue.delete(id);
+      }
+      // An original reading or a block bypasses the hold for copied readings.
+      if (source !== 'shared' || blocked) return true;
+      const due = (this.accountCopiedAt.get(id) ?? -Infinity) + USAGE_COPY_MS;
+      if (now >= due) {
+        copied.add(id);
+        return true;
+      }
+      this.accountCopyHeld.add(id);
+      nextDue = Math.min(nextDue, due);
+      return false;
+    }) : docs;
+
+    this.accountsTimer?.cancel();
+    this.accountsTimer = nextDue === Infinity ? undefined : this.deps.clock.setTimeout(() => {
+      this.accountsTimer = undefined;
+      this.dirtyLists.add('accounts');
+      this.scheduleFlush();
+    }, Math.max(0, nextDue - now));
+
+    const ids = new Set(docs.map(({ id }) => id));
     const removed = sent ? [...sent.keys()].filter((id) => !ids.has(id)) : [];
     if (sent && !changed.length && !removed.length) return;
-    const went = new Set(changed.map((d) => d.id as string));
-    if (sent && v >= ACCOUNTS_DIFF_API_VERSION) await this.post('mutation', 'sync:upsertAccounts', { key, runnerId: this.runnerId, accounts: changed, removed });
-    else await this.post('mutation', 'sync:setAccounts', { key, runnerId: this.runnerId, accounts: docs });
-    // A copy still waiting stays different from what's remembered, so it goes when due.
-    this.accountsSent = new Map(docs.filter((d) => !sent || went.has(d.id as string) || sent.has(d.id as string)).map((d) => [d.id as string, !sent || went.has(d.id as string) ? entry(d) : (sent.get(d.id as string) ?? entry(d))]));
+    const key = this.deps.key;
+    const diff = sent && v >= ACCOUNTS_DIFF_API_VERSION;
+    const written = diff ? changed : docs;
+    const accounts = written.map(({ doc }) => doc);
+    if (diff) await this.post('mutation', 'sync:upsertAccounts', { key, runnerId: this.runnerId, accounts, removed });
+    else await this.post('mutation', 'sync:setAccounts', { key, runnerId: this.runnerId, accounts });
+
+    const next = new Map(sent);
+    for (const id of removed) {
+      next.delete(id);
+      this.accountResetDue.delete(id);
+      this.accountCopyHeld.delete(id);
+      this.accountCopiedAt.delete(id);
+    }
+    for (const { id, entry } of written) {
+      next.set(id, entry);
+      this.accountResetDue.delete(id);
+      this.accountCopyHeld.delete(id);
+      if (copied.has(id)) this.accountCopiedAt.set(id, now);
+    }
+    this.accountsSent = next;
     this.noteSent();
   }
 

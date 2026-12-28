@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { v } from 'convex/values';
+import { convexToJson, v } from 'convex/values';
 import * as imageBudget from '../../src/image-budget.ts';
 import * as artifactTables from '../../src/artifact-tables.ts';
 import * as archiveFormat from '../../src/archive-format.ts';
@@ -97,7 +97,7 @@ const fakes: Record<string, Record<string, unknown>> = {
   '../runner/src/task-view-limits': taskViewLimits,
   '../runner/src/archive-format': archiveFormat,
   '../runner/src/archive-segment': archiveSegment,
-  'convex/values': { v, ConvexError },
+  'convex/values': { convexToJson, v, ConvexError },
   // An http.ts's router keeps its routes, so a test can call one's handler
   // (relay-clear.test.ts plays the relay's /clear).
   'convex/server': {

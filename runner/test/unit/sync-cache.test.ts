@@ -590,6 +590,96 @@ test('accounts: only the login that changed goes, and a reading time alone is no
   await sync.stop();
 });
 
+test('accounts: reset reading times are batched and a usage change carries the latest time', async () => {
+  const s = setup();
+  const sync = s.make();
+  const t0 = '2026-11-05T00:00:00Z', t1 = '2026-11-05T00:01:00Z', t2 = '2026-11-05T00:02:00Z';
+  const t3 = '2026-11-05T00:03:00Z', t4 = '2026-11-05T00:04:00Z', t5 = '2026-11-05T00:05:00Z';
+  const hold = 10 * 60_000;
+  const publish = async (readAt: string, remainingPercent = 50, blocked = false, available = 1, nextExpiresAt?: string) => {
+    const usage = { windows: [{ kind: 'weekly' as const, title: 'Week', remainingPercent }], readAt, source: 'live' as const, blocked, resets: { available, nextExpiresAt, readAt } };
+    s.h.runner.publish({ method: 'accounts.updated', params: { accounts: [{ id: 'a', provider: 'claude', title: 'A', configDir: s.h.home, usage }] } });
+    await sync.flushNow();
+  };
+  const sent = () => s.named('sync:upsertAccounts').map((c) => (c.args.accounts as { usage: { resets: { readAt: string } } }[])[0]!.usage.resets.readAt);
+
+  try {
+    sync.start();
+    await settle();
+    await publish(t0);
+    await publish(t1);
+    s.h.clock.advance(5 * 60_000);
+    await settle();
+    await publish(t2);
+    assert.deepEqual(sent(), [], 'neither reading time goes up early');
+    s.h.clock.advance(5 * 60_000 + 3000);
+    await settle();
+    await sync.flushNow();
+    assert.deepEqual(sent(), [t2], 'the original deadline sends only the newest time');
+
+    await publish(t3);
+    assert.deepEqual(sent(), [t2]);
+    await publish(t3, 48);
+    assert.deepEqual(sent(), [t2, t3], 'remaining quota goes straight away');
+    await publish(t4, 48);
+    assert.deepEqual(sent(), [t2, t3]);
+    await publish(t4, 48, true);
+    assert.deepEqual(sent(), [t2, t3, t4], 'a block goes straight away');
+    await publish(t5, 48, true);
+    assert.deepEqual(sent(), [t2, t3, t4], 'a new time alone still waits while blocked');
+    await publish(t5, 48, true, 0);
+    assert.deepEqual(sent(), [t2, t3, t4, t5], 'a reset count goes straight away');
+    await publish(t5, 48, true, 0, '2026-11-06T00:00:00Z');
+    assert.deepEqual(sent(), [t2, t3, t4, t5, t5], 'a reset expiry goes straight away');
+
+    s.h.clock.advance(hold + 3000);
+    await settle();
+    await sync.flushNow();
+    assert.deepEqual(sent(), [t2, t3, t4, t5, t5], 'already sent readings leave no write waiting');
+  } finally {
+    await sync.stop();
+  }
+});
+
+test('accounts: a reset reading time still waits after restart and a failed send is retried', async () => {
+  const s = setup();
+  let sync = s.make();
+  const first = '2026-11-05T00:00:00Z';
+  const latest = '2026-11-05T00:01:00Z';
+  const publish = async (readAt: string) => {
+    s.h.runner.publish({
+      method: 'accounts.updated',
+      params: { accounts: [{ id: 'a', provider: 'claude', title: 'A', configDir: s.h.home, usage: { windows: [], readAt, source: 'live', resets: { available: 1, readAt } } }] },
+    });
+    await sync.flushNow();
+  };
+  const sent = () => s.named('sync:upsertAccounts').map((c) => (c.args.accounts as { usage: { resets: { readAt: string } } }[])[0]!.usage.resets.readAt);
+
+  try {
+    sync.start();
+    await settle();
+    await publish(first);
+    await sync.stop();
+    sync = s.make();
+    sync.start();
+    await settle();
+    await publish(latest);
+    assert.deepEqual(sent(), [], 'the cache carries the comparison across a restart');
+
+    s.failing.value = 'sync:upsertAccounts';
+    s.h.clock.advance(10 * 60_000 + 3000);
+    await settle();
+    assert.deepEqual(sent(), [latest], 'the timer attempts the queued update');
+    s.failing.value = undefined;
+    await sync.flushNow();
+    assert.deepEqual(sent(), [latest, latest], 'retry the due reading after a failed send');
+    await sync.flushNow();
+    assert.deepEqual(sent(), [latest, latest], 'a successful retry clears the pending update');
+  } finally {
+    await sync.stop();
+  }
+});
+
 test('a reading copied from another runner goes at most every ten minutes; its own at once', async () => {
   const s = setup();
   const acct = (remainingPercent: number, source: string, blocked = false) => ({ id: 'a', provider: 'claude', title: 'a', usage: { windows: [{ kind: 'week', title: 'Week', remainingPercent }], readAt: 'x', source, ...(blocked ? { blocked: true } : {}) } });
