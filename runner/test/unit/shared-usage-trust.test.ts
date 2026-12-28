@@ -243,6 +243,28 @@ test('sharedUsage reads usageReadings once filled, and they follow every account
   assert.equal(((await s.ctx.db.query('usageReadings').collect()) as unknown as Reading[]).filter((r) => r.runnerId === 'desk00000001').length, 1);
 });
 
+test('replaying an account update skips both stored rows, even with reordered fields', async (t) => {
+  const s = await setup();
+  const runner = { key: OWNER, runnerId: LAPTOP };
+  const u = usage({ readAt: iso(Date.now() - 60_000), week: 60 });
+  const a = { ...account('a', MINE, u), note: 'remove me', models: [{ id: 'm', title: 'Model' }] };
+  await call(s.ctx, sync.setAccounts, { ...runner, accounts: [a] });
+  const replace = t.mock.method(s.ctx.db, 'replace');
+  const send = (doc: Record<string, unknown>) => call(s.ctx, sync.upsertAccounts, { ...runner, accounts: [doc], removed: [] });
+
+  await send({ ...a, models: [{ title: 'Model', id: 'm' }], usage: { source: u.source, readAt: u.readAt, windows: u.windows } });
+  assert.equal(replace.mock.callCount(), 0);
+  const { note: _note, ...withoutNote } = a;
+  await send(withoutNote);
+  assert.equal(replace.mock.callCount(), 1, 'an omitted optional field is still removed');
+  assert.equal(s.rows('accounts')[0]?.note, undefined);
+
+  const newer = { ...u, windows: [{ ...u.windows[0]!, remainingPercent: 59 }] };
+  await send({ ...withoutNote, usage: newer });
+  assert.equal(replace.mock.callCount(), 3, 'changed usage still replaces both rows');
+  assert.deepEqual(s.rows('usageReadings')[0]?.usage, newer);
+});
+
 test('refreshing one login costs the same with one or twenty logins on the runner', async () => {
   const s = await setup();
   const runner = { key: MINI_KEY, runnerId: MINI };

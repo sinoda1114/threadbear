@@ -5,7 +5,7 @@ import { boundedReviewResult } from './reviewResult';
 // runner key (lib.ts). Rows are current state, so writing the same thing
 // twice is harmless, and a runner that was offline writes each changed
 // row once when it's back.
-import { ConvexError, v, type GenericValidator, type Infer } from 'convex/values';
+import { ConvexError, convexToJson, v, type GenericValidator, type Infer, type Value } from 'convex/values';
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { cloudPlace, type CloudPlace } from './cloudControl';
@@ -4099,6 +4099,11 @@ async function fillReadings(ctx: MutationCtx): Promise<void> {
   for await (const a of ctx.db.query('accounts')) await putReading(ctx, a.runnerId, a);
   await ctx.db.insert('backendMarks', { name: READINGS_FILLED, at: Date.now() });
 }
+// Convex's encoding compares object fields independent of their input order.
+function sameAccountValue(a: Value, b: Value): boolean {
+  return JSON.stringify(convexToJson(a)) === JSON.stringify(convexToJson(b));
+}
+
 // An account's reading as its row now has it: written, left as it is, or
 // taken out when the row has no email or reading (or is gone).
 async function putReading(ctx: MutationCtx, runnerId: string, a: { id: string; provider: string; email?: string; usage?: UsageDoc }): Promise<void> {
@@ -4109,7 +4114,7 @@ async function putReading(ctx: MutationCtx, runnerId: string, a: { id: string; p
   }
   const row = { runnerId, accountId: a.id, provider: a.provider, email: a.email, usage: a.usage };
   if (!existing) await ctx.db.insert('usageReadings', row);
-  else if (existing.provider !== row.provider || existing.email !== row.email || JSON.stringify(existing.usage) !== JSON.stringify(row.usage)) await ctx.db.replace('usageReadings', existing._id, row);
+  else if (existing.provider !== row.provider || existing.email !== row.email || !sameAccountValue(existing.usage, row.usage)) await ctx.db.replace('usageReadings', existing._id, row);
 }
 
 // API 37: only the accounts that changed, and the ones gone. Usage moves one
@@ -4134,8 +4139,11 @@ export const upsertAccounts = mutation({
       const a = caller.owner ? given : fitAccount(given, now);
       if (!a) continue;
       const existing = await one(a.id);
-      if (existing) await ctx.db.replace(existing._id, { ...a, runnerId });
-      else {
+      if (existing) {
+        const { _id, _creationTime, ...stored } = existing;
+        const next = { ...a, runnerId };
+        if (!sameAccountValue(stored, next)) await ctx.db.replace(_id, next);
+      } else {
         if (!caller.owner) {
           if (slotsLeft === undefined) {
             const current = await ctx.db.query('accounts').withIndex('by_runnerId', (q) => q.eq('runnerId', runnerId)).take(CAP.accounts + 1);

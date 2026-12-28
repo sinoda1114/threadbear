@@ -793,7 +793,12 @@ thread to another login when the one it's on runs out of room.
   API 53) count, the ones the main Mac's key wrote; a runner key's go to nobody, and a runner takes no unmarked one
   (all of them, from an older backend). Which logins a runner key's
   runner gets them for is the owner's word (Runner keys, "Shared
-  logins").
+  logins"). Changes only to the reset count's reading time
+  (`usage.resets.readAt`) are collected for ten minutes per login, then the
+  latest time goes up. A change to the count, its expiry, the remaining quota,
+  or whether the login is blocked follows the usual sync rules and takes the
+  current time along. Replaying an identical account update leaves its
+  stored rows as they are.
 - **New threads.** A `threads.create` without `accountId` picks the pool:
   `poolId` if given, else the pool whose `folders` holds `cwd` (the
   longest match), else `defaults.poolId` (`runner.json`'s, the pool last
